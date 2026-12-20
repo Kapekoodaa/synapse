@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || {
+  printf 'error: Linux x86_64 required\n' >&2
+  exit 1
+}
+
+VERSION="$(node -p "require('./package.json').version")"
+[[ -n "$VERSION" ]] || {
+  printf 'error: could not read version from package.json\n' >&2
+  exit 1
+}
+
+NODE_VERSION="v24.24.0"
+NODE_DIST="node-${NODE_VERSION}-linux-x64"
+NODE_URL="https://nodejs.org/dist/${NODE_VERSION}/${NODE_DIST}.tar.xz"
+NODE_SHA256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
+ARCHIVE="synapse-${VERSION}-linux-x64.tar.gz"
+
+pnpm build
+pnpm desktop
+
+[[ -f apps/desktop/target/release/synapse ]] || {
+  printf 'error: missing apps/desktop/target/release/synapse\n' >&2
+  exit 1
+}
+[[ -f dist/server.mjs ]] || {
+  printf 'error: missing dist/server.mjs\n' >&2
+  exit 1
+}
+[[ -d dist/web ]] || {
+  printf 'error: missing dist/web\n' >&2
+  exit 1
+}
+[[ -f apps/desktop/icons/icon.png ]] || {
+  printf 'error: missing apps/desktop/icons/icon.png\n' >&2
+  exit 1
+}
+
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/synapse-pack.XXXXXX")"
+trap 'rm -rf "$WORKDIR"' EXIT
+
+NODE_TAR="${WORKDIR}/${NODE_DIST}.tar.xz"
+curl -fsSL -o "$NODE_TAR" "$NODE_URL"
+printf '%s  %s\n' "$NODE_SHA256" "$NODE_TAR" | sha256sum -c -
+tar -xJf "$NODE_TAR" -C "$WORKDIR"
+
+STAGE="${WORKDIR}/stage"
+mkdir -p "${STAGE}/Synapse/runtime/web"
+cp apps/desktop/target/release/synapse "${STAGE}/Synapse/synapse"
+cp "${WORKDIR}/${NODE_DIST}/bin/node" "${STAGE}/Synapse/runtime/node"
+cp dist/server.mjs "${STAGE}/Synapse/runtime/server.mjs"
+cp -a dist/web/. "${STAGE}/Synapse/runtime/web/"
+cp "${WORKDIR}/${NODE_DIST}/LICENSE" "${STAGE}/Synapse/runtime/LICENSE.node"
+cp apps/desktop/icons/icon.png "${STAGE}/Synapse/icon.png"
+[[ -f README.md ]] && cp README.md "${STAGE}/Synapse/README.md"
+[[ -f THIRD_PARTY_NOTICES.md ]] && cp THIRD_PARTY_NOTICES.md "${STAGE}/Synapse/THIRD_PARTY_NOTICES.md"
+chmod +x "${STAGE}/Synapse/synapse" "${STAGE}/Synapse/runtime/node"
+
+cat > "${STAGE}/Synapse/install.sh" << 'INSTALL'
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+is_synapse_dir() {
+  [[ -d "$1" && -f "$1/synapse" && -d "$1/runtime" ]]
+}
+
+escape_desktop_exec() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//\`/\\\`}"
+  s="${s//\$/\\\$}"
+  s="${s//%/%%}"
+  printf '"%s"' "$s"
+}
+
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OPT_PARENT="${HOME}/.local/opt"
+OPT_DIR="${OPT_PARENT}/synapse"
+PREV_DIR="${OPT_PARENT}/synapse.previous"
+APP_DIR="${HOME}/.local/share/applications"
+DESKTOP="${APP_DIR}/dev.kapekoodaa.synapse.desktop"
+MARKER="X-Synapse-Id=dev.kapekoodaa.synapse"
+
+[[ -f "${SRC}/synapse" ]] || die "synapse binary missing"
+[[ -f "${SRC}/runtime/node" ]] || die "runtime/node missing"
+[[ -f "${SRC}/icon.png" ]] || die "icon.png missing"
+
+mkdir -p "$OPT_PARENT" "$APP_DIR"
+
+if [[ -e "$DESKTOP" ]]; then
+  grep -Fqx "$MARKER" "$DESKTOP" || die "refusing to overwrite unknown desktop file: $DESKTOP"
+fi
+
+write_desktop() {
+  local bin
+  bin="$(escape_desktop_exec "${OPT_DIR}/synapse")"
+  cat > "$DESKTOP" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Synapse
+Comment=Synapse
+Exec=${bin}
+Icon=${OPT_DIR}/icon.png
+Path=${OPT_DIR}
+Terminal=false
+Categories=Development;Office;
+StartupWMClass=synapse
+StartupNotify=true
+${MARKER}
+EOF
+}
+
+src_real="$(readlink -f "$SRC")"
+if [[ -e "$OPT_DIR" && "$src_real" == "$(readlink -f "$OPT_DIR")" ]]; then
+  chmod +x "${OPT_DIR}/synapse" "${OPT_DIR}/runtime/node"
+  write_desktop
+  printf 'Synapse already installed at %s\n' "$OPT_DIR"
+  exit 0
+fi
+
+if [[ -e "$OPT_DIR" ]]; then
+  is_synapse_dir "$OPT_DIR" || die "refusing to overwrite unknown path: $OPT_DIR"
+fi
+if [[ -e "$PREV_DIR" ]]; then
+  is_synapse_dir "$PREV_DIR" || die "refusing to overwrite unknown path: $PREV_DIR"
+fi
+
+STAGE_INSTALL="${OPT_DIR}.installing.$$"
+[[ -e "$STAGE_INSTALL" ]] && die "refusing to overwrite unknown path: $STAGE_INSTALL"
+
+mkdir -p "$STAGE_INSTALL"
+cp -a "${SRC}/." "$STAGE_INSTALL/"
+chmod +x "${STAGE_INSTALL}/synapse" "${STAGE_INSTALL}/runtime/node"
+
+if [[ -e "$PREV_DIR" ]]; then
+  ROTATED="${PREV_DIR}.$(date +%Y%m%d%H%M%S)"
+  [[ -e "$ROTATED" ]] && die "refusing to overwrite unknown path: $ROTATED"
+  mv "$PREV_DIR" "$ROTATED"
+fi
+if [[ -e "$OPT_DIR" ]]; then
+  mv "$OPT_DIR" "$PREV_DIR"
+fi
+
+mv "$STAGE_INSTALL" "$OPT_DIR"
+write_desktop
+
+printf 'Installed Synapse to %s\n' "$OPT_DIR"
+if [[ -d "$PREV_DIR" ]]; then
+  printf 'Previous install preserved at %s\n' "$PREV_DIR"
+fi
+INSTALL
+chmod +x "${STAGE}/Synapse/install.sh"
+
+mkdir -p release
+tar -C "$STAGE" -czf "release/${ARCHIVE}" Synapse
+(
+  cd release
+  sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+)
+printf 'Wrote release/%s\n' "$ARCHIVE"

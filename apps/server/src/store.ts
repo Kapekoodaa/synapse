@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { Entry, Note, Point, Project, Provider, Session, Snapshot } from '../../../packages/shared/src/model'
 import { readVault, writeNote, moveNote, trashNote, Conflict } from './files'
+import { providers } from '../../../packages/shared/src/model'
 import { starter, agentLayout } from './starter'
 
 export class Store {
@@ -100,9 +101,13 @@ export class Store {
     for(const n of this.notes.get(p.id)??[])del.run(n.id)
     for(const s of this.sessions().filter(s=>s.projectId===p.id)){
       del.run(s.id)
-      del.run(p.id+':'+s.provider)
+
     }
-    if(p.id==='welcome')starter.forEach((s,i)=>this.position('atlas-'+i,s.point))
+    for (const provider of providers) del.run(p.id+':'+provider)
+    if(p.id==='welcome'){
+      starter.forEach((s,i)=>this.position('atlas-'+i,s.point))
+      for(const [key,point] of Object.entries(agentLayout))this.position(p.id+':'+key,point)
+    }
   }
   refresh(p:Project){
     const {files,warnings}=readVault(p)

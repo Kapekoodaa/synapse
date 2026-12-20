@@ -1,0 +1,17 @@
+[package]
+name = "synapse"
+version = "0.1.0-alpha.1"
+description = "Local-first notes and agent sessions"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+debug = false
+opt-level = 2

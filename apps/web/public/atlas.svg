@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 240" preserveAspectRatio="xMidYMid slice" width="720" height="240">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14163c"/>
+      <stop offset="0.38" stop-color="#2a1e54"/>
+      <stop offset="0.72" stop-color="#4a2c6c"/>
+      <stop offset="1" stop-color="#9a78a8"/>
+    </linearGradient>
+    <linearGradient id="fjord" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6a5a88"/>
+      <stop offset="0.35" stop-color="#2a3a62"/>
+      <stop offset="1" stop-color="#12182c"/>
+    </linearGradient>
+    <linearGradient id="moonHaze" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#efe6f4" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#c8b4d8" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="moonGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f7f1e4" stop-opacity="0.7"/>
+      <stop offset="0.45" stop-color="#e4d4ee" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#b8a0cc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ridgeFar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7a6494"/>
+      <stop offset="1" stop-color="#5a4878"/>
+    </linearGradient>
+    <linearGradient id="ridgeMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4e3a6e"/>
+      <stop offset="1" stop-color="#342850"/>
+    </linearGradient>
+    <linearGradient id="ridgeNear" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2248"/>
+      <stop offset="1" stop-color="#1a1634"/>
+    </linearGradient>
+    <linearGradient id="cliffL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1c1836"/>
+      <stop offset="1" stop-color="#0c0e1c"/>
+    </linearGradient>
+    <linearGradient id="cliffR" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#221c3c"/>
+      <stop offset="1" stop-color="#0e101e"/>
+    </linearGradient>
+    <symbol id="pine" viewBox="0 0 14 22">
+      <polygon points="7,0 12.2,8.4 9.4,8.4 13.4,14.6 9.6,14.6 11.2,22 2.8,22 4.4,14.6 0.6,14.6 4.6,8.4 1.8,8.4" fill="#080a14"/>
+    </symbol>
+    <symbol id="pineSm" viewBox="0 0 10 16">
+      <polygon points="5,0 8.8,6.2 6.8,6.2 9.6,10.8 7,10.8 8.2,16 1.8,16 3,10.8 0.4,10.8 3.2,6.2 1.2,6.2" fill="#0a0c16"/>
+    </symbol>
+  </defs>
+
+  <rect width="720" height="240" fill="url(#sky)"/>
+
+  <g fill="#efeaf6">
+    <circle cx="36" cy="22" r="0.7"/>
+    <circle cx="58" cy="41" r="0.45"/>
+    <circle cx="74" cy="18" r="1.05"/>
+    <circle cx="91" cy="33" r="0.55"/>
+    <circle cx="112" cy="14" r="0.4"/>
+    <circle cx="128" cy="27" r="0.85"/>
+    <circle cx="149" cy="12" r="0.5"/>
+    <circle cx="168" cy="36" r="0.65"/>
+    <circle cx="186" cy="19" r="0.4"/>
+    <circle cx="204" cy="28" r="0.95"/>
+    <circle cx="221" cy="11" r="0.5"/>
+    <circle cx="248" cy="24" r="0.7"/>
+    <circle cx="266" cy="38" r="0.4"/>
+    <circle cx="284" cy="16" r="0.55"/>
+    <circle cx="308" cy="31" r="0.8"/>
+    <circle cx="329" cy="13" r="0.45"/>
+    <circle cx="347" cy="26" r="0.6"/>
+    <circle cx="372" cy="18" r="1"/>
+    <circle cx="391" cy="34" r="0.4"/>
+    <circle cx="412" cy="12" r="0.55"/>
+    <circle cx="434" cy="29" r="0.75"/>
+    <circle cx="456" cy="15" r="0.4"/>
+    <circle cx="478" cy="22" r="0.5"/>
+    <circle cx="498" cy="38" r="0.65"/>
+    <circle cx="518" cy="11" r="0.45"/>
+    <circle cx="52" cy="58" r="0.4"/>
+    <circle cx="96" cy="52" r="0.55"/>
+    <circle cx="142" cy="48" r="0.35"/>
+    <circle cx="198" cy="54" r="0.5"/>
+    <circle cx="256" cy="49" r="0.4"/>
+    <circle cx="318" cy="46" r="0.55"/>
+    <circle cx="384" cy="51" r="0.35"/>
+    <circle cx="446" cy="44" r="0.5"/>
+    <circle cx="24" cy="36" r="0.35"/>
+    <circle cx="540" cy="20" r="0.4"/>
+    <circle cx="176" cy="8" r="0.35"/>
+    <circle cx="402" cy="42" r="0.3"/>
+  </g>
+
+  <circle cx="628" cy="44" r="52" fill="url(#moonGlow)"/>
+  <circle cx="628" cy="44" r="28" fill="url(#moonHaze)"/>
+  <circle cx="628" cy="44" r="16.5" fill="#f3ecdc"/>
+  <circle cx="623" cy="40" r="3.2" fill="#e6dcc8" opacity="0.45"/>
+  <circle cx="634" cy="49" r="2.1" fill="#ddd2be" opacity="0.35"/>
+  <circle cx="622" cy="50" r="1.4" fill="#d8ccb8" opacity="0.3"/>
+
+  <polygon points="0,118 28,104 54,112 86,92 118,108 146,86 178,102 214,78 248,96 282,74 318,94 352,70 388,90 422,76 456,98 492,80 528,102 564,84 598,106 634,88 668,108 700,94 720,108 720,156 0,156" fill="url(#ridgeFar)" opacity="0.92"/>
+  <polygon points="0,118 28,104 54,112 40,132 0,138" fill="#8a74a4" opacity="0.35"/>
+  <polygon points="86,92 118,108 102,128 70,122" fill="#6e588c" opacity="0.4"/>
+  <polygon points="214,78 248,96 230,118 196,108" fill="#7a6496" opacity="0.38"/>
+  <polygon points="352,70 388,90 368,112 334,100" fill="#6a5488" opacity="0.42"/>
+  <polygon points="492,80 528,102 510,122 474,110" fill="#756090" opacity="0.36"/>
+  <polygon points="634,88 668,108 652,128 616,116" fill="#6e588c" opacity="0.4"/>
+
+  <ellipse cx="360" cy="148" rx="280" ry="14" fill="#c4a8c8" opacity="0.12"/>
+  <ellipse cx="240" cy="152" rx="160" ry="10" fill="#d0b8d4" opacity="0.08"/>
+
+  <polygon points="0,142 36,128 72,140 108,118 146,136 182,112 220,132 258,108 296,128 334,104 372,126 410,110 448,130 486,114 524,134 562,118 600,136 638,122 676,140 720,126 720,178 0,178" fill="url(#ridgeMid)"/>
+  <polygon points="36,128 72,140 54,158 18,150" fill="#3e2e5c" opacity="0.55"/>
+  <polygon points="182,112 220,132 200,154 164,142" fill="#463466" opacity="0.5"/>
+  <polygon points="334,104 372,126 352,150 314,136" fill="#3a2c58" opacity="0.55"/>
+  <polygon points="486,114 524,134 504,156 466,144" fill="#443262" opacity="0.5"/>
+  <polygon points="638,122 676,140 656,160 618,148" fill="#3e2e5c" opacity="0.52"/>
+
+  <ellipse cx="360" cy="162" rx="240" ry="12" fill="#b898c0" opacity="0.1"/>
+
+  <polygon points="0,164 42,150 78,166 118,144 156,162 196,140 234,160 274,138 312,158 348,142 386,160 424,146 462,164 500,148 538,166 576,150 614,168 652,152 690,170 720,156 720,200 0,200" fill="url(#ridgeNear)"/>
+  <polygon points="118,144 156,162 136,182 98,170" fill="#241c3c" opacity="0.6"/>
+  <polygon points="274,138 312,158 292,180 254,166" fill="#221a38" opacity="0.55"/>
+  <polygon points="424,146 462,164 442,184 404,170" fill="#261e40" opacity="0.58"/>
+  <polygon points="576,150 614,168 594,188 556,174" fill="#201838" opacity="0.55"/>
+
+  <polygon points="318,168 332,162 348,166 358,160 372,165 386,162 402,168 392,176 348,178 322,174" fill="#3a4a6a" opacity="0.55"/>
+
+  <polygon points="214,240 248,214 276,198 298,186 316,176 332,168 344,162 354,158 364,156 374,159 386,164 400,172 418,182 442,196 472,214 508,240" fill="url(#fjord)"/>
+  <polygon points="248,214 276,198 298,186 316,176 332,168 344,162 354,158 348,166 334,174 318,186 300,200 278,216 256,228" fill="#4a5a82" opacity="0.28"/>
+  <polygon points="364,156 374,159 386,164 400,172 418,182 442,196 428,188 408,176 390,166 376,160" fill="#5a6a92" opacity="0.22"/>
+
+  <polygon points="338,168 348,164 356,166 352,172 342,174" fill="#8aa0c4" opacity="0.35"/>
+  <polygon points="324,182 340,176 354,180 346,188 328,190" fill="#9ab0d0" opacity="0.28"/>
+  <polygon points="304,198 328,190 348,196 336,206 310,208" fill="#7a90b4" opacity="0.22"/>
+  <polygon points="278,216 310,206 338,214 318,226 286,228" fill="#c8d4e8" opacity="0.18"/>
+  <polygon points="250,228 286,220 318,228 300,236 258,238" fill="#dce4f0" opacity="0.14"/>
+  <polygon points="360,170 372,166 380,170 374,176 362,176" fill="#a8bcd8" opacity="0.3"/>
+  <polygon points="372,184 392,178 404,184 394,192 376,192" fill="#90a8c8" opacity="0.22"/>
+  <polygon points="392,200 418,192 436,200 420,210 396,210" fill="#7a94b8" opacity="0.18"/>
+
+  <polygon points="292,196 308,188 322,194 314,204 298,206" fill="#141828"/>
+  <polygon points="308,188 322,194 318,190 310,186" fill="#1c2234"/>
+  <polygon points="404,188 418,180 432,186 424,196 410,198" fill="#121624"/>
+  <polygon points="418,180 432,186 428,182 420,178" fill="#1a2032"/>
+  <polygon points="348,174 358,170 366,174 360,180 350,180" fill="#101420"/>
+  <polygon points="336,210 352,202 368,208 358,218 342,220" fill="#0e121c"/>
+  <polygon points="352,202 368,208 362,204 354,200" fill="#181c2c"/>
+
+  <polygon points="0,168 0,240 228,240 214,228 196,214 178,204 162,192 148,184 132,178 112,172 88,168 62,164 34,162 12,166" fill="url(#cliffL)"/>
+  <polygon points="0,168 34,162 62,164 48,186 18,198 0,204" fill="#2a2444"/>
+  <polygon points="62,164 88,168 112,172 96,190 70,198 48,186" fill="#1e1a34"/>
+  <polygon points="112,172 132,178 148,184 162,192 146,206 122,200 96,190" fill="#16142c"/>
+  <polygon points="148,184 162,192 178,204 196,214 178,222 154,214 146,206" fill="#121024"/>
+  <polygon points="34,162 62,164 48,186 22,178" fill="#322a50" opacity="0.7"/>
+  <polygon points="0,204 18,198 48,186 70,198 52,220 20,228 0,224" fill="#0a0c18"/>
+  <polygon points="70,198 96,190 122,200 146,206 154,214 132,228 96,234 64,226 52,220" fill="#0c0e1a"/>
+  <polygon points="154,214 178,222 196,214 214,228 228,240 168,240 132,228" fill="#080a14"/>
+
+  <polygon points="720,154 720,240 492,240 508,226 528,212 548,200 568,190 588,182 612,174 638,168 666,162 694,158 720,154" fill="url(#cliffR)"/>
+  <polygon points="720,154 694,158 666,162 682,182 708,190 720,186" fill="#2c2648"/>
+  <polygon points="666,162 638,168 612,174 628,192 656,198 682,182" fill="#201c38"/>
+  <polygon points="612,174 588,182 568,190 548,200 566,212 594,206 628,192" fill="#18162e"/>
+  <polygon points="548,200 528,212 508,226 492,240 536,240 566,212" fill="#101222"/>
+  <polygon points="694,158 720,154 720,186 708,190 682,182" fill="#342c54" opacity="0.65"/>
+  <polygon points="628,192 656,198 682,182 708,190 720,186 720,214 688,222 652,216 628,204" fill="#0c0e1a"/>
+  <polygon points="566,212 594,206 628,192 628,204 652,216 688,222 720,214 720,240 536,240" fill="#0a0c16"/>
+  <polygon points="508,226 528,212 548,200 566,212 536,240 492,240" fill="#080a14"/>
+
+  <polygon points="178,204 196,196 214,202 228,198 242,206 230,214 208,216 188,212" fill="#141628"/>
+  <polygon points="196,196 214,202 208,198 200,194" fill="#1c1e32"/>
+  <polygon points="478,198 496,190 514,196 528,192 540,200 526,208 502,210 484,206" fill="#121424"/>
+  <polygon points="496,190 514,196 508,192 500,188" fill="#1a1c30"/>
+
+  <use href="#pine" x="18" y="168" width="11" height="17"/>
+  <use href="#pine" x="30" y="164" width="13" height="20"/>
+  <use href="#pineSm" x="42" y="170" width="9" height="14"/>
+  <use href="#pine" x="52" y="162" width="12" height="19"/>
+  <use href="#pineSm" x="64" y="168" width="8" height="13"/>
+  <use href="#pine" x="74" y="160" width="14" height="21"/>
+  <use href="#pine" x="88" y="166" width="11" height="17"/>
+  <use href="#pineSm" x="98" y="172" width="8" height="13"/>
+  <use href="#pine" x="108" y="168" width="12" height="18"/>
+  <use href="#pineSm" x="120" y="176" width="9" height="14"/>
+  <use href="#pine" x="130" y="174" width="11" height="17"/>
+  <use href="#pineSm" x="22" y="186" width="8" height="12"/>
+  <use href="#pine" x="36" y="182" width="10" height="16"/>
+  <use href="#pineSm" x="48" y="188" width="7" height="11"/>
+  <use href="#pine" x="8" y="178" width="10" height="15"/>
+
+  <use href="#pine" x="548" y="186" width="12" height="18"/>
+  <use href="#pineSm" x="560" y="192" width="8" height="13"/>
+  <use href="#pine" x="570" y="182" width="13" height="20"/>
+  <use href="#pine" x="584" y="178" width="11" height="17"/>
+  <use href="#pineSm" x="596" y="184" width="9" height="14"/>
+  <use href="#pine" x="606" y="174" width="14" height="21"/>
+  <use href="#pineSm" x="620" y="180" width="8" height="13"/>
+  <use href="#pine" x="630" y="170" width="12" height="19"/>
+  <use href="#pine" x="644" y="166" width="13" height="20"/>
+  <use href="#pineSm" x="656" y="172" width="9" height="14"/>
+  <use href="#pine" x="666" y="164" width="12" height="18"/>
+  <use href="#pineSm" x="678" y="170" width="8" height="13"/>
+  <use href="#pine" x="688" y="162" width="14" height="21"/>
+  <use href="#pineSm" x="702" y="168" width="9" height="14"/>
+  <use href="#pine" x="712" y="160" width="11" height="17"/>
+  <use href="#pineSm" x="576" y="198" width="7" height="11"/>
+  <use href="#pine" x="592" y="194" width="10" height="15"/>
+  <use href="#pineSm" x="618" y="190" width="8" height="12"/>
+  <use href="#pine" x="652" y="186" width="11" height="16"/>
+  <use href="#pineSm" x="680" y="182" width="8" height="12"/>
+
+  <use href="#pineSm" x="168" y="188" width="7" height="11"/>
+  <use href="#pine" x="176" y="184" width="9" height="14"/>
+  <use href="#pineSm" x="186" y="190" width="6" height="10"/>
+  <use href="#pineSm" x="486" y="192" width="7" height="11"/>
+  <use href="#pine" x="494" y="188" width="9" height="14"/>
+  <use href="#pineSm" x="504" y="194" width="6" height="10"/>
+
+  <polygon points="556,188 562,186 568,190 564,196 554,196" fill="#141628"/>
+  <polygon points="560.2,188 563.4,92 566.6,188" fill="#0a0c16"/>
+  <polygon points="559.4,188 563.4,92 561.6,188" fill="#14182a"/>
+  <polygon points="563.4,92 566.6,188 564.8,188" fill="#080a12"/>
+  <polygon points="558.6,118 568.2,118 567.4,128 559.4,128" fill="#0c0e18"/>
+  <polygon points="559.8,120.2 566.8,120.2 566.4,126.4 560.2,126.4" fill="#1a1420"/>
+  <rect x="561.6" y="121.4" width="3.2" height="3.6" fill="#f0c56a"/>
+  <rect x="562.2" y="122" width="1.4" height="1.6" fill="#ffe8a8"/>
+  <polygon points="561.2,88 563.4,78 565.6,88 564.6,92 562.2,92" fill="#0a0c16"/>
+  <polygon points="562.4,84 563.4,78 564.4,84" fill="#121624"/>
+  <polygon points="557.4,128 569.4,128 568.6,132 558.2,132" fill="#0e101a"/>
+  <polygon points="556.8,188 570,188 568.8,192 558,192" fill="#10121c"/>
+
+  <ellipse cx="360" cy="236" rx="200" ry="8" fill="#0a0e18" opacity="0.35"/>
+</svg>

@@ -15,3 +15,14 @@ The first Codex restart showed a writer race. The adapter now waits for app-serv
 a busy thread before sending the new turn. Tests used disposable project data.
 Remaining work includes integrating the final client shell, browser tests, reviewing changes,
 Linux packaging, real desktop tests and documenting verified limits.
+
+## Desktop workflow checkpoint
+
+The integrated web client, Tauri shell and first Linux archive are runnable. The desktop test
+opened an isolated profile, installed twice, checked the launcher and used Quick find. The
+storage soak completed 1,146 edit cycles. All 27 unit/integration tests and three consecutive
+runs of the eight browser workflows passed after fixing editor feedback and duplicate graph
+controls. The graph uses a Canvas 2D layer plus accessible HTML nodes. The synthetic 10,000-note
+hierarchy layout fell from 1,868 ms to 183 ms median on this laptop after sharing a placement
+cursor. That measures layout only. Continue with draft persistence, recovery, permission handling,
+provider workflows and final packaging before distributing any binary.
