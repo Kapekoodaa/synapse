@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env*
+*.local
+*.log
+*.db*
+*.sqlite*
+coverage/
+playwright-report/
+test-results/
+target/
+gen/schemas/
+apps/desktop/resources/
+release/
+.DS_Store
