@@ -20,6 +20,9 @@ function quote(value: string): string {
 }
 
 function resolveCli(cli: string): string | undefined {
+  if (isAbsolute(cli)) {
+    try { accessSync(cli,constants.X_OK);return cli } catch { return undefined }
+  }
   if (!/^[A-Za-z0-9._+-]+$/.test(cli)) return undefined
   const dirs = [...(process.env.PATH ?? '').split(delimiter), join(homedir(), '.local/bin'), join(homedir(), '.opencode/bin')]
   for (const dir of dirs) {
@@ -41,6 +44,7 @@ export function available(cli: string): boolean {
 
 function identify(job: Job, state: State, id: string): void {
   if (!id || id === state.session) return
+  if ((job.session.externalId && id!==job.session.externalId) || state.session) throw new Error('The provider returned an unexpected session ID.')
   state.session = id
   job.hooks.identify(id)
 }
@@ -56,7 +60,7 @@ function takeText(job: Job, state: State, text: string, id = ''): void {
   if (!chunk) return
   state.seen = true
   state.text += chunk
-  job.hooks.stream(chunk)
+  job.hooks.stream(state.text)
 }
 
 function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
@@ -168,7 +172,9 @@ async function launch(job: Job, provider: Provider): Promise<void> {
     if (err.length < 8000) err += String(chunk).slice(0, 8000 - err.length)
   })
   const rl = createInterface({ input: stdout, crlfDelay: Infinity })
+  let protocolError: Error|undefined
   rl.on('line', (line) => {
+    if(protocolError || job.signal.aborted)return
     const trimmed = line.trim()
     if (!trimmed) return
     try {
@@ -176,7 +182,11 @@ async function launch(job: Job, provider: Provider): Promise<void> {
       if (!rec(parsed)) return
       if (provider === 'grok') grokLine(job, state, parsed)
       else openLine(job, state, parsed)
-    } catch { /* ignore non-json stdout */ }
+    } catch(error) {
+      if(error instanceof SyntaxError) return
+      protocolError=error instanceof Error?error:new Error('Provider response failed')
+      stopGroup(child)
+    }
   })
   const code = await new Promise<number | null>((resolve) => {
     let settled = false
@@ -205,7 +215,9 @@ async function launch(job: Job, provider: Provider): Promise<void> {
     job.hooks.event('info', 'Stopped')
     return
   }
+  if(protocolError)throw protocolError
   if (state.text) job.hooks.message(state.text)
+  if (code === 0 && !state.session)throw new Error('No session ID was returned. Check provider sign-in and version.')
   if (code !== 0) job.hooks.event('error', (err.trim() || `CLI exited with code ${String(code)}`).slice(0, 8000))
 }
 

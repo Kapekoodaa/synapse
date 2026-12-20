@@ -26,3 +26,12 @@ controls. The graph uses a Canvas 2D layer plus accessible HTML nodes. The synth
 hierarchy layout fell from 1,868 ms to 183 ms median on this laptop after sharing a placement
 cursor. That measures layout only. Continue with draft persistence, recovery, permission handling,
 provider workflows and final packaging before distributing any binary.
+
+## Recovery and packaging checkpoint
+
+The local alpha opened on KDE. The updated package passed installation, upgrade,
+profile restart, saved-note and removal checks in an isolated home. Typecheck, production build,
+47 tests and 10 Playwright workflows passed, including profile recovery on another port.
+A separate long-running browser test is exercising the bundled Node runtime.
+Use bash scripts/check.sh for concise verification. Finish the real provider recheck, native
+measurements and final artifact review before tagging. Keep all personal captures outside Git.

@@ -1,22 +1,98 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {Check, Copy, FileText, Link2, Pencil, Play, RotateCcw, Save, Trash2} from 'lucide-react'
-import type {Kind, Note} from '../../../packages/shared/src/model'
-import {api, ApiError} from './api'
-import {Editor} from './Editor'
+import type {Draft, DraftRecord, Kind, Note} from '../../../packages/shared/src/model'
+import {api, ApiError, token} from './api'
+import {lazy,Suspense} from 'react'
+const Editor = lazy(()=>import('./Editor').then(m=>({default:m.Editor})))
 import {parseLinks} from '../../../packages/shared/src/links'
 import {indexNotes, lookupNote} from './network'
 
-type Draft = {body: string; kind: Kind; done: boolean; revision: string}
+type Snap = {id: string; body: string; kind: Kind; done: boolean; revision: string; dirty: boolean}
+
 const draftKey = (id: string) => 'synapse.draft.' + id
 const withMd = (path: string) => path.endsWith('.md') ? path : path + '.md'
+const queues = new Map<string, Promise<void>>()
+const versions = new Map<string, string>()
+const gens = new Map<string, number>()
 
-function readDraft(id: string): Draft | null {
+const sameFile = (draft: Draft, note: Note) =>
+  draft.body === note.body && draft.kind === note.kind && draft.done === !!note.done
+
+function readLocal(id: string): Draft | null {
   try {
     const raw = sessionStorage.getItem(draftKey(id))
     return raw ? JSON.parse(raw) as Draft : null
   } catch {
     return null
   }
+}
+
+function writeLocal(id: string, draft: Draft | null) {
+  try {
+    if (draft) sessionStorage.setItem(draftKey(id), JSON.stringify(draft))
+    else sessionStorage.removeItem(draftKey(id))
+  } catch {
+    /* quota or private mode */
+  }
+}
+
+function gen(id: string) {
+  return gens.get(id) ?? 0
+}
+
+function bump(id: string) {
+  gens.set(id, gen(id) + 1)
+}
+
+function enqueue<T>(id: string, task: () => Promise<T>): Promise<T> {
+  const prev = queues.get(id) ?? Promise.resolve()
+  const run = prev.then(task, task)
+  queues.set(id, run.then(() => undefined, () => undefined))
+  return run
+}
+
+function pickDraft(server: Draft | null, local: Draft | null, note: Note): Draft | null {
+  const draft = local && !sameFile(local, note) ? local : server
+  return draft && !sameFile(draft, note) ? draft : null
+}
+
+function loadRecord(id: string) {
+  return enqueue(id, async () => {
+    const rec = await api<DraftRecord>('drafts/' + id)
+    versions.set(id, rec.version)
+    return rec
+  })
+}
+
+async function saveRecord(id: string, draft: Draft | null, tokenGen: number, hide = false) {
+  if (tokenGen !== gen(id)) return 'skip' as const
+  const payload = {version: versions.get(id) ?? '', draft}
+  if (hide) {
+    const response = await fetch('/api/drafts/' + id, {
+      method: 'POST',
+      keepalive: true,
+      headers: {Authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+      body: JSON.stringify(payload)
+    })
+    const data = await response.json() as {error?: string; version?: string}
+    if (response.status === 409) return 'stale' as const
+    if (!response.ok) throw new ApiError(data.error || 'Request failed', response.status)
+    if (data.version) versions.set(id, data.version)
+    return 'ok' as const
+  }
+  try {
+    const rec = await api<DraftRecord>('drafts/' + id, payload)
+    if (tokenGen !== gen(id)) return 'skip' as const
+    versions.set(id, rec.version)
+    return 'ok' as const
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) return 'stale' as const
+    throw e
+  }
+}
+
+function staleDraft() {
+  alert('This draft changed on the server and was not overwritten.')
 }
 
 export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}: {
@@ -29,23 +105,109 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
   onRun: (ids: string[]) => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => heading.current?.focus({preventScroll:true}), [note.id])
-  const [draft] = useState(() => readDraft(note.id))
-  const restored = !!draft && (draft.body !== note.body || draft.kind !== note.kind || draft.done !== !!note.done)
-  const [body, setBody] = useState(restored && draft ? draft.body : note.body)
-  const [kind, setKind] = useState<Kind>(restored && draft ? draft.kind : note.kind)
-  const [done, setDone] = useState(restored && draft ? draft.done : !!note.done)
-  const [revision, setRevision] = useState(restored && draft ? draft.revision : note.revision)
-  const [dirty, setDirty] = useState(restored)
-  const [conflict, setConflict] = useState(restored && !!draft && draft.revision !== note.revision)
+  const snap = useRef<Snap>({id: note.id, body: note.body, kind: note.kind, done: !!note.done, revision: note.revision, dirty: false})
+  const alive = useRef(true)
+  const noteRef = useRef(note)
+  noteRef.current = note
+  const [ready, setReady] = useState(false)
+  const [body, setBody] = useState(note.body)
+  const [kind, setKind] = useState<Kind>(note.kind)
+  const [done, setDone] = useState(!!note.done)
+  const [revision, setRevision] = useState(note.revision)
+  const [dirty, setDirty] = useState(false)
+  const [stored, setStored] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [path, setPath] = useState(note.path)
+  snap.current = {id: note.id, body, kind, done, revision, dirty}
 
   const fail = (e: unknown) => onError(e instanceof Error ? e.message : 'Request failed')
   const conflicted = (e: unknown) => e instanceof ApiError && (e.status === 409 || /revision|conflict/i.test(e.message))
 
+  const persist = (id: string, draft: Draft | null, hide = false) => {
+    const tokenGen = gen(id)
+    return enqueue(id, async () => {
+      try {
+        const result = await saveRecord(id, draft, tokenGen, hide)
+        if (result === 'stale') staleDraft()
+        if (result === 'ok' && alive.current && snap.current.id === id) setStored(!!draft)
+      } catch (e) {
+        fail(e)
+      }
+    })
+  }
+
+  const flush = (id: string, hide = false) => {
+    const cur = snap.current
+    if (cur.id !== id || !cur.dirty) return
+    const draft = {body: cur.body, kind: cur.kind, done: cur.done, revision: cur.revision}
+    writeLocal(id, draft)
+    void persist(id, draft, hide)
+  }
+
+  const clearDraft = (id: string) => {
+    bump(id)
+    writeLocal(id, null)
+    snap.current = {...snap.current, id, dirty: false}
+    if (alive.current) setStored(false)
+    void persist(id, null)
+  }
+
   useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  useEffect(() => heading.current?.focus({preventScroll: true}), [note.id, ready])
+
+  useEffect(() => {
+    let live = true
+    const id = note.id
+    const local = readLocal(id)
+    setReady(false)
+    setStored(false)
+    void (async () => {
+      let server: Draft | null = null
+      try {
+        server = (await loadRecord(id)).draft
+      } catch (e) {
+        fail(e)
+      }
+      if (!live) return
+      const current = noteRef.current
+      const draft = pickDraft(server, local, current)
+      if (draft) {
+        setBody(draft.body)
+        setKind(draft.kind)
+        setDone(draft.done)
+        setRevision(draft.revision)
+        setDirty(true)
+        setStored(!!server && !sameFile(server, current))
+        setConflict(draft.revision !== current.revision)
+      } else {
+        setBody(current.body)
+        setKind(current.kind)
+        setDone(!!current.done)
+        setRevision(current.revision)
+        setDirty(false)
+        setStored(false)
+        setConflict(false)
+      }
+      setPath(current.path)
+      setRenaming(false)
+      setReady(true)
+    })()
+    return () => {
+      live = false
+      flush(id)
+    }
+  }, [note.id])
+
+  useEffect(() => {
+    if (!ready) return
     if (!dirty) {
       if (busy) return
       setBody(note.body)
@@ -57,12 +219,25 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
       return
     }
     if (note.revision !== revision) setConflict(true)
-  }, [note, dirty, revision, busy])
+  }, [note, dirty, revision, busy, ready])
 
   useEffect(() => {
-    if (!dirty) sessionStorage.removeItem(draftKey(note.id))
-    else sessionStorage.setItem(draftKey(note.id), JSON.stringify({body, kind, done, revision}))
-  }, [dirty, body, kind, done, revision, note.id])
+    if (!ready) return
+    if (!dirty) writeLocal(note.id, null)
+    else writeLocal(note.id, {body, kind, done, revision})
+  }, [dirty, body, kind, done, revision, note.id, ready])
+
+  useEffect(() => {
+    if (!ready || !dirty) return
+    const timer = window.setTimeout(() => flush(note.id), 250)
+    return () => window.clearTimeout(timer)
+  }, [ready, dirty, body, kind, done, revision, note.id])
+
+  useEffect(() => {
+    const onHide = () => flush(note.id, true)
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
+  }, [note.id])
 
   const apply = (next: Note) => {
     setBody(next.body)
@@ -73,7 +248,7 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
     setDirty(false)
     setConflict(false)
     setRenaming(false)
-    sessionStorage.removeItem(draftKey(note.id))
+    clearDraft(note.id)
   }
 
   const mark = (next: {body?: string; kind?: Kind; done?: boolean}) => {
@@ -131,7 +306,7 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
     setBusy(true)
     try {
       await api('notes/' + note.id + '/trash', {revision})
-      sessionStorage.removeItem(draftKey(note.id))
+      clearDraft(note.id)
       onGone()
     } catch (e) {
       if (conflicted(e)) setConflict(true)
@@ -150,7 +325,7 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
         body,
         kind
       })
-      sessionStorage.removeItem(draftKey(note.id))
+      clearDraft(note.id)
       onSaved(next, true)
     } catch (e) {
       fail(e)
@@ -172,6 +347,14 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
   const outgoing = useMemo(() => parseLinks(body), [body])
   const backlinks = useMemo(() => notes.filter(n => n.id !== note.id && parseLinks(n.body).some(link => lookupNote(index, link.target, n)?.id === note.id)), [notes, index, note.id])
 
+  if (!ready) {
+    return (
+      <div className="note-pane">
+        <div className="muted">Loading…</div>
+      </div>
+    )
+  }
+
   return (
     <div className="note-pane" onKeyDown={e => {
       if (!e.defaultPrevented && dirty && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -180,7 +363,7 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
       }
     }}>
       <header className="note-head">
-        <div className="eyebrow">{kind}{dirty ? ' · unsaved' : ''}</div>
+        <div className="eyebrow">{kind}{dirty ? ' · unsaved' : ''}{stored ? ' · draft stored' : ''}</div>
         <div className="row">
           <FileText size={18} />
           <h2 className="note-title" tabIndex={-1} ref={heading}>{note.title}</h2>
@@ -220,11 +403,11 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
         </div>
       )}
       <div className="note-editor">
-        <Editor value={body} links={suggestions} readOnly={busy} onSave={()=>{if(dirty&&!busy)void save()}} onLink={target=>{
+        <Suspense fallback={<div className="empty">Loading editor…</div>}><Editor value={body} links={suggestions} readOnly={busy} onSave={()=>{if(dirty&&!busy)void save()}} onLink={target=>{
           const dest=lookupNote(index,target,note)
           if(dest)onOpen(dest.id)
           else onError('No unique note found for '+target)
-        }} onChange={value => mark({body: value})} />
+        }} onChange={value => mark({body: value})} /></Suspense>
       </div>
       <aside className="note-links scroll">
         <div className="eyebrow">Backlinks</div>

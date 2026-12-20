@@ -1,4 +1,5 @@
 import Fastify from 'fastify'
+import type {Socket} from 'node:net'
 import websocket from '@fastify/websocket'
 import staticFiles from '@fastify/static'
 import { randomBytes } from 'node:crypto'
@@ -11,6 +12,8 @@ import { available } from './cli'
 import { Conflict } from './files'
 import { Store } from './store'
 import { Runs } from './runs'
+import { relative } from 'node:path'
+import { backupProfile } from './backup'
 import { inspectGit } from './git'
 
 const kind=z.enum(['note','task','memory'])
@@ -27,11 +30,25 @@ const projectSchema=z.object({
  remotePath:z.string().max(2048).default('')
 }).refine(p=>p.remote?p.remotePath.startsWith('/'):!p.remotePath,'Provide an absolute path for the remote project.')
 const turn=z.object({prompt,context})
+const preferences = z.object({
+  projectId:id, openId:z.string().max(128), selected:z.string().max(128),
+  view:z.enum(['universe','notes','tasks','sessions','memory','changes']),
+  reduceMotion:z.boolean(),noGlow:z.boolean(),inspector:z.boolean()
+})
+const draft=z.object({
+  version:z.string().max(40),
+  draft:z.object({revision,body:z.string().max(1200000),kind,done:z.boolean()}).nullable()
+})
 
 export async function serve(folder:string, assets:string, port=0){
  const store=new Store(folder)
  const token=randomBytes(32).toString('hex')
  const app=Fastify({bodyLimit:2500000,logger:false})
+ const sockets=new Set<Socket>()
+ app.server.on('connection',socket=>{
+    sockets.add(socket)
+    socket.once('close',()=>sockets.delete(socket))
+ })
  const peers=new Set<WebSocket>()
  function emit(signal:Signal){
    const data=JSON.stringify(signal)
@@ -40,14 +57,24 @@ export async function serve(folder:string, assets:string, port=0){
  const runs=new Runs(store,emit)
  const watchers=new Map<string,ReturnType<typeof watch>>()
  function observe(p:Project){
-   const watcher=watch(p.vault,{ignored:/(^|[/\\])(\.|node_modules([/\\]|$))/,ignoreInitial:true,followSymlinks:false})
+   const previous = watchers.get(p.id)
+   if(previous) void previous.close()
+   const watcher = watch(p.vault,{
+     ignored: (file, stat) => {
+        const part = relative(p.vault, file)
+        if (!part || part.startsWith('..')) return false
+        if (part.split('/').some(s=>s.startsWith('.') || s==='node_modules')) return true
+        return Boolean(stat?.isFile() && !/\.md$/i.test(file))
+     },
+     ignoreInitial:true,followSymlinks:false,
+   })
    watchers.set(p.id,watcher)
    let timer:ReturnType<typeof setTimeout>
    watcher.on('all',()=>{
      clearTimeout(timer)
      timer=setTimeout(()=>{
-       if(!watchers.has(p.id))return
-       try{store.refresh(p);emit({type:'update'})}catch{console.warn('Unable to refresh notes for project',p.id)}
+       if(watchers.get(p.id)!==watcher)return
+       try{store.rescan(p);emit({type:'update'})}catch{console.warn('Unable to refresh notes for project',p.id)}
      },250)
    })
    watcher.on('error',()=>console.warn('Note watching unavailable for',p.id))
@@ -82,6 +109,20 @@ export async function serve(folder:string, assets:string, port=0){
    reply.code(error instanceof Conflict?409:400).send({error:message})
  })
  const installed={codex:available(process.env.SYNAPSE_CODEX || 'codex'),opencode:available('opencode'),grok:available('grok')}
+ app.get<{Params:{id:string}}>('/api/drafts/:id',r=>store.draft(id.parse(r.params.id)))
+ app.post<{Params:{id:string}}>('/api/drafts/:id',r=>{
+   const noteId = id.parse(r.params.id)
+   const input = draft.parse(r.body)
+   if(input.draft) store.note(noteId)
+   return store.setDraft(noteId,input)
+ })
+ app.post('/api/preferences',req=>{
+   const value=preferences.parse(req.body)
+   store.project(value.projectId)
+   store.setPreferences(value)
+   return {ok:true}
+ })
+ app.post('/api/backup',()=>({path:backupProfile(store)}))
  app.get('/api/workspace',()=>store.snapshot(installed))
  app.get<{Querystring:{q:string}}>('/api/search',r=>store.search(z.string().max(256).parse(r.query.q)))
  app.get<{Params:{id:string}}>('/api/git/:id',async r=>({git:await inspectGit(store.project(r.params.id).root)}))
@@ -93,6 +134,11 @@ export async function serve(folder:string, assets:string, port=0){
      return result??{ok:true}
    })
  }
+ post('projects/:id/refresh',z.object({}),(_,id)=>{
+   const p=store.project(id)
+   store.rescan(p)
+   observe(p)
+ })
  post('projects',projectSchema,input=>{
    const p=store.addProject(input)
    observe(p)
@@ -122,5 +168,10 @@ export async function serve(folder:string, assets:string, port=0){
    store.db.close()
  })
  origin=await app.listen({host:'127.0.0.1',port})
- return {origin,token,close:()=>app.close()}
+ return {origin,token,close:()=>{
+    for(const peer of peers) peer.terminate()
+    // Rejected websocket upgrades can remain open past the HTTP shutdown.
+    for(const socket of sockets) socket.destroy()
+    return app.close()
+ }}
 }

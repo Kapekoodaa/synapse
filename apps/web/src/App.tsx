@@ -178,6 +178,9 @@ export default function App() {
   const [noGlow, setNoGlow] = useState(() => store.get('synapse.glow') === '1')
   const [busyNote, setBusyNote] = useState(false)
 
+  const initialized = useRef(false)
+  const [backup,setBackup] = useState('')
+  const [backingUp,setBackingUp] = useState(false)
   const refreshSeq = useRef(0)
   const eventSeq = useRef(0)
   const toastSeq = useRef(0)
@@ -200,6 +203,19 @@ export default function App() {
     try {
       const next = await api<Snapshot>('workspace')
       if (seq !== refreshSeq.current) return
+      if (!initialized.current) {
+        initialized.current=true
+        const saved=next.preferences
+        if (saved && next.projects.some(p=>p.id===saved.projectId)) {
+          setProjectId(saved.projectId)
+          setView(saved.view)
+          setOpenId(saved.openId)
+          setSelected(saved.selected)
+          setReduceMotion(saved.reduceMotion)
+          setNoGlow(saved.noGlow)
+          setInspector(saved.inspector)
+        }
+      }
       setSnapshot(next)
     } catch (err) {
       if (seq !== refreshSeq.current) return
@@ -208,6 +224,7 @@ export default function App() {
   }, [onError])
 
   const project = snapshot?.projects.find(p => p.id === projectId) ?? snapshot?.projects[0]
+  const unavailable = Boolean(project && snapshot?.unavailable?.includes(project.id))
   const projectNotes = useMemo(
     () => snapshot && project ? snapshot.notes.filter(n => n.projectId === project.id) : [],
     [snapshot, project],
@@ -233,7 +250,7 @@ export default function App() {
     const onResize = () => {
       const next = window.innerWidth <= 900
       setNarrow(next)
-      if (next) setSidebar(false)
+      if (next) { setSidebar(false); setInspector(false) }
     }
     onResize()
     window.addEventListener('resize', onResize)
@@ -314,6 +331,13 @@ export default function App() {
     if (!selected && project) setSelected(project.id)
   }, [snapshot, project, projectId, openId, selected, graph.nodes])
 
+  const prefQueue = useRef(Promise.resolve())
+  useEffect(() => {
+    if (!initialized.current || !projectId || project?.id !== projectId) return
+    const prefs={projectId,view,openId,selected,reduceMotion,noGlow,inspector}
+    prefQueue.current=prefQueue.current.then(()=>api('preferences',prefs)).catch(()=>{})
+  },[projectId,view,openId,selected,reduceMotion,noGlow,inspector])
+
   useEffect(() => {
     if (project) store.set('synapse.project', project.id)
     store.set('synapse.view', view)
@@ -383,6 +407,7 @@ export default function App() {
   }, [palette, snapshot, project, graph.nodes, projectNotes, query])
 
   function go(next: View, id = '') {
+    if(id) setSelected(id)
     setView(next)
     setOpenId(id)
     if (narrow) setSidebar(false)
@@ -417,6 +442,7 @@ export default function App() {
 
   function launch(provider?: Provider, context: string[] = []) {
     if (!project || !snapshot) return
+    if(unavailable){ onError("Reconnect this project before running an agent."); return }
     setRunProvider(provider ?? defaultProvider(snapshot.providers, Boolean(project.remote)))
     setRunContext(context)
     setRunOpen(true)
@@ -597,10 +623,14 @@ export default function App() {
           {view === 'universe' && !inspector && (
             <button className="btn ghost sm" onClick={() => setInspector(true)}>Inspector</button>
           )}
-          <button className="btn sm" disabled={!project} onClick={() => startNote()}><Plus size={14} />New note</button>
-          <button className="btn primary" disabled={!project} onClick={() => launch()}><Play size={14} />Run agent</button>
+          <button className="btn sm" disabled={!project || unavailable} onClick={() => startNote()}><Plus size={14} />New note</button>
+          <button className="btn primary" disabled={!project || unavailable} onClick={() => launch()}><Play size={14} />Run agent</button>
         </header>
 
+        {unavailable && project && <div className="storage-warning" role="alert">
+          <span>The notes folder is unavailable. Reconnect it to edit or send notes.</span>
+          <button className="btn sm" onClick={()=>void api('projects/'+project.id+'/refresh',{}).then(refresh).catch(e=>onError(failMessage(e)))}>Refresh</button>
+        </div>}
         <div className={view === 'universe' ? 'content universe' : 'content'}>
           {!snapshot && <div className="empty">Loading workspace…</div>}
           {snapshot && !project && (
@@ -839,10 +869,22 @@ export default function App() {
               <button className="btn sm" onClick={() => { setSettingsOpen(false); setEditing(project); setProjectOpen(true) }}>Edit project</button>
             </div>
           )}
+          <div className="settings-backup">
+            <div className="eyebrow">Profile backup</div>
+            <p className="muted">Copies Markdown, saved drafts, graph positions, and session history to a private local folder. Code repositories and provider credentials are excluded.</p>
+            <button type="button" className="btn sm" disabled={backingUp} onClick={async()=>{
+              setBackingUp(true)
+              setBackup('')
+              try { setBackup((await api<{path:string}>('backup',{})).path) }
+              catch(e){ onError(failMessage(e)) }
+              finally{ setBackingUp(false) }
+            }}>{backingUp ? 'Saving…' : 'Create backup'}</button>
+            {backup && <p className="backup-path" role="status">Saved to {backup}</p>}
+          </div>
           {snapshot?.warnings.length ? (
             <div>
               <div className="eyebrow">Warnings</div>
-              {snapshot.warnings.map(w => <div key={w} className="muted">{w}</div>)}
+              {snapshot.warnings.slice(0,20).map((w,i) => <div key={i} className="muted">{w}</div>)}
             </div>
           ) : null}
         </div>

@@ -2,8 +2,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { Entry, Note, Point, Project, Provider, Session, Snapshot } from '../../../packages/shared/src/model'
-import { readVault, writeNote, moveNote, trashNote, Conflict } from './files'
+import type { DraftRecord, Preferences, Entry, Note, Point, Project, Provider, Session, Snapshot } from '../../../packages/shared/src/model'
+import { MAX_TOTAL, MAX_FILES, readVault, writeNote, moveNote, trashNote, Conflict } from './files'
 import { providers } from '../../../packages/shared/src/model'
 import { starter, agentLayout } from './starter'
 
@@ -11,12 +11,19 @@ export class Store {
   readonly db: DatabaseSync
   private notes = new Map<string,Note[]>()
   private warnings = new Map<string,string[]>()
+  private unavailable = new Set<string>()
   constructor(readonly folder:string) {
     mkdirSync(folder,{recursive:true,mode:0o700})
+    this.folder = realpathSync(folder)
     this.db = new DatabaseSync(join(folder,'synapse.db'))
-    this.db.exec(`
+    try {
+      // SQLite owns the writer lock. It is released by the OS even after a crash.
+      this.db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA busy_timeout=500; BEGIN EXCLUSIVE; COMMIT')
+      const version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version)
+      if (version > 2) throw new Error('This profile was created by a newer version of Synapse.')
+      this.db.exec(`
       PRAGMA journal_mode=WAL;
-      PRAGMA busy_timeout=5000;
+      BEGIN IMMEDIATE;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, sessionId TEXT NOT NULL, time INTEGER, type TEXT, text TEXT);
@@ -24,7 +31,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, project TEXT, path TEXT, kind TEXT, source TEXT, done INTEGER, UNIQUE(project,path));
       CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY, x REAL, y REAL);
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, title, body);
-      PRAGMA user_version=1;
+      CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, version TEXT NOT NULL, data TEXT NOT NULL);
+      PRAGMA user_version=2;
+      COMMIT;
     `)
     for(const s of this.sessions()){
       if(s.status==='running'||s.status==='waiting'){
@@ -34,7 +44,49 @@ export class Store {
     }
     if(!this.projects().length) this.seed()
     this.db.exec('DELETE FROM search')
-    for(const p of this.projects()) this.refresh(p)
+    for(const p of this.projects()) this.rescan(p)
+    } catch (error) {
+      this.db.close()
+      if (error instanceof Error && error.message.includes('database is locked')) {
+        throw new Error('Synapse is already using this profile. Open its existing window instead.')
+      }
+      throw error
+    }
+  }
+
+  rescan(p:Project) {
+    try {
+      this.refresh(p)
+    } catch (err) {
+      if (!(err instanceof Conflict) && !(err instanceof Error && 'code' in err && ['ENOENT','EACCES','ENOTDIR','EPERM','ELOOP'].includes(String(err.code)))) throw err
+      this.unavailable.add(p.id)
+      this.warnings.set(p.id,[p.name+' · Vault unavailable. Reconnect its folder and refresh.'])
+    }
+  }
+
+  preferences():Preferences|undefined {
+    const row=this.db.prepare("SELECT value FROM settings WHERE key='preferences'").get()
+    return row ? JSON.parse(String(row.value)) : undefined
+  }
+
+  setPreferences(value:Preferences){
+    this.db.prepare("INSERT OR REPLACE INTO settings VALUES('preferences',?)").run(JSON.stringify(value))
+  }
+
+  draft(id:string):DraftRecord {
+    const row = this.db.prepare('SELECT version,data FROM drafts WHERE id=?').get(id)
+    return row ? {version:String(row.version),draft:JSON.parse(String(row.data))} : {version:'',draft:null}
+  }
+
+  setDraft(id:string, next:DraftRecord):DraftRecord {
+    if (this.draft(id).version !== next.version) throw new Conflict('The draft changed in another window. Save your edits as a new note.')
+    if (!next.draft) {
+      this.db.prepare('DELETE FROM drafts WHERE id=?').run(id)
+      return {version:'',draft:null}
+    }
+    const version=randomUUID()
+    this.db.prepare('INSERT OR REPLACE INTO drafts VALUES(?,?,?)').run(id,version,JSON.stringify(next.draft))
+    return {version,draft:next.draft}
   }
 
   private seed(){
@@ -64,7 +116,7 @@ export class Store {
     return p
   }
   saveProject(p:Project){
-    this.db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(p.id,JSON.stringify(p))
+    this.db.prepare('INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(p.id,JSON.stringify(p))
   }
   addProject(input:Omit<Project,'id'>){
     const id=randomUUID()
@@ -111,6 +163,7 @@ export class Store {
   }
   refresh(p:Project){
     const {files,warnings}=readVault(p)
+    if(warnings.includes('unreadable: .'))throw new Conflict('Cannot read this Markdown vault.')
     const previous=this.notes.get(p.id)??[]
     const meta=this.db.prepare('SELECT * FROM notes WHERE project=?').all(p.id)
     const index=new Map(meta.map(r=>[String(r.path),r]))
@@ -137,6 +190,7 @@ export class Store {
       for(const id of old.keys())remove.run(id)
       this.db.exec('COMMIT')
     }catch(error){this.db.exec('ROLLBACK');throw error}
+    this.unavailable.delete(p.id)
     this.notes.set(p.id,notes)
     this.warnings.set(p.id,warnings)
   }
@@ -147,8 +201,18 @@ export class Store {
     }
     throw new Conflict('Note no longer available. Reload the workspace.')
   }
+  private checkSize(p:Project, body:string, prior?:Note) {
+    if(this.unavailable.has(p.id))throw new Conflict('Vault unavailable. Reconnect its folder and refresh.')
+    const existing = this.notes.get(p.id)??[]
+    const size = existing.reduce((sum,n) => sum + (n.id === prior?.id ? 0 : Buffer.byteLength(n.body)), Buffer.byteLength(body))
+    if ((!prior && existing.length >= MAX_FILES) || size > MAX_TOTAL || this.warnings.get(p.id)?.some(m=>m.includes('limit):'))) {
+      throw new Error('This folder exceeds the vault limit of 10,000 notes or 20 MiB. Move some notes out and refresh.')
+    }
+  }
   create(p:Project,path:string,body:string,kind:Note['kind'],source?:string){
     const id=randomUUID()
+    this.checkSize(p,body)
+    if(source && !this.sessions().some(s=>s.id===source && s.projectId===p.id))throw new Error('Memory source belongs to a different project.')
     writeNote(p,path,body,null)
     this.db.prepare('INSERT OR REPLACE INTO notes VALUES(?,?,?,?,?,0)').run(id,p.id,path,kind,source??null)
     this.refresh(p)
@@ -156,6 +220,7 @@ export class Store {
   }
   update(id:string,revision:string,body:string,kind:Note['kind'],done:boolean){
     const n=this.note(id),p=this.project(n.projectId)
+    this.checkSize(p,body,n)
     writeNote(p,n.path,body,revision)
     this.db.prepare('UPDATE notes SET kind=?,done=? WHERE id=?').run(kind,Number(done),id)
     this.refresh(p)
@@ -182,6 +247,6 @@ export class Store {
   snapshot(providers:Record<Provider,boolean>):Snapshot{
     const positions:Record<string,Point>={}
     for(const row of this.db.prepare('SELECT * FROM positions').all())positions[String(row.id)]={x:Number(row.x),y:Number(row.y)}
-    return {projects:this.projects(),notes:[...this.notes.values()].flat(),sessions:this.sessions(),positions,warnings:[...this.warnings.values()].flat(),providers}
+    return {preferences:this.preferences(),unavailable:[...this.unavailable],projects:this.projects(),notes:[...this.notes.values()].flat(),sessions:this.sessions(),positions,warnings:[...this.warnings.values()].flat(),providers}
   }
 }

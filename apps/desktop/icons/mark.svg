@@ -1,10 +1,47 @@
-<svg viewBox="0 0 64 64" width="512" height="512" xmlns="http://www.w3.org/2000/svg">
-<defs><linearGradient id="l" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#decaff"/><stop offset="1" stop-color="#9164fc"/></linearGradient></defs>
-<rect width="64" height="64" rx="15" fill="#14111f"/>
-<g fill="none" stroke="url(#l)" stroke-width="3.6">
-<ellipse cx="32" cy="32" rx="23" ry="10" transform="rotate(-45 32 32)"/>
-<ellipse cx="32" cy="32" rx="23" ry="10" transform="rotate(45 32 32)"/>
-</g>
-<circle cx="32" cy="32" r="4.3" fill="#e1d7ff"/>
-<circle cx="47" cy="16" r="4.2" fill="#c6adff"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241a33"/>
+      <stop offset="0.42" stop-color="#181222"/>
+      <stop offset="1" stop-color="#110d18"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d8c8ff" stop-opacity="0.16"/>
+      <stop offset="0.28" stop-color="#c4b0ff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#c4b0ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="orbitA" x1="0.12" y1="0.08" x2="0.88" y2="0.92">
+      <stop offset="0" stop-color="#f0e8ff"/>
+      <stop offset="0.45" stop-color="#c9b4ff"/>
+      <stop offset="1" stop-color="#8a68f2"/>
+    </linearGradient>
+    <linearGradient id="orbitB" x1="0.88" y1="0.08" x2="0.12" y2="0.92">
+      <stop offset="0" stop-color="#e6dbff"/>
+      <stop offset="0.5" stop-color="#b79dff"/>
+      <stop offset="1" stop-color="#7a58e4"/>
+    </linearGradient>
+    <linearGradient id="nodeCore" x1="0.3" y1="0.15" x2="0.75" y2="0.9">
+      <stop offset="0" stop-color="#f7f2ff"/>
+      <stop offset="1" stop-color="#d4c4ff"/>
+    </linearGradient>
+    <linearGradient id="nodeWarm" x1="0.25" y1="0.1" x2="0.8" y2="0.95">
+      <stop offset="0" stop-color="#efe6ff"/>
+      <stop offset="1" stop-color="#c4adff"/>
+    </linearGradient>
+    <linearGradient id="nodeCool" x1="0.2" y1="0.15" x2="0.85" y2="0.9">
+      <stop offset="0" stop-color="#e4d8ff"/>
+      <stop offset="1" stop-color="#b79aff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="252" height="252" rx="58" fill="#3a2b52"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#sheen)"/>
+  <rect x="13" y="13" width="230" height="230" rx="49" fill="none" stroke="#e4d6ff" stroke-opacity="0.09" stroke-width="2"/>
+  <g fill="none" stroke-width="15" stroke-linecap="round">
+    <ellipse cx="128" cy="128" rx="94" ry="41" transform="rotate(-45 128 128)" stroke="url(#orbitA)"/>
+    <ellipse cx="128" cy="128" rx="94" ry="41" transform="rotate(45 128 128)" stroke="url(#orbitB)"/>
+  </g>
+  <circle cx="194.5" cy="61.5" r="17.5" fill="url(#nodeWarm)" stroke="#3d2468" stroke-width="4"/>
+  <circle cx="61.5" cy="194.5" r="17.5" fill="url(#nodeCool)" stroke="#3d2468" stroke-width="4"/>
+  <circle cx="128" cy="128" r="18.5" fill="url(#nodeCore)" stroke="#3a215f" stroke-width="4.2"/>
 </svg>

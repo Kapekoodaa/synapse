@@ -2,6 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
+  fsyncSync,
+  realpathSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -15,9 +17,9 @@ import {
 import { dirname, join, resolve, sep } from 'node:path'
 import type { Project } from '../../../packages/shared/src/model'
 
-const MAX_FILE = 1024 * 1024
-const MAX_TOTAL = 20 * 1024 * 1024
-const MAX_FILES = 5000
+export const MAX_FILE = 1024 * 1024
+export const MAX_TOTAL = 20 * 1024 * 1024
+export const MAX_FILES = 10000
 
 export class Conflict extends Error {
   constructor(message: string) {
@@ -40,14 +42,18 @@ function sha(body: string): string {
 
 function decode(buf: Buffer): string | null {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buf)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf)
   } catch {
     return null
   }
 }
 
 function vaultRoot(project: Project): string {
-  return resolve(project.vault)
+  const path = resolve(project.vault)
+  if (realpathSync(path) !== path || !lstatSync(path).isDirectory()) {
+    throw new Conflict('The vault moved or was replaced. Check its location before saving.')
+  }
+  return path
 }
 
 function lstatOrNull(path: string): import("node:fs").Stats | null {
@@ -76,11 +82,11 @@ function partsOf(path: string): string[] {
     throw new Error(`invalid path: ${path}`)
   }
   const parts = path.split('/')
-  if (parts.some((part) => part.length === 0 || part === '.' || part === '..' || part.startsWith('.'))) {
+  if (parts.some((part) => part.length === 0 || part === '.' || part === '..' || part === 'node_modules' || part.startsWith('.'))) {
     throw new Error(`invalid path: ${path}`)
   }
   const base = parts[parts.length - 1]
-  if (base === undefined || !base.endsWith('.md')) throw new Error(`invalid path: ${path}`)
+  if (base === undefined || !base.toLowerCase().endsWith('.md')) throw new Error(`invalid path: ${path}`)
   return parts
 }
 
@@ -110,22 +116,24 @@ function walkNote(project: Project, path: string, missingOk: boolean): string {
 function readRegular(full: string): { body: string; revision: string; mode: number } {
   const st = lstatSync(full)
   if (st.isSymbolicLink() || !st.isFile()) throw new Error(`not a regular file: ${full}`)
+  if (st.size > MAX_FILE) throw new Conflict('This note is larger than 1 MiB.')
   const body = decode(readFileSync(full))
   if (body === null) throw new Error(`non-utf8 file: ${full}`)
   return { body, revision: sha(body), mode: st.mode & 0o777 }
 }
 
-function atomicWrite(full: string, body: string, mode: number, exclusive: boolean): void {
+function atomicWrite(full: string, body: string, mode: number, expected: string | null): void {
   mkdirSync(dirname(full), { recursive: true })
   const tmp = join(dirname(full), `.tmp-${randomBytes(16).toString('hex')}`)
   let fd: number | undefined
   try {
     fd = openSync(tmp, 'wx', mode)
     writeFileSync(fd, body)
+    fsyncSync(fd)
     closeSync(fd)
     fd = undefined
     chmodSync(tmp, mode)
-    if (exclusive) {
+    if (expected === null) {
       try {
         linkSync(tmp, full)
       } catch (err) {
@@ -134,6 +142,7 @@ function atomicWrite(full: string, body: string, mode: number, exclusive: boolea
       }
       unlinkSync(tmp)
     } else {
+      if (readRegular(full).revision !== expected) throw new Conflict("The note changed during save.")
       renameSync(tmp, full)
     }
   } catch (err) {
@@ -162,7 +171,10 @@ export function readVault(project: Project): {
   files: { path: string; body: string; revision: string; updated: number }[]
   warnings: string[]
 } {
-  const vault = vaultRoot(project)
+  let vault: string
+  try { vault = vaultRoot(project) } catch {
+    return { files: [], warnings: ['unreadable: .'] }
+  }
   const files: { path: string; body: string; revision: string; updated: number }[] = []
   const warnings: string[] = []
   let total = 0
@@ -177,6 +189,7 @@ export function readVault(project: Project): {
     }
     names.sort()
     for (const name of names) {
+      if (name.startsWith('.') || name === 'node_modules') continue
       const full = join(dir, name)
       const rel = prefix === '' ? name : `${prefix}/${name}`
       const st = lstatOrNull(full)
@@ -193,7 +206,8 @@ export function readVault(project: Project): {
         walk(full, rel)
         continue
       }
-      if (!st.isFile() || !name.endsWith('.md') || name.startsWith('.')) continue
+      if (!st.isFile() || !name.toLowerCase().endsWith('.md') || name.startsWith('.')) continue
+      try { partsOf(rel) } catch { warnings.push('skipped (invalid name): ' + rel); continue }
       if (files.length >= MAX_FILES) {
         warnings.push(`skipped (file limit): ${rel}`)
         continue
@@ -233,17 +247,18 @@ export function readVault(project: Project): {
 }
 
 export function writeNote(project: Project, path: string, body: string, expected: string | null): void {
+  if (Buffer.byteLength(body) > MAX_FILE) throw new Error("Notes are limited to 1 MiB each.")
   const full = walkNote(project, path, true)
   const st = lstatOrNull(full)
   if (expected === null) {
     if (st !== null) throw new Conflict(`exists: ${path}`)
-    atomicWrite(full, body, 0o644, true)
+    atomicWrite(full, body, 0o600, null)
     return
   }
   if (st === null) throw new Conflict(`missing: ${path}`)
   const current = readRegular(full)
   if (current.revision !== expected) throw new Conflict(`stale: ${path}`)
-  atomicWrite(full, body, current.mode, false)
+  atomicWrite(full, body, current.mode, expected)
 }
 
 export function moveNote(project: Project, path: string, newPath: string, expected: string): void {

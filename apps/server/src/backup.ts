@@ -1,0 +1,253 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { Project, Provider, Session, Status } from '../../../packages/shared/src/model'
+import type { Store } from './store'
+
+import { MAX_FILE, MAX_TOTAL, MAX_FILES } from './files'
+const PROVIDERS: Provider[] = ['codex', 'grok', 'opencode']
+const STATUSES: Status[] = ['running', 'waiting', 'complete', 'error', 'stopped', 'disconnected']
+
+type FileHash = { path: string; sha256: string }
+type Manifest = { version: 1; kind: 'synapse-profile-backup'; created: number; sourceFolder: string; files: FileHash[]; skipped: string[] }
+
+function sha(data: Buffer | string): string { return createHash('sha256').update(data).digest('hex') }
+function fail(message: string): never { throw new Error(message) }
+function rec(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('Invalid backup record.')
+  return value as Record<string, unknown>
+}
+function stat(path: string) {
+  try { return lstatSync(path) } catch (err) {
+    if (typeof err === 'object' && err !== null && 'code' in err && (err as { code: unknown }).code === 'ENOENT') return null
+    throw err
+  }
+}
+function inside(root: string, full: string): void {
+  const base = resolve(root)
+  const resolved = resolve(full)
+  const prefix = base.endsWith(sep) ? base : base + sep
+  if (resolved !== base && !resolved.startsWith(prefix)) fail(`Path escapes root: ${full}`)
+}
+function safe(path: string): string {
+  if (!path || path.includes('\0') || path.includes('\\') || path.startsWith('/') || /^[A-Za-z]:/.test(path)) fail(`Invalid path: ${path}`)
+  if (path.split('/').some((part) => part.length === 0 || part === '.' || part === '..')) fail(`Invalid path: ${path}`)
+  return path
+}
+function under(path: string, folder: string): boolean {
+  const resolved = resolve(path)
+  const root = resolve(folder)
+  return resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep)
+}
+function remap(path: string, from: string, to: string): string {
+  if (!under(path, from)) return path
+  const resolved = resolve(path)
+  const root = resolve(from)
+  return resolved === root ? to : join(to, resolved.slice(root.endsWith(sep) ? root.length : root.length + 1))
+}
+function write(path: string, data: Buffer | string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  writeFileSync(path, data, {mode:0o600,flag:"wx"})
+}
+function active(status: string): boolean { return status === 'running' || status === 'waiting' }
+
+function collect(vault: string, projectId: string): { notes: { path: string; body: Buffer }[]; skipped: string[] } {
+  const root = stat(vault)
+  if (root === null || root.isSymbolicLink() || !root.isDirectory()) fail(`Unavailable source vault: ${projectId}`)
+  const notes: { path: string; body: Buffer }[] = []
+  const skipped: string[] = []
+  let total = 0
+  const walk = (dir: string, prefix: string): void => {
+    let names: string[]
+    try { names = readdirSync(dir) } catch { fail(`Unreadable notes: ${projectId}:${prefix || '.'}`) }
+    for (const name of names.sort()) {
+      const rel = prefix === '' ? name : `${prefix}/${name}`
+      const current = stat(join(dir, name))
+      if (current === null) fail(`Unreadable notes: ${projectId}:${rel}`)
+      if (current.isSymbolicLink()) { skipped.push(`${projectId}:${rel}`); continue }
+      if (current.isDirectory()) {
+        if (name.startsWith('.') || name === 'node_modules') { skipped.push(`${projectId}:${rel}/`); continue }
+        walk(join(dir, name), rel)
+        continue
+      }
+      if (!current.isFile() || name.startsWith('.') || !name.toLowerCase().endsWith('.md')) { skipped.push(`${projectId}:${rel}`); continue }
+      if (notes.length >= MAX_FILES || current.size > MAX_FILE || total + current.size > MAX_TOTAL) fail(`Note limit exceeded: ${projectId}:${rel}`)
+      let body: Buffer
+      try { body = readFileSync(join(dir, name)) } catch { fail(`Unreadable notes: ${projectId}:${rel}`) }
+      if (body.length > MAX_FILE || total + body.length > MAX_TOTAL) fail(`Note limit exceeded: ${projectId}:${rel}`)
+      try { new TextDecoder('utf-8', { fatal: true }).decode(body) } catch { fail(`Unreadable notes: ${projectId}:${rel}`) }
+      notes.push({ path: safe(rel), body })
+      total += body.length
+    }
+  }
+  walk(vault, '')
+  return { notes, skipped }
+}
+
+function readManifest(backup: string): Manifest {
+  let parsed: unknown
+  try { parsed = JSON.parse(readFileSync(join(backup, 'manifest.json'), 'utf8')) } catch { fail('Backup manifest is unreadable.') }
+  const raw = rec(parsed)
+  if (raw.version !== 1 || raw.kind !== 'synapse-profile-backup') fail('Backup is untrusted or uses an unsupported version.')
+  if (typeof raw.sourceFolder !== 'string' || typeof raw.created !== 'number' || !Array.isArray(raw.files) || !Array.isArray(raw.skipped)) fail('Backup manifest is invalid.')
+  const files: FileHash[] = raw.files.map((item) => {
+    const row = rec(item)
+    if (typeof row.path !== 'string' || typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(row.sha256)) fail('Backup file list is invalid.')
+    return { path: safe(row.path), sha256: row.sha256 }
+  })
+  const skipped = raw.skipped.map((item) => { if (typeof item !== 'string') fail('Backup skip list is invalid.'); return item })
+  return { version: 1, kind: 'synapse-profile-backup', created: raw.created, sourceFolder: raw.sourceFolder, files, skipped }
+}
+
+function walkBackup(root: string, prefix: string, found: string[]): void {
+  const dir = prefix === '' ? root : join(root, prefix)
+  const current = lstatSync(dir)
+  if (current.isSymbolicLink() || !current.isDirectory()) fail(`Invalid backup directory: ${prefix || '.'}`)
+  for (const name of readdirSync(dir).sort()) {
+    const rel = safe(prefix === '' ? name : `${prefix}/${name}`)
+    const full = join(root, rel)
+    inside(root, full)
+    const entry = lstatSync(full)
+    if (entry.isSymbolicLink()) fail(`Backup contains a symlink: ${rel}`)
+    if (entry.isDirectory()) walkBackup(root, rel, found)
+    else if (entry.isFile()) found.push(rel)
+    else fail(`Backup contains an unsupported entry: ${rel}`)
+  }
+}
+
+function parseProject(data: string): Project {
+  const p = rec(JSON.parse(data) as unknown)
+  if (typeof p.id !== 'string' || typeof p.name !== 'string' || typeof p.root !== 'string' || typeof p.vault !== 'string' || typeof p.description !== 'string' || typeof p.remote !== 'string' || typeof p.remotePath !== 'string') fail('Backup project record is invalid.')
+  return { id: p.id, name: p.name, root: p.root, vault: p.vault, description: p.description, remote: p.remote, remotePath: p.remotePath }
+}
+
+function parseSession(data: string): Session {
+  const s = rec(JSON.parse(data) as unknown)
+  if (typeof s.id !== 'string' || typeof s.projectId !== 'string' || typeof s.title !== 'string' || typeof s.model !== 'string' || typeof s.externalId !== 'string' || typeof s.updated !== 'number' || typeof s.writable !== 'boolean' || typeof s.location !== 'string' || !Array.isArray(s.context)) fail('Backup session record is invalid.')
+  if (typeof s.provider !== 'string' || !PROVIDERS.includes(s.provider as Provider)) fail('Backup session record is invalid.')
+  if (typeof s.status !== 'string' || !STATUSES.includes(s.status as Status)) fail('Backup session record is invalid.')
+  const context = s.context.map((item) => { if (typeof item !== 'string') fail('Backup session record is invalid.'); return item })
+  return { id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
+}
+
+function rowText(row: unknown): string {
+  return String(rec(row).data)
+}
+
+export function backupProfile(store: Store): string {
+  if (store.sessions().some((session) => active(session.status))) fail('Cannot back up while a session is active.')
+  const folder = resolve(store.folder)
+  const backups = join(folder, 'backups')
+  const existing = stat(backups)
+  if (existing?.isSymbolicLink() || (existing !== null && !existing.isDirectory())) fail('Backups path is not a private directory.')
+  mkdirSync(backups, { recursive: true, mode: 0o700 })
+  chmodSync(backups, 0o700)
+  const id = `${new Date().toISOString().replaceAll(':', '').replaceAll('.', '')}-${randomBytes(8).toString('hex')}`
+  const tmp = join(backups, `.tmp-${id}`)
+  const dest = join(backups, id)
+  mkdirSync(tmp, { mode: 0o700 })
+  try {
+    for(const project of store.projects()) store.refresh(project)
+    const dbPath = join(tmp, 'synapse.db')
+    store.db.exec(`VACUUM INTO '${dbPath.replaceAll("'", "''")}'`)
+    chmodSync(dbPath, 0o600)
+    const files: FileHash[] = [{ path: 'synapse.db', sha256: sha(readFileSync(dbPath)) }]
+    const skipped: string[] = []
+    for (const project of store.projects()) {
+      const collected = collect(project.vault, project.id)
+      skipped.push(...collected.skipped)
+      for (const note of collected.notes) {
+        const rel = `notes/${safe(project.id)}/${note.path}`
+        const out = join(tmp, rel)
+        inside(tmp, out)
+        write(out, note.body)
+        files.push({ path: rel, sha256: sha(note.body) })
+      }
+    }
+    const manifest: Manifest = { version: 1, kind: 'synapse-profile-backup', created: Date.now(), sourceFolder: folder, files, skipped }
+    write(join(tmp, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+    chmodSync(tmp, 0o700)
+    if (stat(dest) !== null) fail('Backup destination already exists.')
+    renameSync(tmp, dest)
+    return dest
+  } catch (err) {
+    rmSync(tmp, { recursive: true, force: true })
+    throw err
+  }
+}
+
+export function restoreProfile(backup: string, target: string): void {
+  const source = resolve(backup)
+  const dest = resolve(target)
+  const sourceStat = stat(source)
+  if (sourceStat === null || sourceStat.isSymbolicLink() || !sourceStat.isDirectory()) fail('Backup path is not a directory.')
+  if (stat(dest) !== null) fail('Restore target already exists.')
+  const found: string[] = []
+  walkBackup(source, '', found)
+  const manifest = readManifest(source)
+  const listed = new Set(manifest.files.map((file) => file.path))
+  if (!listed.has('synapse.db') || !found.includes('manifest.json')) fail('Backup is missing required files.')
+  for (const path of found) {
+    if (path !== 'manifest.json' && !listed.has(path)) fail(`Unexpected file in backup: ${path}`)
+  }
+  for (const file of manifest.files) {
+    if (file.path === 'manifest.json') fail('Backup file list is invalid.')
+    const full = join(source, file.path)
+    inside(source, full)
+    const entry = stat(full)
+    if (entry === null || entry.isSymbolicLink() || !entry.isFile()) fail(`Missing backup file: ${file.path}`)
+    if (sha(readFileSync(full)) !== file.sha256) fail(`Checksum mismatch: ${file.path}`)
+    if (file.path !== 'synapse.db' && !file.path.startsWith('notes/')) fail(`Unexpected backup payload: ${file.path}`)
+    if (file.path.startsWith('notes/')) {
+      const rest = file.path.slice('notes/'.length)
+      const slash = rest.indexOf('/')
+      if (slash <= 0) fail(`Invalid note path: ${file.path}`)
+      safe(rest.slice(0, slash))
+      const notePath = safe(rest.slice(slash + 1))
+      if (!notePath.toLowerCase().endsWith('.md')) fail(`Invalid note path: ${file.path}`)
+    }
+  }
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 })
+  const tmp = join(dirname(dest), `.restore-${randomBytes(8).toString('hex')}`)
+  mkdirSync(tmp, { mode: 0o700 })
+  try {
+    write(join(tmp, 'synapse.db'), readFileSync(join(source, 'synapse.db')))
+    const db = new DatabaseSync(join(tmp, 'synapse.db'))
+    try {
+      const projects = db.prepare('SELECT data FROM projects').all().map((row) => parseProject(rowText(row)))
+      for (const project of projects) {
+        safe(project.id)
+        const managed = under(project.root, manifest.sourceFolder)
+        const liveRoot = managed ? remap(project.root, manifest.sourceFolder, dest) : project.root
+        const liveVault = join(dest, 'projects', project.id, 'Notes')
+        const writeVault = join(tmp, 'projects', project.id, 'Notes')
+        mkdirSync(writeVault, { recursive: true, mode: 0o700 })
+        if (managed) mkdirSync(remap(project.root, manifest.sourceFolder, tmp), { recursive: true, mode: 0o700 })
+        const prefix = `notes/${project.id}/`
+        for (const file of manifest.files) {
+          if (!file.path.startsWith(prefix)) continue
+          const notePath = file.path.slice(prefix.length)
+          const out = join(writeVault, notePath)
+          inside(writeVault, out)
+          if (stat(out) !== null) fail(`Refusing to overwrite restored note: ${notePath}`)
+          write(out, readFileSync(join(source, file.path)))
+        }
+        db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify({ ...project, root: liveRoot, vault: liveVault }), project.id)
+      }
+      for (const row of db.prepare('SELECT data FROM sessions').all()) {
+        const session = parseSession(rowText(row))
+        const location = session.location.startsWith('/') ? remap(session.location, manifest.sourceFolder, dest) : session.location
+        if (location !== session.location) db.prepare('UPDATE sessions SET data=? WHERE id=?').run(JSON.stringify({ ...session, location }), session.id)
+      }
+    } finally {
+      db.close()
+    }
+    chmodSync(tmp, 0o700)
+    if (stat(dest) !== null) fail('Restore target already exists.')
+    renameSync(tmp, dest)
+  } catch (err) {
+    rmSync(tmp, { recursive: true, force: true })
+    throw err
+  }
+}

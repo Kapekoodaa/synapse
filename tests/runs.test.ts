@@ -113,7 +113,6 @@ it('stops a live turn and keeps the stopped status', async () => {
 it('resumes a completed session with the identified external id', async () => {
   codex.mockImplementation(async job => {
     job.hooks.identify('ext-1')
-    job.hooks.identify('ext-2')
   })
   const session = runs.start(projectId, 'codex', 'First', [], false, 'm')
   expect((await waitForStatus(session.id, 'complete')).externalId).toBe('ext-1')
@@ -188,4 +187,13 @@ it('uses the remote location only for remote opencode sessions', async () => {
   const local = runs.start(projectId, 'grok', 'Local', [], false, 'm')
   expect(local.location).toBe(project.root)
   await waitForStatus(local.id, 'complete')
+})
+
+it('refuses a second, conflicting provider session identifier',async()=>{
+  codex.mockImplementation(async job=>{
+    job.hooks.identify('ext-1')
+    job.hooks.identify('ext-2')
+  })
+  const run=runs.start(projectId,'codex','Test',[],false,'')
+  expect((await waitForStatus(run.id,'error')).externalId).toBe('ext-1')
 })

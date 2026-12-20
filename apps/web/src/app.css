@@ -315,3 +315,8 @@ kbd {
   .topbar { padding: 0 10px; }
   .list-pane, .changes { padding: 14px; }
 }
+
+.settings-backup { border-top: 1px solid var(--line); padding-top: 16px; }
+.settings-backup p { font-size: 13px; margin: 6px 0 12px; }
+.backup-path { color: var(--ok); overflow-wrap: anywhere; user-select: text; }
+.storage-warning { display:flex; gap:12px; align-items:center; justify-content:space-between; padding: 8px 18px; background:#392615; color:#ffca81; }

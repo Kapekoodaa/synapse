@@ -22,7 +22,7 @@ NODE_SHA256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
 ARCHIVE="synapse-${VERSION}-linux-x64.tar.gz"
 
 pnpm build
-pnpm desktop
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" pnpm desktop
 
 [[ -f apps/desktop/target/release/synapse ]] || {
   printf 'error: missing apps/desktop/target/release/synapse\n' >&2
@@ -58,7 +58,16 @@ cp -a dist/web/. "${STAGE}/Synapse/runtime/web/"
 cp "${WORKDIR}/${NODE_DIST}/LICENSE" "${STAGE}/Synapse/runtime/LICENSE.node"
 cp apps/desktop/icons/icon.png "${STAGE}/Synapse/icon.png"
 [[ -f README.md ]] && cp README.md "${STAGE}/Synapse/README.md"
-[[ -f THIRD_PARTY_NOTICES.md ]] && cp THIRD_PARTY_NOTICES.md "${STAGE}/Synapse/THIRD_PARTY_NOTICES.md"
+{
+  echo '# Synapse third-party notices'
+  echo
+  echo 'The bundled Node runtime has its own license in runtime/LICENSE.node.'
+  echo
+  node scripts/notices.mjs
+  node scripts/native-notices.mjs
+} > "${STAGE}/Synapse/THIRD_PARTY_NOTICES.md"
+printf 'dev.kapekoodaa.synapse\n' > "${STAGE}/Synapse/.synapse-install"
+
 chmod +x "${STAGE}/Synapse/synapse" "${STAGE}/Synapse/runtime/node"
 
 cat > "${STAGE}/Synapse/install.sh" << 'INSTALL'
@@ -68,7 +77,8 @@ set -euo pipefail
 die() { printf '%s\n' "$*" >&2; exit 1; }
 
 is_synapse_dir() {
-  [[ -d "$1" && -f "$1/synapse" && -d "$1/runtime" ]]
+  [[ ! -L "$1" && -f "$1/synapse" && -d "$1/runtime" && -f "$1/.synapse-install" ]] &&
+    grep -qxF 'dev.kapekoodaa.synapse' "$1/.synapse-install"
 }
 
 escape_desktop_exec() {
@@ -107,14 +117,14 @@ write_desktop() {
 Type=Application
 Version=1.0
 Name=Synapse
-Comment=Synapse
+Comment=Connect Markdown notes and coding sessions
 Exec=${bin}
 Icon=${OPT_DIR}/icon.png
 Path=${OPT_DIR}
 Terminal=false
-Categories=Development;Office;
+Categories=Development;
 StartupWMClass=synapse
-StartupNotify=true
+StartupNotify=false
 ${MARKER}
 EOF
 }
@@ -159,6 +169,23 @@ if [[ -d "$PREV_DIR" ]]; then
 fi
 INSTALL
 chmod +x "${STAGE}/Synapse/install.sh"
+
+cat > "${STAGE}/Synapse/uninstall.sh" <<'REMOVE'
+#!/usr/bin/env bash
+set -eu
+dest="$HOME/.local/opt/synapse"
+launcher="$HOME/.local/share/applications/dev.kapekoodaa.synapse.desktop"
+if [[ -L "$dest" || ! -f "$dest/.synapse-install" ]] || ! grep -Fxq 'dev.kapekoodaa.synapse' "$dest/.synapse-install"; then
+  echo 'No managed Synapse installation found.' >&2
+  exit 1
+fi
+if [[ -f "$launcher" ]] && grep -Fxq 'X-Synapse-Id=dev.kapekoodaa.synapse' "$launcher"; then
+  rm -- "$launcher"
+fi
+rm -r -- "$dest"
+echo 'Removed the app. Your profile, notes, backups and any previous installs were kept.'
+REMOVE
+chmod +x "${STAGE}/Synapse/uninstall.sh"
 
 mkdir -p release
 tar -C "$STAGE" -czf "release/${ARCHIVE}" Synapse

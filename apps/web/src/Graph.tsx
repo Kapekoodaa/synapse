@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { Crosshair, Filter, List, Maximize2, Minus, Network, Plus, RotateCcw, Search, X } from 'lucide-react'
+import { drawDense } from './dense'
 import type { Vertex, Edge } from './network'
 import type { Point } from '../../../packages/shared/src/model'
 import { NodeIcon, colors, labels } from './icons'
@@ -362,6 +363,11 @@ export function Graph(props: GraphProps) {
       ctx.fillRect(0, 0, size.w, size.h)
     }
 
+    if (dots && visibleNodes.length > 420) {
+      const points = new Map(visibleNodes.map(node => [node.id,toScreen(pointOf(node,draft),camera,size)]))
+      drawDense(ctx,visibleNodes,visibleEdges,points,selected,active,size)
+      return
+    }
     const glow = !noGlow && visibleEdges.length < 220 && camera.zoom > 0.34
     const time = timeRef.current
     for (let i = 0; i < visibleEdges.length; i += 1) {

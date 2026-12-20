@@ -39,6 +39,10 @@ export class Runs {
   turn(id: string, prompt: string, context: string[]): Session {
     const session = this.session(id)
     if (this.live.has(id) || active(session)) throw new Error('This session already has a turn in progress.')
+    if (!session.externalId) throw new Error('This run has no provider session ID. Start a new run instead.')
+    const project=this.store.project(session.projectId)
+    const location=session.provider==='opencode' && project.remote ? project.remote+':'+project.remotePath : project.root
+    if(location!==session.location)throw new Error('This session belongs to another workspace location.')
     const notes = this.prepare(session.projectId, prompt, context)
     session.context = [...context]
     session.status = 'running'
@@ -66,6 +70,7 @@ export class Runs {
       session.status = 'running'
       this.save(session)
     }
+    this.log(id,'info',allow ? 'Permission granted for this operation.' : 'Permission denied.')
     wait.resolve(allow)
   }
 
@@ -112,6 +117,8 @@ export class Runs {
         this.log(session.id, type, text)
       },
       identify: externalId => {
+        if (abort.signal.aborted) return
+        if (session.externalId && session.externalId !== externalId) throw new Error('Unexpected provider session ID.')
         if (session.externalId) return
         session.externalId = externalId
         this.save(session)
@@ -142,6 +149,7 @@ export class Runs {
   private permission(session: Session, description: string, signal: AbortSignal): Promise<boolean> {
     if (session.provider !== 'codex') return Promise.reject(new Error('This provider does not support interactive approval.'))
     if (signal.aborted) return Promise.resolve(false)
+    if (this.pending.has(session.id)) return Promise.resolve(false)
     const entry = this.log(session.id, 'approval', description)
     session.status = 'waiting'
     this.save(session)

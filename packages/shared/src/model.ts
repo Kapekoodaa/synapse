@@ -43,7 +43,28 @@ export interface Entry {
   type: 'user' | 'agent' | 'tool' | 'info' | 'approval' | 'error' | 'diff'
   text: string
 }
+export interface Preferences {
+  projectId: string
+  view: 'universe' | 'notes' | 'memory' | 'tasks' | 'sessions' | 'changes'
+  openId: string
+  selected: string
+  reduceMotion: boolean
+  noGlow: boolean
+  inspector: boolean
+}
+export interface Draft {
+  body:string
+  kind:Kind
+  done:boolean
+  revision:string
+}
+export interface DraftRecord {
+  version:string
+  draft:Draft | null
+}
 export interface Snapshot {
+  preferences?: Preferences
+  unavailable?: string[]
   projects: Project[]
   notes: Note[]
   sessions: Session[]
