@@ -13,3 +13,4 @@ gen/schemas/
 apps/desktop/resources/
 release/
 .DS_Store
+apps/desktop/gen/

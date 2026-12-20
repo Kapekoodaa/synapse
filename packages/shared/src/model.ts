@@ -1,0 +1,71 @@
+export type Provider = 'codex' | 'grok' | 'opencode'
+export type Kind = 'note' | 'task' | 'memory'
+export type Status = 'running' | 'waiting' | 'complete' | 'error' | 'stopped' | 'disconnected'
+export type Point = { x: number; y: number }
+export interface Project {
+  id: string
+  name: string
+  root: string
+  vault: string
+  description: string
+  remote: string
+  remotePath: string
+}
+export interface Note {
+  id: string
+  projectId: string
+  title: string
+  path: string
+  kind: Kind
+  body: string
+  revision: string
+  updated: number
+  source?: string
+  done?: boolean
+}
+export interface Session {
+  id: string
+  projectId: string
+  title: string
+  provider: Provider
+  model: string
+  externalId: string
+  status: Status
+  context: string[]
+  updated: number
+  writable: boolean
+  location: string
+}
+export interface Entry {
+  id: number
+  sessionId: string
+  time: number
+  type: 'user' | 'agent' | 'tool' | 'info' | 'approval' | 'error' | 'diff'
+  text: string
+}
+export interface Snapshot {
+  projects: Project[]
+  notes: Note[]
+  sessions: Session[]
+  positions: Record<string,Point>
+  warnings: string[]
+  providers: Record<Provider, boolean>
+}
+export type Signal = { type: 'update' } | { type: 'event'; entry: Entry } | { type: 'stream'; sessionId:string; text:string }
+export const providers: Provider[] = ['codex','grok','opencode']
+export const names = {codex:'Codex',grok:'Grok Build',opencode:'OpenCode'}
+export const active = (s:Session) => s.status==='running' || s.status==='waiting'
+export interface Hooks {
+  message:(text:string)=>void
+  stream:(text:string)=>void
+  event:(type:Entry['type'],text:string)=>void
+  identify:(externalId:string)=>void
+  permission:(description:string)=>Promise<boolean>
+}
+export interface Job {
+  session:Session
+  project:Project
+  prompt:string
+  hooks:Hooks
+  signal:AbortSignal
+}
