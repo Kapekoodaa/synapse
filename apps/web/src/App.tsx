@@ -38,6 +38,7 @@ import {NotePane} from './NotePane'
 import {ProjectForm} from './ProjectForm'
 import {RunForm} from './RunForm'
 import {LinkSession} from './LinkSession'
+import {SessionsLive} from './SessionsLive'
 import {SessionPane} from './SessionPane'
 
 type View = 'universe' | 'notes' | 'tasks' | 'memory' | 'sessions' | 'changes'
@@ -161,6 +162,7 @@ export default function App() {
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 900)
   const [live, setLive] = useState(false)
   const [events, setEvents] = useState<Entry[]>([])
+  const [, updateGrid] = useState(0)
   const streams = useRef(new Map<string,string>())
   const [stream,setStream]=useState({sessionId:'',text:''})
   const pendingLayout=useRef(0)
@@ -273,6 +275,7 @@ export default function App() {
     let timer = 0
     let delay = 800
     let syncTimer = 0
+    let gridFrame = 0
 
     const connect = () => {
       if (closed) return
@@ -307,6 +310,12 @@ export default function App() {
         }
         if (signal.type === 'stream') {
           streams.current.set(signal.sessionId,signal.text)
+          if (viewRef.current==='sessions' && !openRef.current && !gridFrame) {
+            gridFrame = window.requestAnimationFrame(() => {
+              gridFrame = 0
+              updateGrid(n => n + 1)
+            })
+          }
           if (openRef.current===signal.sessionId && viewRef.current==='sessions')setStream({sessionId:signal.sessionId,text:signal.text})
           return
         }
@@ -321,6 +330,7 @@ export default function App() {
       closed = true
       window.clearTimeout(timer)
       window.clearTimeout(syncTimer)
+      window.cancelAnimationFrame(gridFrame)
       socket?.close()
     }
   }, [refresh])
@@ -329,7 +339,7 @@ export default function App() {
     if (!snapshot) return
     for (const session of snapshot.sessions) {
       const prev = statusRef.current[session.id]
-      if (prev && prev!==session.status && !active(session)) {
+      if (!active(session) && (prev!==session.status || streams.current.has(session.id))) {
         streams.current.delete(session.id)
         if (openRef.current===session.id)setStream({sessionId:'',text:''})
       }
@@ -812,8 +822,10 @@ export default function App() {
                   <button className="btn sm" onClick={() => setLinkOpen(true)}><Link2 size={14} />Link session</button>
                   <button className="btn primary sm" onClick={() => launch()}><Play size={14} />Run agent</button>
                 </div>
+                <SessionsLive sessions={projectSessions} streams={Object.fromEntries(streams.current)}
+                  onOpen={id => go('sessions', id)} />
                 {projectSessions.length === 0 && <div className="empty">No sessions yet</div>}
-                {projectSessions.slice().sort((a, b) => b.updated - a.updated).map(session => (
+                {projectSessions.filter(session => !active(session)).sort((a, b) => b.updated - a.updated).map(session => (
                   <button key={session.id} className="list-row" onClick={() => go('sessions', session.id)}>
                     <ProviderIcon provider={session.provider} size={16} />
                     <span>{session.title}</span>

@@ -9,10 +9,12 @@ import { attach, MAX_INPUT, type Reference } from '../../../packages/shared/src/
 import { relative,isAbsolute } from 'node:path'
 import { redact } from './redact'
 const TIMEOUT = 45 * 60 * 1000
+const STREAM_FLUSH_MS = 200
 
 export class Runs {
-  private live = new Map<string, { abort: AbortController; done: Promise<void> }>()
+  private live = new Map<string, { abort: AbortController; done: Promise<void>; preview?: string }>()
   private pending = new Map<string, { entryId: number; resolve: (allow: boolean) => void }>()
+  private streams = new Map<string, { text: string; timer: ReturnType<typeof setTimeout> | undefined; signal: AbortSignal }>()
 
   constructor(private store: Store, private emit: (signal: Signal) => void) {}
 
@@ -133,6 +135,8 @@ export class Runs {
     let failed = false
     let disconnected = false
     const project = this.store.project(session.projectId)
+    const drop = () => this.dropStream(session.id)
+    abort.signal.addEventListener('abort', drop, { once: true })
     const hooks: Hooks = {
       changed: path => {
         if (abort.signal.aborted) return
@@ -144,8 +148,12 @@ export class Runs {
         current.changedFiles=session.changedFiles=[...paths,local]
         this.save(current)
       },
-      message: text => { if (!abort.signal.aborted) this.log(session.id, 'agent', text) },
-      stream: text => { if (!abort.signal.aborted) this.emit({ type: 'stream', sessionId: session.id, text:redact(text.slice(-120000)) }) },
+      message: text => {
+        if (abort.signal.aborted) return
+        this.flushStream(session.id)
+        this.log(session.id, 'agent', text)
+      },
+      stream: text => { if (!abort.signal.aborted) this.queueStream(session.id, text, abort.signal) },
       event: (type, text) => {
         if (abort.signal.aborted) return
         if (type === 'error') failed = true
@@ -168,6 +176,9 @@ export class Runs {
       failed = true
       if (!abort.signal.aborted) this.log(session.id, 'error', error instanceof Error ? error.message : String(error))
     }
+    abort.signal.removeEventListener('abort', drop)
+    if (abort.signal.aborted) this.dropStream(session.id)
+    else this.flushStream(session.id)
     this.clear(session.id)
     const current = this.session(session.id)
     if (current.status === 'stopped') return
@@ -179,6 +190,50 @@ export class Runs {
     }
     current.status = disconnected ? 'disconnected' : failed ? 'error' : 'complete'
     this.save(current)
+  }
+
+  replayStreams(send: (signal: Signal) => void): void {
+    for (const [sessionId,run] of this.live) {
+      if (run.preview && !run.abort.signal.aborted) send({type:'stream',sessionId,text:run.preview})
+    }
+  }
+
+  private queueStream(sessionId: string, text: string, signal: AbortSignal): void {
+    if (signal.aborted) return
+    const slice = text.slice(-120000)
+    const pending = this.streams.get(sessionId)
+    if (pending) {
+      pending.text = slice
+      return
+    }
+    const next = { text: slice, timer: undefined as ReturnType<typeof setTimeout> | undefined, signal }
+    this.streams.set(sessionId, next)
+    next.timer = setTimeout(() => {
+      next.timer = undefined
+      this.flushStream(sessionId)
+    }, STREAM_FLUSH_MS)
+  }
+
+  private flushStream(sessionId: string): void {
+    const pending = this.streams.get(sessionId)
+    if (!pending) return
+    if (pending.timer !== undefined) {
+      clearTimeout(pending.timer)
+      pending.timer = undefined
+    }
+    this.streams.delete(sessionId)
+    if (pending.signal.aborted) return
+    const text = redact(pending.text)
+    const run = this.live.get(sessionId)
+    if (run) run.preview = text
+    this.emit({ type: 'stream', sessionId, text })
+  }
+
+  private dropStream(sessionId: string): void {
+    const pending = this.streams.get(sessionId)
+    if (!pending) return
+    if (pending.timer !== undefined) clearTimeout(pending.timer)
+    this.streams.delete(sessionId)
   }
 
   private permission(session: Session, description: string, signal: AbortSignal): Promise<boolean> {

@@ -107,6 +107,7 @@ export async function serve(folder:string, assets:string, port=0){
    socket.once('close',()=>peers.delete(socket))
    socket.on('error',()=>peers.delete(socket))
    socket.send(JSON.stringify({type:'update'}))
+   runs.replayStreams(signal=>socket.send(JSON.stringify(signal)))
  })
  if(assets)await app.register(staticFiles,{root:assets})
  app.setErrorHandler((err,_,reply)=>{
