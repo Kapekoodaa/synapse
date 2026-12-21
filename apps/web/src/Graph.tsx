@@ -160,7 +160,6 @@ export function Graph(props: GraphProps) {
   const [draft, setDraft] = useState<{ id: string; point: Point } | null>(null)
   const [reduced, setReduced] = useState(false)
   const [hidden, setHidden] = useState(false)
-  const [tick, setTick] = useState(0)
 
   camRef.current = camera
   sizeRef.current = size
@@ -200,7 +199,7 @@ export function Graph(props: GraphProps) {
   const dots = camera.zoom < DOT_ZOOM || (visibleNodes.length > 280 && camera.zoom < 0.72)
   const showLabels = camera.zoom >= LABEL_ZOOM && !dots
   const scale = nodeScale(camera.zoom)
-  const animate = active.size > 0 && visibleNodes.length < 450 && !reduceMotion && !reduced && !hidden && view === 'graph'
+  const animate = active.size > 0 && !(dots && visibleNodes.length > 420) && visibleNodes.length < 450 && !reduceMotion && !reduced && !hidden && view === 'graph'
 
   const applyCamera = useCallback((next: Camera, user: boolean) => {
     const zoom = clamp(next.zoom, ZOOM_MIN, ZOOM_MAX)
@@ -312,21 +311,7 @@ export function Graph(props: GraphProps) {
     return () => el.removeEventListener('wheel', onWheel)
   }, [view, zoomAt])
 
-  useEffect(() => {
-    if (!animate) return
-    let frame = 0
-    const loop = (now: number): void => {
-      if (now - timeRef.current >= 40) {
-        timeRef.current = now
-        setTick((n) => (n + 1) % 100000)
-      }
-      frame = window.requestAnimationFrame(loop)
-    }
-    frame = window.requestAnimationFrame(loop)
-    return () => window.cancelAnimationFrame(frame)
-  }, [animate])
-
-  useEffect(() => {
+  const paint = useCallback(() => {
     const canvas = canvasRef.current
     if (!canvas || view !== 'graph') return
     const ctx = canvas.getContext('2d')
@@ -451,11 +436,25 @@ export function Graph(props: GraphProps) {
     draft,
     selected,
     size,
-    tick,
     view,
     visibleEdges,
     visibleNodes,
   ])
+
+  useLayoutEffect(() => {
+    paint()
+    if (!animate) return
+    let frame = 0
+    const loop = (now: number) => {
+      if (now - timeRef.current >= 40) {
+        timeRef.current = now
+        paint()
+      }
+      frame = window.requestAnimationFrame(loop)
+    }
+    frame = window.requestAnimationFrame(loop)
+    return () => window.cancelAnimationFrame(frame)
+  }, [paint, animate])
 
   const localPoint = (event: { clientX: number; clientY: number }): Point => {
     const el = rootRef.current

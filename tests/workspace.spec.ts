@@ -315,6 +315,16 @@ test('renames a unique note and keeps the new path after reload', async ({ page 
   await page.locator('.note-pane').getByRole('button', { name: 'Rename' }).click()
   const pathInput = page.getByLabel('New path')
   await pathInput.fill('Playwright-Rename-To.md')
+  // A workspace refresh used to reset the text being typed in the rename box.
+  const workspace = page.waitForResponse(response => response.url().endsWith('/api/workspace'))
+  const url = new URL(appUrl)
+  const response = await page.request.post(url.origin + '/api/projects/welcome/refresh', {
+    headers:{authorization:'Bearer ' + new URLSearchParams(url.hash.slice(1)).get('token')},data:{},
+  })
+  expect(response.ok()).toBe(true)
+  await workspace
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(pathInput).toHaveValue('Playwright-Rename-To.md')
   await pathInput.press('Enter')
   await expect(page.locator('.note-path')).toHaveText('Playwright-Rename-To.md')
   await expect(page.locator('.note-title')).toHaveText('Playwright-Rename-To')

@@ -1,6 +1,13 @@
 export type Provider = 'codex' | 'grok' | 'opencode'
 export type Kind = 'note' | 'task' | 'memory'
-export type Status = 'running' | 'waiting' | 'complete' | 'error' | 'stopped' | 'disconnected'
+export type Status = 'running' | 'waiting' | 'complete' | 'error' | 'stopped' | 'disconnected' | 'linked'
+export type LinkProvider = Exclude<Provider, 'grok'>
+export interface SavedThread {
+  externalId: string
+  title: string
+  updated: number
+  active: boolean
+}
 export type Point = { x: number; y: number }
 export interface Project {
   id: string

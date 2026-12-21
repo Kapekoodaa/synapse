@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { Signal, Project } from '../../../packages/shared/src/model'
 import { providers } from '../../../packages/shared/src/model'
 import { available } from './cli'
+import { discover } from './discover'
 import { Conflict } from './files'
 import { Store } from './store'
 import { Runs } from './runs'
@@ -21,6 +22,8 @@ const path=z.string().min(4).max(500).regex(/\.md$/i)
 const id=z.string().min(1).max(128)
 const revision=z.string().length(64)
 const context=z.array(id).max(50)
+const linkProvider=z.enum(['codex','opencode'])
+const model=z.string().max(128).regex(/^[\w.\/#:-]*$/)
 const prompt=z.string().trim().min(1).max(40000)
 const projectSchema=z.object({
  name:z.string().trim().min(1).max(80),description:z.string().max(800).default(''),
@@ -158,7 +161,18 @@ export async function serve(folder:string, assets:string, port=0){
  post('notes/:id/trash',z.object({revision}),(b,id)=>store.trash(id,b.revision))
  post('position/:id',z.object({x:z.number().min(-1e7).max(1e7),y:z.number().min(-1e7).max(1e7)}),(b,id)=>store.position(id,b))
  post('reset/:id',z.object({}),(_,id)=>store.resetPositions(store.project(id)))
- post('sessions',turn.extend({projectId:id,provider:z.enum(providers),model:z.string().max(128).regex(/^[\w.\/#:-]*$/),writable:z.boolean()}),
+ app.post<{Params:{id:string}}>('/api/projects/:id/discover',async r=>{
+   const {provider}=z.object({provider:linkProvider}).parse(r.body)
+   return discover(store.project(id.parse(r.params.id)),provider)
+ })
+ app.post('/api/sessions/link',async r=>{
+   const input=z.object({projectId:id,provider:linkProvider,externalId:id,model}).parse(r.body)
+   const threads=await discover(store.project(input.projectId), input.provider)
+   const thread=threads.find(item=>item.externalId===input.externalId)
+   if (!thread) throw new Error('This conversation is no longer available for the selected project.')
+   return runs.link(input.projectId, input.provider, thread, input.model)
+ })
+ post('sessions',turn.extend({projectId:id,provider:z.enum(providers),model,writable:z.boolean()}),
   b=>runs.start(b.projectId,b.provider,b.prompt,b.context,b.writable,b.model,b.expected))
  post('sessions/:id/turn',turn,(b,id)=>runs.turn(id,b.prompt,b.context,b.expected))
  post('sessions/:id/stop',z.object({}),(_,id)=>runs.stop(id))

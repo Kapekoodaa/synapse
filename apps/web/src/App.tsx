@@ -5,6 +5,7 @@ import {
   CheckSquare,
   FileDiff,
   FileText,
+  Link2,
   MessagesSquare,
   Orbit,
   PanelLeft,
@@ -36,6 +37,7 @@ import {network, type Vertex} from './network'
 import {NotePane} from './NotePane'
 import {ProjectForm} from './ProjectForm'
 import {RunForm} from './RunForm'
+import {LinkSession} from './LinkSession'
 import {SessionPane} from './SessionPane'
 
 type View = 'universe' | 'notes' | 'tasks' | 'memory' | 'sessions' | 'changes'
@@ -173,6 +175,7 @@ export default function App() {
   const [notePath, setNotePath] = useState('Untitled.md')
   const [noteKind, setNoteKind] = useState<Kind>('note')
   const [noteBody, setNoteBody] = useState('')
+  const [linkOpen, setLinkOpen] = useState(false)
   const [runOpen, setRunOpen] = useState(false)
   const [runProvider, setRunProvider] = useState<Provider>('codex')
   const [runContext, setRunContext] = useState<string[]>([])
@@ -269,6 +272,7 @@ export default function App() {
     let socket: WebSocket | null = null
     let timer = 0
     let delay = 800
+    let syncTimer = 0
 
     const connect = () => {
       if (closed) return
@@ -278,7 +282,6 @@ export default function App() {
       socket.onopen = () => {
         delay = 800
         setLive(true)
-        void refresh()
       }
       socket.onclose = () => {
         setLive(false)
@@ -291,9 +294,15 @@ export default function App() {
         const signal = parseSignal(String(event.data))
         if (!signal) return
         if (signal.type === 'update') {
-          void refresh()
-          const id = openRef.current
-          if (viewRef.current === 'sessions' && id) void loadEvents(id)
+          // A single provider response can generate several metadata updates.
+          // Keep the text stream immediate and coalesce full workspace reads.
+          if (!syncTimer) syncTimer = window.setTimeout(() => {
+            syncTimer = 0
+            if (closed) return
+            void refresh()
+            const id = openRef.current
+            if (viewRef.current === 'sessions' && id) void loadEvents(id)
+          }, 100)
           return
         }
         if (signal.type === 'stream') {
@@ -311,6 +320,7 @@ export default function App() {
     return () => {
       closed = true
       window.clearTimeout(timer)
+      window.clearTimeout(syncTimer)
       socket?.close()
     }
   }, [refresh])
@@ -540,6 +550,17 @@ export default function App() {
       return {...cur, positions}
     })
     saveLayout('reset/' + project.id, {})
+  }
+
+  function showSession(session: Session) {
+    refreshSeq.current++
+    setSnapshot(cur => cur && !cur.sessions.some(s => s.id === session.id)
+      ? {...cur, sessions: [...cur.sessions, session]} : cur)
+    void refresh()
+    setLinkOpen(false)
+    setRunOpen(false)
+    setProjectId(session.projectId)
+    go('sessions', session.id)
   }
 
   function switchProject(id: string) {
@@ -788,6 +809,7 @@ export default function App() {
                     <h2>Sessions</h2>
                   </div>
                   <span className="spacer" />
+                  <button className="btn sm" onClick={() => setLinkOpen(true)}><Link2 size={14} />Link session</button>
                   <button className="btn primary sm" onClick={() => launch()}><Play size={14} />Run agent</button>
                 </div>
                 {projectSessions.length === 0 && <div className="empty">No sessions yet</div>}
@@ -885,6 +907,13 @@ export default function App() {
         </form>
       </Modal>
 
+      <Modal open={linkOpen} title="Link session" onOpenChange={setLinkOpen}>
+        {linkOpen && project && snapshot && (
+          <LinkSession key={project.id} project={project} installed={snapshot.providers}
+            onLinked={showSession} onError={onError} />
+        )}
+      </Modal>
+
       <Modal open={runOpen} title="Run agent" onOpenChange={setRunOpen} wide>
         {project && snapshot && (
           <RunForm
@@ -893,14 +922,7 @@ export default function App() {
             installed={snapshot.providers}
             initialProvider={runProvider}
             initialContext={runContext}
-            onStart={session => {
-              refreshSeq.current++
-              setSnapshot(cur => cur && !cur.sessions.some(s => s.id === session.id)
-                ? {...cur, sessions: [...cur.sessions, session]} : cur)
-              void refresh()
-              setRunOpen(false)
-              go('sessions', session.id)
-            }}
+            onStart={showSession}
             onError={onError}
           />
         )}

@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Job, Provider } from '../../../packages/shared/src/model'
+import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 
 type State = { text: string; seen: boolean; ids: Map<string, string>; session: string }
 
@@ -19,7 +19,7 @@ function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
-function resolveCli(cli: string): string | undefined {
+export function resolveCli(cli: string): string | undefined {
   if (isAbsolute(cli)) {
     try { accessSync(cli,constants.X_OK);return cli } catch { return undefined }
   }
@@ -142,25 +142,29 @@ function openArgs(job: Job): string[] {
   return args
 }
 
+export function openCodeCommand(project: Project, options: string[]): {file: string; args: string[]} {
+  const remote = project.remote.trim()
+  if (remote) {
+    if (!isAbsolute(project.remotePath) || project.remotePath.includes('\0')) throw new Error('Remote path must be absolute')
+    if (!/^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$/.test(remote)) throw new Error('Remote must be user@host')
+    const ssh = resolveCli('ssh')
+    if (!ssh) throw new Error('ssh is not available')
+    const inner = ['opencode', ...options].map(quote).join(' ')
+    const args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ConnectionAttempts=1', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '--', remote, `export PATH="$HOME/.opencode/bin:$PATH"; cd ${quote(project.remotePath)} && ${inner}`]
+    return { file: ssh, args }
+  }
+  const file = resolveCli('opencode')
+  if (!file) throw new Error('OpenCode is not available')
+  return { file, args: options }
+}
+
 async function launch(job: Job, provider: Provider): Promise<void | 'disconnected'> {
   const remote = job.project.remote.trim()
   if (provider === 'grok' && remote) throw new Error('Remote Grok is not supported')
-  if (remote && (!isAbsolute(job.project.remotePath) || job.project.remotePath.includes('\0'))) throw new Error('Remote path must be absolute')
-  if (remote && !/^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$/.test(remote)) throw new Error('Remote must be user@host')
-  let file: string
-  let args: string[]
-  if (provider === 'opencode' && remote) {
-    const ssh = resolveCli('ssh')
-    if (!ssh) throw new Error('ssh is not available')
-    const inner = ['opencode', ...openArgs(job)].map(quote).join(' ')
-    file = ssh
-    args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ConnectionAttempts=1', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '--', remote, `export PATH="$HOME/.opencode/bin:$PATH"; cd ${quote(job.project.remotePath)} && ${inner}`]
-  } else {
-    const bin = resolveCli(provider === 'grok' ? 'grok' : 'opencode')
-    if (!bin) throw new Error(`${provider} is not available`)
-    file = bin
-    args = provider === 'grok' ? grokArgs(job) : openArgs(job)
-  }
+  const {file, args} = provider === 'opencode'
+    ? openCodeCommand(job.project, openArgs(job))
+    : {file: resolveCli('grok'), args: grokArgs(job)}
+  if (!file) throw new Error('Grok Build is not available')
   const child = spawn(file, args, { cwd: job.project.root, detached: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] })
   const stdin = child.stdin
   const stdout = child.stdout

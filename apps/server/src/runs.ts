@@ -3,7 +3,7 @@ import { runCli } from './cli'
 import { runCodex } from './codex'
 import type { Store } from './store'
 import { active } from '../../../packages/shared/src/model'
-import type { Entry, Hooks, Job, Note, Provider, Session, Signal } from '../../../packages/shared/src/model'
+import type { Entry, Hooks, Job, Note, Provider, Session, Signal, SavedThread, LinkProvider } from '../../../packages/shared/src/model'
 
 import { attach, MAX_INPUT, type Reference } from '../../../packages/shared/src/context'
 import { relative,isAbsolute } from 'node:path'
@@ -35,6 +35,26 @@ export class Runs {
     }
     this.save(session)
     this.launch(session, prompt, notes)
+    return session
+  }
+
+  link(projectId: string, provider: LinkProvider, thread: SavedThread, model: string): Session {
+    const project = this.store.project(projectId)
+    const location = project.remote ? project.remote + ':' + project.remotePath : project.root
+    const matching = this.store.sessions().find(session => session.provider === provider &&
+      session.externalId === thread.externalId && session.location === location)
+    if (matching) {
+      if (matching.projectId !== projectId) throw new Error('This conversation is already linked to another project.')
+      return matching
+    }
+    if (thread.active) throw new Error('Wait for the current turn to finish before linking.')
+    const session: Session = {
+      id: randomUUID(), title: thread.title, projectId, provider, location,
+      model: provider === 'opencode' ? model : '', writable: false,
+      externalId: thread.externalId, status: 'linked', updated: Date.now(), context: [],
+    }
+    this.save(session)
+    this.log(session.id,'info','Linked a saved conversation. Earlier messages stay in the provider. No prompt has been sent.')
     return session
   }
 

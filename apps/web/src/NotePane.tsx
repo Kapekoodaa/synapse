@@ -214,7 +214,6 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
       setKind(note.kind)
       setDone(!!note.done)
       setRevision(note.revision)
-      setPath(note.path)
       setConflict(false)
       return
     }
@@ -376,7 +375,7 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
         </div>
         {renaming ? (
           <div className="row">
-            <input aria-label="New path" value={path} onChange={e => setPath(e.target.value)} onKeyDown={e => {if (e.key === 'Enter') void rename()}} />
+            <input aria-label="New path" value={path} onChange={e => setPath(e.target.value)} onKeyDown={e => {if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy) void rename()}} />
             <button className="btn primary sm" disabled={busy} onClick={() => void rename()}>Rename</button>
             <button className="btn ghost sm" onClick={() => {setPath(note.path); setRenaming(false)}}>Cancel</button>
           </div>
@@ -389,7 +388,7 @@ export function NotePane({note, notes, onOpen, onGone, onError, onRun, onSaved}:
           )}
           <button className="btn primary sm" disabled={busy || !dirty} onClick={() => void save()}><Save size={14} />Save</button>
           <button className="btn sm" disabled={busy} onClick={() => void run()}><Play size={14} />Run</button>
-          <button className="icon" title="Rename" aria-label="Rename" disabled={busy} onClick={() => setRenaming(true)}><Pencil size={16} /></button>
+          <button className="icon" title="Rename" aria-label="Rename" disabled={busy} onClick={() => {setPath(note.path); setRenaming(true)}}><Pencil size={16} /></button>
           <button className="icon" title="Move to trash" aria-label="Move to trash" disabled={busy} onClick={() => void trash()}><Trash2 size={16} /></button>
         </div>
       </header>

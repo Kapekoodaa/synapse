@@ -439,3 +439,19 @@
     padding: 12px 12px 12px 20px;
   }
 }
+
+.linked-candidate {
+  padding: 10px 8px;
+  min-width: 0;
+  gap: 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.linked-candidate:has(input:checked) { background: rgba(154,125,255,.13); }
+.linked-candidate:focus-within { outline: 1px solid var(--accent); outline-offset: -2px; }
+.linked-candidate:hover { background: rgba(159,153,190,.11); }
+.linked-candidate input { flex: 0 0 15px; width: 15px; height: 15px; }
+.linked-candidate .link-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.linked-candidate small { display: block; font-size: 11px; }
+.linked-candidate > .muted { font-size: 11px; }
+.session-state.linked { color: #b6a1ff; }

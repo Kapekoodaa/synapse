@@ -7,7 +7,7 @@ import type { Store } from './store'
 
 import { MAX_FILE, MAX_TOTAL, MAX_FILES } from './files'
 const PROVIDERS: Provider[] = ['codex', 'grok', 'opencode']
-const STATUSES: Status[] = ['running', 'waiting', 'complete', 'error', 'stopped', 'disconnected']
+const STATUSES: Status[] = ['running', 'waiting', 'complete', 'error', 'stopped', 'disconnected', 'linked']
 
 type FileHash = { path: string; sha256: string }
 type Manifest = { version: 1; kind: 'synapse-profile-backup'; created: number; sourceFolder: string; files: FileHash[]; skipped: string[] }
