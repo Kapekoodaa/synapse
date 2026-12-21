@@ -59,3 +59,13 @@ Recheck with bash scripts/check.sh, then run scripts/test-package.sh against the
 archive. Use scripts/screenshots.mjs only with the sample profile. Before a wider release,
 test other desktop and distribution combinations, measure native memory on additional devices
 and confirm the distribution license and audience. No unattended provider or CI runs are enabled.
+
+The packaged desktop on an isolated KWin Wayland display averaged about 0.06% of one
+logical CPU over 45 seconds. The resident proportional set was 295 MiB including the Node
+backend. The client accounted for 237 MiB, higher than the 200 MiB target. The software
+rendering X11 test used more memory. A temporary SSH round trip also carried the browser,
+WebSocket events and a Markdown save using a disposable profile.
+
+The Linux packaging command now remaps local compiler paths and fails if the native binary
+still contains the build user's home directory. Verify the archive and downloaded copy
+before distributing this private candidate.

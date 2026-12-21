@@ -22,12 +22,28 @@ NODE_SHA256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
 ARCHIVE="synapse-${VERSION}-linux-x64.tar.gz"
 
 pnpm build
+# Rust panic locations can embed the developer's registry and checkout paths.
+# Use the encoded form to preserve spaces in directory names.
+separator=$'\x1f'
+flags="${CARGO_ENCODED_RUSTFLAGS:-}"
+if [[ -z "$flags" && -n "${RUSTFLAGS:-}" ]]; then
+  read -ra prior_flags <<< "$RUSTFLAGS"
+  flags="$(IFS="$separator"; printf '%s' "${prior_flags[*]}")"
+fi
+for mapping in "$HOME=/build/home" "$ROOT=/build/synapse"; do
+  flags+="${flags:+$separator}--remap-path-prefix=$mapping"
+done
+export CARGO_ENCODED_RUSTFLAGS="$flags"
 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" pnpm desktop
 
 [[ -f apps/desktop/target/release/synapse ]] || {
   printf 'error: missing apps/desktop/target/release/synapse\n' >&2
   exit 1
 }
+if [[ "$HOME" != "/" ]] && LC_ALL=C grep -aFq -- "$HOME/" apps/desktop/target/release/synapse; then
+  printf 'error: build path remained in the native executable\n' >&2
+  exit 1
+fi
 [[ -f dist/server.mjs ]] || {
   printf 'error: missing dist/server.mjs\n' >&2
   exit 1
