@@ -35,3 +35,27 @@ profile restart, saved-note and removal checks in an isolated home. Typecheck, p
 A separate long-running browser test is exercising the bundled Node runtime.
 Use bash scripts/check.sh for concise verification. Finish the real provider recheck, native
 measurements and final artifact review before tagging. Keep all personal captures outside Git.
+
+## Linux alpha 2 verification
+
+The private Linux candidate includes explicit linking of saved Codex and OpenCode sessions,
+an approval inbox, exact preview checks, verified Codex file nodes, SSH disconnect recovery
+and installer rollback. Link discovery accepts only the exact project directory. A link
+records no earlier transcript and starts no turn. A follow-up uses the selected provider ID.
+
+On the test laptop, 67 Vitest cases, 17 Playwright workflows and two Rust tests passed.
+Disposable projects passed real two-turn Codex, Grok Build and local and remote OpenCode
+checks. A fresh profile linked Codex and both OpenCode conversations and resumed each after
+a restart. Terminating just the SSH connection for a test job produced a disconnected
+state. Only an explicit follow-up resumed it. Approval rejection and cancellation used
+controlled provider fixtures. These tests are separate from CI.
+
+The browser benchmark measured 925 ms to startup. For 10,000 synthetic notes, the p95
+frame interval for pan and zoom was 16.7 and 16.8 ms respectively. The earlier bundled
+server endurance check completed 1,045 browser cycles with 22 restarts and zero failures.
+These are measurements on one machine. Other machines and the WebKit desktop can differ.
+
+Recheck with bash scripts/check.sh, then run scripts/test-package.sh against the matching
+archive. Use scripts/screenshots.mjs only with the sample profile. Before a wider release,
+test other desktop and distribution combinations, measure native memory on additional devices
+and confirm the distribution license and audience. No unattended provider or CI runs are enabled.
