@@ -23,7 +23,7 @@ function hiddenEdge(a: Point, b: Point, size: Box): boolean {
 }
 
 function bags(): Bags {
-  return { project: [], note: [], memory: [], task: [], session: [], agent: [] }
+  return { project: [], note: [], memory: [], task: [], session: [], agent: [], file: [] }
 }
 
 function strokeSegs(ctx: CanvasRenderingContext2D, segs: number[], color: string, width: number, dashed: boolean): void {
@@ -78,7 +78,7 @@ export function drawDense(ctx: CanvasRenderingContext2D, nodes: Vertex[], edges:
   ctx.shadowBlur = 0
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  const kinds: Vertex['kind'][] = ['note', 'memory', 'task', 'session', 'agent', 'project']
+  const kinds: Vertex['kind'][] = ['note', 'memory', 'task', 'session', 'agent', 'file', 'project']
   for (const kind of kinds) strokeSegs(ctx, quiet[kind], rgba(colors[kind], kind === 'project' ? 0.16 : 0.24), 0.72, false)
   strokeSegs(ctx, agentLines, rgba(colors.agent, 0.38), 0.95, true)
   strokeSegs(ctx, liveLines, rgba(colors.agent, 0.58), 1.15, false)

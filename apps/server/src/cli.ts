@@ -70,6 +70,7 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
     identify(job, state, str(obj.session_id))
     return
   }
+  if (job.session.externalId && !state.session && type==='assistant')return
   if (type === 'assistant' && rec(obj.message) && Array.isArray(obj.message.content)) {
     for (const part of obj.message.content) {
       if (!rec(part)) continue
@@ -85,6 +86,7 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
   }
   if (type === 'result') {
     const result = str(obj.result)
+    identify(job,state,str(obj.session_id))
     if (obj.is_error === true) job.hooks.event('error', result || 'Grok reported an error')
     else if (result && !state.seen) takeText(job, state, result)
     return
@@ -101,6 +103,7 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
     job.hooks.event('error', detail || 'OpenCode error')
     return
   }
+  if (job.session.externalId && !state.session) return
   const part = rec(obj.part) ? obj.part : props && rec(props.part) ? props.part : undefined
   if (!part) return
   const partType = str(part.type)
@@ -139,7 +142,7 @@ function openArgs(job: Job): string[] {
   return args
 }
 
-async function launch(job: Job, provider: Provider): Promise<void> {
+async function launch(job: Job, provider: Provider): Promise<void | 'disconnected'> {
   const remote = job.project.remote.trim()
   if (provider === 'grok' && remote) throw new Error('Remote Grok is not supported')
   if (remote && (!isAbsolute(job.project.remotePath) || job.project.remotePath.includes('\0'))) throw new Error('Remote path must be absolute')
@@ -151,7 +154,7 @@ async function launch(job: Job, provider: Provider): Promise<void> {
     if (!ssh) throw new Error('ssh is not available')
     const inner = ['opencode', ...openArgs(job)].map(quote).join(' ')
     file = ssh
-    args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ConnectionAttempts=1', '--', remote, `export PATH="$HOME/.opencode/bin:$PATH"; cd ${quote(job.project.remotePath)} && ${inner}`]
+    args = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ConnectionAttempts=1', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '--', remote, `export PATH="$HOME/.opencode/bin:$PATH"; cd ${quote(job.project.remotePath)} && ${inner}`]
   } else {
     const bin = resolveCli(provider === 'grok' ? 'grok' : 'opencode')
     if (!bin) throw new Error(`${provider} is not available`)
@@ -216,18 +219,23 @@ async function launch(job: Job, provider: Provider): Promise<void> {
     return
   }
   if(protocolError)throw protocolError
-  if (state.text) job.hooks.message(state.text)
   if (code === 0 && !state.session)throw new Error('No session ID was returned. Check provider sign-in and version.')
+  if (state.text && state.session) job.hooks.message(state.text)
+  if (remote && (code === 255 || code === null)) {
+    const reason = err.trim() || 'The SSH connection ended unexpectedly.'
+    job.hooks.event('error', reason.slice(0, 8000) + '\nCheck the connection and remote task before sending another message. Nothing will be retried automatically.')
+    return 'disconnected'
+  }
   if (code !== 0) job.hooks.event('error', (err.trim() || `CLI exited with code ${String(code)}`).slice(0, 8000))
 }
 
-export async function runCli(job: Job): Promise<void> {
+export async function runCli(job: Job): Promise<void | 'disconnected'> {
   try {
     if (job.session.provider === 'codex') {
       job.hooks.event('error', 'Codex is not supported by this runner')
       return
     }
-    await launch(job, job.session.provider)
+    return await launch(job, job.session.provider)
   } catch (error) {
     job.hooks.event('error', error instanceof Error ? error.message : 'CLI runner failed')
   }

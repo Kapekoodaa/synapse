@@ -12,6 +12,8 @@ interface ClientMsg {
 const THREAD = 'thr-native-ui'
 const FINAL = 'STUB-FIXTURE-FINAL'
 const FOLLOW = 'STUB-FIXTURE-FOLLOWUP'
+const CHANGED = 'greeting.txt'
+const FAILED = 'failed-change.txt'
 
 const STUB = `#!/usr/bin/env node
 'use strict'
@@ -32,6 +34,8 @@ createInterface({input:process.stdin}).on('line',line=>{
     const text=resumed?'STUB-FIXTURE-FOLLOWUP':'STUB-FIXTURE-FINAL'
     const delta=resumed?'STUB-FOLLOW':'STUB-FIXTURE'
     send({id:m.id||3,result:{turn:{id:'turn-1'}}})
+    send({method:'item/completed',params:{item:{id:'f1',type:'fileChange',status:'completed',changes:[{path:'greeting.txt'}]}}})
+    send({method:'item/completed',params:{item:{id:'f2',type:'fileChange',status:'failed',changes:[{path:'failed-change.txt'}]}}})
     send({method:'item/agentMessage/delta',params:{itemId:'a1',delta}})
     send({method:'item/completed',params:{item:{id:'a1',type:'agentMessage',text}}})
     send({method:'turn/completed',params:{turn:{status:'completed'}}})
@@ -96,6 +100,7 @@ async function openWorkspace(page: Page): Promise<string[]> {
 }
 
 test.use({viewport: {width: 1536, height: 864}})
+test.describe.configure({mode: 'serial'})
 
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-native-'))
@@ -181,6 +186,28 @@ test('runs a stubbed Codex session, reloads, follows up, and saves memory', asyn
   await page.getByRole('button', {name: 'Open session'}).click()
   await expect(page.locator('.session-pane')).toBeVisible()
   await expect(page.locator('.session-meta')).toContainText('Codex')
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('shows completed Codex file changes in the session and Universe', async ({page}) => {
+  const errors = await openWorkspace(page)
+  await page.getByRole('button', {name: 'Run agent'}).click()
+  const dialog = page.getByRole('dialog', {name: 'Run agent'})
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('Prompt').fill('Update greeting.txt.')
+  await dialog.getByRole('button', {name: 'Run', exact: true}).click()
+  await expect(page.locator('.session-pane')).toBeVisible()
+  await expect(page.getByRole('log', {name: 'Session activity'})).toContainText(FINAL)
+  await expect(page.locator('.session-pane')).toContainText('Changed files')
+  await expect(page.locator('.session-pane')).toContainText(CHANGED)
+  await expect(page.locator('.session-pane')).not.toContainText(FAILED)
+  await page.getByRole('button', {name: 'Universe'}).click()
+  await expect(page.locator('.graph')).toBeVisible()
+  await page.locator('.graph').getByRole('button', {name: 'Fit'}).click()
+  const fileNode = page.getByRole('button', {name: 'File '+CHANGED, exact: true})
+  await expect(fileNode).toBeVisible()
+  await expect(page.getByRole('button', {name: 'File '+FAILED, exact: true})).toHaveCount(0)
   await expect(page.locator('.toast.error')).toHaveCount(0)
   expect(errors).toEqual([])
 })

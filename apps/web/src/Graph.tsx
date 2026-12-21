@@ -28,7 +28,7 @@ type Drag =
   | { mode: 'pan'; px: number; py: number; cx: number; cy: number }
   | { mode: 'node'; id: string; px: number; py: number; start: Point; moved: boolean }
 
-const KINDS: Vertex['kind'][] = ['project', 'note', 'task', 'memory', 'session', 'agent']
+const KINDS: Vertex['kind'][] = ['project', 'note', 'task', 'memory', 'session', 'agent', 'file']
 const ZOOM_MIN = 0.002
 const ZOOM_MAX = 3
 const DOT_ZOOM = 0.38
@@ -132,7 +132,7 @@ function nodeScale(zoom: number): number {
 }
 
 function allKinds(): KindMap {
-  return { project: true, note: true, task: true, memory: true, session: true, agent: true }
+  return { project: true, note: true, task: true, memory: true, session: true, agent: true, file:true }
 }
 
 function pointOf(node: Vertex, draft: { id: string; point: Point } | null): Point {
@@ -683,7 +683,7 @@ export function Graph(props: GraphProps) {
               data-node={node.id}
               aria-label={`${labels[node.kind]} ${node.title}`}
               aria-pressed={node.id === selected}
-              title={node.title}
+              title={node.filePath || node.title}
               onPointerDown={(event) => onNodeDown(event, node)}
               onDoubleClick={(event) => {
                 event.stopPropagation()

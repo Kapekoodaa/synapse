@@ -1,8 +1,9 @@
 import type { Vertex } from './network'
 import type { Provider } from '../../../packages/shared/src/model'
-import { Box, BrainCircuit, FileText, SquareCheckBig, Terminal } from 'lucide-react'
+import { FileCode2, Box, BrainCircuit, FileText, SquareCheckBig, Terminal } from 'lucide-react'
 
 export const labels: Record<Vertex['kind'], string> = {
+  file: 'File',
   project: 'Project',
   note: 'Note',
   memory: 'Memory',
@@ -12,6 +13,7 @@ export const labels: Record<Vertex['kind'], string> = {
 }
 
 export const colors: Record<Vertex['kind'], string> = {
+  file: '#f49776',
   project: '#ac8aff',
   note: '#6bb5ff',
   memory: '#fa8dbb',
@@ -25,6 +27,7 @@ export function NodeIcon({ node, size = 16 }: { node: Vertex; size?: number }) {
     const provider = node.id.slice(node.id.lastIndexOf(':') + 1) as Provider
     return <ProviderIcon provider={provider} size={size} />
   }
+  if (node.kind === 'file') return <FileCode2 size={size} />
   if (node.kind === 'project') return <Box size={size} />
   if (node.kind === 'note') return <FileText size={size} />
   if (node.kind === 'task') return <SquareCheckBig size={size} />

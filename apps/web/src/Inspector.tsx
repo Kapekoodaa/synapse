@@ -8,6 +8,7 @@ const GROUPS: { title: string; kind: Vertex['kind'] }[] = [
   { title: 'Tasks', kind: 'task' },
   { title: 'Memory', kind: 'memory' },
   { title: 'Sessions', kind: 'session' },
+  { title: 'Changed files', kind:'file' },
   { title: 'Agents', kind: 'agent' },
 ]
 
@@ -178,7 +179,9 @@ export function Inspector({
             <Meta label="Sessions" value={String(agentSessions.length)} />
           </div>
         ) : null}
+        {node.filePath && <div className="inspector-meta"><Meta label="File" value={node.filePath} /></div>}
         <div className="inspector-actions row">
+          {node.filePath && <button className="btn sm" type="button" onClick={()=>onOpen(node.id)}>View changes</button>}
           {note ? (
             <button type="button" className="btn ghost sm" onClick={() => onOpen(note.id)}>
               <ExternalLink size={14} />
@@ -247,7 +250,12 @@ export function Inspector({
             <Section title="Related" items={related} onSelect={onSelect} />
           </>
         ) : null}
-        {session ? <Section title="Context" items={related} onSelect={onSelect} /> : null}
+        {session && <>
+          <Section title="Context" items={related.filter(v=>session.context.includes(v.id))} onSelect={onSelect} />
+          <Section title="Reported edits" items={related.filter(v=>v.kind==='file')} onSelect={onSelect} />
+          <Section title="Memories" items={related.filter(v=>notes.some(n=>n.id===v.id && n.source===node.id))} onSelect={onSelect} />
+        </>}
+        {node.kind==='file' && <Section title="Reported by" items={related.filter(v=>v.kind==='session')} onSelect={onSelect} />}
         {node.kind === 'agent' ? <Section title="Sessions" items={agentSessions} onSelect={onSelect} /> : null}
       </div>
     </aside>

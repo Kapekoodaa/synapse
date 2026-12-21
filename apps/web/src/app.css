@@ -320,3 +320,8 @@ kbd {
 .settings-backup p { font-size: 13px; margin: 6px 0 12px; }
 .backup-path { color: var(--ok); overflow-wrap: anywhere; user-select: text; }
 .storage-warning { display:flex; gap:12px; align-items:center; justify-content:space-between; padding: 8px 18px; background:#392615; color:#ffca81; }
+
+.waiting-inbox { color: #ffcd80; background: #352812; border-color: #725326; }
+.compact-nav .nav-item { justify-content:center; padding: 8px; }
+.sidebar.collapsed .sidebar-head .brand-icon { display:none; }
+.sidebar.collapsed .sidebar-head { gap:0; justify-content:center; }

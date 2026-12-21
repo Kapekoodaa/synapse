@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Bot, ChevronDown, Sparkles, Terminal } from 'lucide-react'
 import type { Note, Project, Provider, Session } from '../../../packages/shared/src/model'
 import { names, providers } from '../../../packages/shared/src/model'
+import { attach, MAX_INPUT, references } from '../../../packages/shared/src/context'
 import { api, ApiError } from './api'
 
 const icons = { codex: Terminal, grok: Sparkles, opencode: Bot } as const
@@ -39,11 +40,10 @@ export function RunForm({project,notes,installed,initialProvider,initialContext,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const context = projectNotes.filter(n => selected.includes(n.id)).map(n => n.id)
-  const preview = projectNotes
-    .filter(n => selected.includes(n.id))
-    .map(n => `${n.title}\n${n.body}`)
-    .join('\n\n')
+  const attachments = useMemo(()=>projectNotes.filter(n=>selected.includes(n.id)),[projectNotes,selected])
+  const context = attachments.map(n => n.id)
+  const preview = useMemo(()=>attach(prompt.trim(),attachments),[prompt,attachments])
+  const tooLarge=preview.length>MAX_INPUT || prompt.trim().length>40000 || context.length>50
   const model = current === 'grok' ? 'grok-4.7' : current === 'opencode' ? openCodeModel.trim() : ''
   const location = remote ? project.remote + ':' + project.remotePath : project.root
 
@@ -53,13 +53,13 @@ export function RunForm({project,notes,installed,initialProvider,initialContext,
 
   async function onSubmit(e: { preventDefault(): void }) {
     e.preventDefault()
-    if (busy || !current || !prompt.trim()) return
+    if (busy || tooLarge || !current || !prompt.trim()) return
     setBusy(true)
     setError('')
     try {
       const session = await api<Session>('sessions', {
         projectId: project.id,
-        context,
+        context, expected: references(attachments),
         prompt: prompt.trim(),
         model,
         provider: current,
@@ -166,7 +166,7 @@ export function RunForm({project,notes,installed,initialProvider,initialContext,
           </div>
         )}
         <details style={{ marginTop: 8 }}>
-          <summary>Context preview · {preview.length} characters</summary>
+          <summary>Full prompt preview · {preview.length.toLocaleString()} characters</summary>
           <pre className="scroll" style={{ maxHeight: 140, margin: '8px 0 0', whiteSpace: 'pre-wrap' }}>
             {preview || 'No context selected.'}
           </pre>
@@ -187,6 +187,8 @@ export function RunForm({project,notes,installed,initialProvider,initialContext,
         The agent runs in {location} and uses tools there. Selected notes are attached as context.
       </p>
 
+      {tooLarge && <p className="error">Use up to 40,000 prompt characters, 50 notes and 80,000 characters in total.</p>}
+      {current && current !== 'codex' && <p className="muted">The provider CLI enforces its own tool permissions. Plan mode can still read project files.</p>}
       {error && <p className="error" role="alert">{error}</p>}
 
       <div className="row">
@@ -194,7 +196,7 @@ export function RunForm({project,notes,installed,initialProvider,initialContext,
         <button
           className="btn primary"
           type="submit"
-          disabled={busy || !prompt.trim() || !current}
+          disabled={busy || tooLarge || !prompt.trim() || !current}
         >
           {busy ? 'Starting…' : 'Run'}
         </button>

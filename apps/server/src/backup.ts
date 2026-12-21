@@ -128,7 +128,17 @@ function parseSession(data: string): Session {
   if (typeof s.provider !== 'string' || !PROVIDERS.includes(s.provider as Provider)) fail('Backup session record is invalid.')
   if (typeof s.status !== 'string' || !STATUSES.includes(s.status as Status)) fail('Backup session record is invalid.')
   const context = s.context.map((item) => { if (typeof item !== 'string') fail('Backup session record is invalid.'); return item })
-  return { id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
+  let changedFiles: string[] | undefined
+  if (s.changedFiles !== undefined) {
+    if (!Array.isArray(s.changedFiles) || s.changedFiles.length > 300) fail('Backup file history is invalid.')
+    changedFiles = s.changedFiles.map((file: unknown) => {
+      if (typeof file !== 'string' || !file || file.includes('\0') || file.startsWith('/') || file.split('/').includes('..')) {
+        fail('Backup file history is invalid.')
+      }
+      return file
+    })
+  }
+  return { changedFiles, id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
 }
 
 function rowText(row: unknown): string {

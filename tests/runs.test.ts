@@ -197,3 +197,45 @@ it('refuses a second, conflicting provider session identifier',async()=>{
   const run=runs.start(projectId,'codex','Test',[],false,'')
   expect((await waitForStatus(run.id,'error')).externalId).toBe('ext-1')
 })
+
+it('blocks changed or renamed references before sending a new turn', async () => {
+  const note = store.create(store.project(projectId), 'brief.md', 'First', 'note')
+  const expected = [{path: note.path, revision: note.revision}]
+  store.update(note.id, note.revision, 'Updated', 'note', false)
+  expect(() => runs.start(projectId, 'codex', 'Task', [note.id], false, '', expected)).toThrow('selected note changed')
+  expect(codex).not.toHaveBeenCalled()
+  codex.mockImplementationOnce(async job => job.hooks.identify('thread'))
+  const session = runs.start(projectId, 'codex', 'Task', [], false, '', [])
+  await waitForStatus(session.id, 'complete')
+  const updated = store.note(note.id)
+  store.rename(note.id, updated.revision, 'renamed.md')
+  expect(() => runs.turn(session.id, 'Next', [note.id], [updated])).toThrow('selected note changed')
+  expect(codex).toHaveBeenCalledOnce()
+  expect(current(session.id)?.status).toBe('complete')
+})
+
+it('preserves session identity through an unexpected disconnect without automatic retry', async () => {
+  cli.mockImplementationOnce(async job => {
+    job.hooks.identify('session-1')
+    job.hooks.event('error','Disconnected')
+    return 'disconnected' as const
+  })
+  const session=runs.start(projectId, 'opencode', 'Hello', [], false, '')
+  await waitForStatus(session.id, 'disconnected')
+  expect(cli).toHaveBeenCalledOnce()
+  runs.turn(session.id, 'Resume', [])
+  await waitForStatus(session.id, 'complete')
+  expect(cli.mock.calls[1][0].session.externalId).toBe('session-1')
+})
+
+it('filters common credentials from titles and stored events without modifying the outgoing prompt', async () => {
+  const prompt = 'api_key=synthetic-secret'
+  codex.mockImplementationOnce(async job => {
+    expect(job.prompt).toBe(prompt)
+    job.hooks.message('Authorization: Bearer synthetic-secret')
+  })
+  const session = runs.start(projectId, 'codex', prompt, [], false, '')
+  await waitForStatus(session.id, 'complete')
+  expect(session.title).toBe('api_key=[redacted]')
+  expect(JSON.stringify(store.events(session.id))).not.toContain('synthetic-secret')
+})

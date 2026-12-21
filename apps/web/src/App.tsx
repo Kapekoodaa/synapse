@@ -159,7 +159,12 @@ export default function App() {
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 900)
   const [live, setLive] = useState(false)
   const [events, setEvents] = useState<Entry[]>([])
-  const [streams, setStreams] = useState<Record<string, string>>({})
+  const streams = useRef(new Map<string,string>())
+  const [stream,setStream]=useState({sessionId:'',text:''})
+  const pendingLayout=useRef(0)
+  const layoutQueue=useRef(Promise.resolve())
+  const [focusPath,setFocusPath]=useState<string>()
+  const [inbox,setInbox]=useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [palette, setPalette] = useState(false)
   const [query, setQuery] = useState('')
@@ -216,7 +221,8 @@ export default function App() {
           setInspector(saved.inspector)
         }
       }
-      setSnapshot(next)
+      const keepPositions = pendingLayout.current > 0
+      setSnapshot(cur => keepPositions && cur ? {...next, positions: cur.positions} : next)
     } catch (err) {
       if (seq !== refreshSeq.current) return
       onError(failMessage(err))
@@ -238,6 +244,7 @@ export default function App() {
     return network(project, snapshot.notes, snapshot.sessions, snapshot.positions)
   }, [snapshot, project])
   const activeIds = useMemo(() => projectSessions.filter(active).map(s => s.id), [projectSessions])
+  const approvals = snapshot?.sessions.filter(s=>s.status==='waiting')??[]
   const selectedNode = graph.nodes.find(n => n.id === selected) ?? graph.nodes.find(n => n.id === project?.id)
   const openNote = projectNotes.find(n => n.id === openId)
   const openSession = projectSessions.find(s => s.id === openId)
@@ -290,7 +297,8 @@ export default function App() {
           return
         }
         if (signal.type === 'stream') {
-          setStreams(cur => ({...cur, [signal.sessionId]: signal.text}))
+          streams.current.set(signal.sessionId,signal.text)
+          if (openRef.current===signal.sessionId && viewRef.current==='sessions')setStream({sessionId:signal.sessionId,text:signal.text})
           return
         }
         if (signal.entry.sessionId === openRef.current) {
@@ -311,13 +319,9 @@ export default function App() {
     if (!snapshot) return
     for (const session of snapshot.sessions) {
       const prev = statusRef.current[session.id]
-      if (prev && prev !== session.status) {
-        setStreams(cur => {
-          if (!(session.id in cur)) return cur
-          const next = {...cur}
-          delete next[session.id]
-          return next
-        })
+      if (prev && prev!==session.status && !active(session)) {
+        streams.current.delete(session.id)
+        if (openRef.current===session.id)setStream({sessionId:'',text:''})
       }
       statusRef.current[session.id] = session.status
     }
@@ -371,7 +375,9 @@ export default function App() {
     try {
       const list = await api<Entry[]>('events/' + sessionId)
       if (seq !== eventSeq.current || openRef.current !== sessionId) return
-      setEvents(list)
+      // HTTP history may predate a newer websocket entry for this session.
+      const last = list.at(-1)?.id ?? 0
+      setEvents(cur => [...list, ...cur.filter(entry => entry.sessionId === sessionId && entry.id > last)])
     } catch (err) {
       if (seq !== eventSeq.current) return
       onError(failMessage(err))
@@ -384,6 +390,7 @@ export default function App() {
       return
     }
     setEvents([])
+    setStream({sessionId:openSession.id,text:streams.current.get(openSession.id)??''})
     void loadEvents(openSession.id)
   }, [view, openSession?.id])
 
@@ -394,7 +401,7 @@ export default function App() {
     for (const node of graph.nodes) {
       if (out.length >= 40) break
       if (!q || node.title.toLowerCase().includes(q) || labels[node.kind].toLowerCase().includes(q)) {
-        out.push({id: node.id, title: node.title, kind: labels[node.kind], hint: node.kind})
+        out.push({id: node.id, title: node.title, kind: labels[node.kind], hint: node.filePath ?? node.kind})
       }
     }
     for (const note of projectNotes) {
@@ -406,15 +413,26 @@ export default function App() {
     return out.slice(0, 40)
   }, [palette, snapshot, project, graph.nodes, projectNotes, query])
 
+  useEffect(()=>{
+    if (palette) document.getElementById('quick-'+hit)?.scrollIntoView({block:'nearest'})
+  },[palette,hit])
   function go(next: View, id = '') {
     if(id) setSelected(id)
+    setFocusPath(undefined)
     setView(next)
     setOpenId(id)
     if (narrow) setSidebar(false)
   }
 
+  function openFile(path:string) {
+    go('changes')
+    setFocusPath(path)
+  }
+
   function openNode(id: string) {
     if (!snapshot || !project) return
+    const file=graph.nodes.find(n=>n.id===id)?.filePath
+    if(file){openFile(file);return}
     const note = snapshot.notes.find(n => n.id === id)
     if (note) {
       go(kindView(note.kind), note.id)
@@ -463,6 +481,7 @@ export default function App() {
     setBusyNote(true)
     try {
       const note = await api<Note>('notes', {projectId: project.id, path, body: noteBody, kind: noteKind})
+      refreshSeq.current++
       setSnapshot(cur => cur ? {...cur, notes: [...cur.notes.filter(n => n.id !== note.id), note]} : cur)
       setNoteOpen(false)
       go(kindView(note.kind), note.id)
@@ -483,6 +502,7 @@ export default function App() {
         kind: 'memory',
         source: openSession.id,
       })
+      refreshSeq.current++
       setSnapshot(cur => cur ? {...cur, notes: [...cur.notes.filter(n => n.id !== note.id), note]} : cur)
       go('memory', note.id)
     } catch (err) {
@@ -490,16 +510,28 @@ export default function App() {
     }
   }
 
-  async function moveNode(id: string, point: Point) {
-    setSnapshot(cur => cur ? {...cur, positions: {...cur.positions, [id]: point}} : cur)
-    try {
-      await api('position/' + id, point)
-    } catch (err) {
-      onError(failMessage(err))
-    }
+  // Serialize pointer releases and resets. A late workspace response must not
+  // move a node back to its old position while a save is still in flight.
+  function saveLayout(path: string, value: Point | Record<string, never>) {
+    refreshSeq.current++
+    pendingLayout.current++
+    layoutQueue.current = layoutQueue.current.then(async () => {
+      try {
+        await api(path, value)
+      } catch (err) {
+        onError(failMessage(err))
+      } finally {
+        if (--pendingLayout.current === 0) void refresh()
+      }
+    })
   }
 
-  async function resetGraph() {
+  function moveNode(id: string, point: Point) {
+    setSnapshot(cur => cur ? {...cur, positions: {...cur.positions, [id]: point}} : cur)
+    saveLayout('position/' + id, point)
+  }
+
+  function resetGraph() {
     if (!project) return
     setSnapshot(cur => {
       if (!cur) return cur
@@ -507,11 +539,7 @@ export default function App() {
       for (const node of graph.nodes) delete positions[node.id]
       return {...cur, positions}
     })
-    try {
-      await api('reset/' + project.id, {})
-    } catch (err) {
-      onError(failMessage(err))
-    }
+    saveLayout('reset/' + project.id, {})
   }
 
   function switchProject(id: string) {
@@ -597,6 +625,13 @@ export default function App() {
           </>
         )}
 
+        {!sidebar && !narrow && <nav className="nav compact-nav">
+          <button title="Quick find" aria-label="Quick find" className="nav-item" onClick={()=>{setHit(0);setQuery('');setPalette(true)}}><Search size={16}/></button>
+          {views.map(item=>{
+            const Icon=item.icon
+            return <button key={item.id} title={item.label} aria-label={item.label} aria-current={view===item.id?'page':undefined} className={view===item.id?'nav-item active':'nav-item'} onClick={()=>go(item.id)}><Icon size={16}/></button>
+          })}
+        </nav>}
         <div className="sidebar-foot">
           <button aria-label="Settings" className="nav-item" onClick={() => setSettingsOpen(true)}>
             <Settings size={16} />
@@ -620,6 +655,7 @@ export default function App() {
             <span>{crumb}</span>
           </div>
           <span className="spacer" />
+          {approvals.length>0 && <button className="btn sm waiting-inbox" onClick={()=>setInbox(true)}>{approvals.length} awaiting approval</button>}
           {view === 'universe' && !inspector && (
             <button className="btn ghost sm" onClick={() => setInspector(true)}>Inspector</button>
           )}
@@ -736,8 +772,9 @@ export default function App() {
             openSession ? (
               <SessionPane key={openSession.id}
                 session={openSession}
-                events={events}
-                stream={streams[openSession.id] ?? ''}
+                events={events.filter(entry => entry.sessionId === openSession.id)}
+                stream={stream.sessionId === openSession.id ? stream.text : ''}
+                onFile={openFile}
                 notes={projectNotes}
                 onError={onError}
                 onMemory={body => void saveMemory(body)}
@@ -767,7 +804,7 @@ export default function App() {
             )
           )}
 
-          {snapshot && project && view === 'changes' && <Changes project={project} onError={onError} />}
+          {snapshot && project && view === 'changes' && <Changes key={project.id} project={project} sessions={projectSessions} focusPath={focusPath} onError={onError} />}
         </div>
       </div>
 
@@ -780,20 +817,37 @@ export default function App() {
         ))}
       </div>
 
+      <Modal open={inbox} title="Pending approvals" onOpenChange={setInbox}>
+        {approvals.length===0 && <div className="empty">No requests waiting</div>}
+        {approvals.map(s=><button key={s.id} className="list-row" onClick={()=>{
+          setInbox(false)
+          setProjectId(s.projectId)
+          go('sessions',s.id)
+        }}>
+          <ProviderIcon provider={s.provider}/><span>{s.title}</span><span className="spacer"/>
+          <span className="muted">{snapshot?.projects.find(p=>p.id===s.projectId)?.name}</span>
+        </button>)}
+      </Modal>
       <Modal open={palette} title="Quick find" onOpenChange={setPalette} wide>
         <input
           ref={searchRef}
           className="palette-input"
+          aria-label="Quick find"
+          role="combobox"
+          aria-expanded={palette}
+          aria-controls="quick-results"
+          aria-activedescendant={hits.length?'quick-'+hit:undefined}
           value={query}
           placeholder="Search notes, tasks, memory, sessions…"
           onChange={e => { setQuery(e.target.value); setHit(0) }}
           onKeyDown={onPaletteKey}
         />
-        <div className="palette-list scroll">
+        <div className="palette-list scroll" role="listbox" id="quick-results">
           {hits.length === 0 && <div className="empty">No matches</div>}
           {hits.map((item, i) => (
             <button
               key={item.id}
+              role="option" aria-selected={i===hit} id={'quick-'+i}
               className={i === hit ? 'palette-item active' : 'palette-item'}
               onMouseEnter={() => setHit(i)}
               onClick={() => { setPalette(false); openNode(item.id) }}
@@ -840,7 +894,10 @@ export default function App() {
             initialProvider={runProvider}
             initialContext={runContext}
             onStart={session => {
-              setSnapshot(cur => cur ? {...cur, sessions: [...cur.sessions.filter(s => s.id !== session.id), session]} : cur)
+              refreshSeq.current++
+              setSnapshot(cur => cur && !cur.sessions.some(s => s.id === session.id)
+                ? {...cur, sessions: [...cur.sessions, session]} : cur)
+              void refresh()
               setRunOpen(false)
               go('sessions', session.id)
             }}

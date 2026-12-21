@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { DraftRecord, Preferences, Entry, Note, Point, Project, Provider, Session, Snapshot } from '../../../packages/shared/src/model'
 import { MAX_TOTAL, MAX_FILES, readVault, writeNote, moveNote, trashNote, Conflict } from './files'
+import { redact } from './redact'
 import { providers } from '../../../packages/shared/src/model'
 import { starter, agentLayout } from './starter'
 
@@ -137,6 +138,7 @@ export class Store {
   }
   append(sessionId:string,type:Entry['type'],text:string):Entry{
     const time=Date.now()
+    text=redact(text)
     const saved=text.length>120000?text.slice(0,120000)+'\n… truncated':text
     const id=Number(this.db.prepare('INSERT INTO events(sessionId,time,type,text) VALUES(?,?,?,?)').run(sessionId,time,type,saved).lastInsertRowid)
     return {id,time,sessionId,type,text:saved}

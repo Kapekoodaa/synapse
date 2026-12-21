@@ -8,7 +8,7 @@ interface Message {
   result?: {thread?:{id:string}, turn?:{id:string}}
   error?:{message:string}
   params?:{
-    item?:{id:string;type:string;text?:string;command?:string;changes?:{path:string}[];tool?:string}
+    item?:{id:string;type:string;status?:string;text?:string;command?:string;changes?:{path:string}[];tool?:string}
     turn?:{status:string;error?:{message:string}}
     command?:string;reason?:string;delta?:string;itemId?:string;diff?:string
   }
@@ -21,6 +21,8 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
     cwd:project.root,stdio:['pipe','pipe','pipe']
   })
   let stderr=''
+  let interruptDeadline:ReturnType<typeof setTimeout>|undefined
+  const exited=new Promise<void>(resolve=>child.once('exit',()=>resolve()))
   let complete=false
   let turnId=''
   let threadId=session.externalId
@@ -38,7 +40,8 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
   const startup=setTimeout(()=>fail(new Error('Codex did not start in time. Check codex login status.')),45000)
   const cancel=()=>{
     if(turnId)send({id:4,method:'turn/interrupt',params:{threadId,turnId}})
-    fail(new Error('Stopped'))
+    if(!threadId)return fail(new Error('Stopped'))
+    interruptDeadline=setTimeout(()=>fail(new Error('Stopped')),900)
   }
   signal.addEventListener('abort',cancel,{once:true})
   const partial=new Map<string,string>()
@@ -46,6 +49,11 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
   try{
     for await(const line of lines){
       const m:Message=JSON.parse(line)
+      if(signal.aborted){
+        if(!m.method && m.id===3 && m.result?.turn?.id)send({id:4,method:'turn/interrupt',params:{threadId,turnId:m.result.turn.id}})
+        if(m.method==='turn/completed'||m.error) throw new Error('Stopped')
+        continue
+      }
       if(m.id===2&&m.error?.message.includes("already has an active writer")&&retries++<4){
         await new Promise(resolve=>setTimeout(resolve,750))
         if(!signal.aborted)resume()
@@ -75,7 +83,7 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
       if(m.id!==undefined){
         if(m.method==='item/commandExecution/requestApproval'||m.method==='item/fileChange/requestApproval'){
           const description=[args.reason,args.command].filter(Boolean).join('\n')||'Allow this operation on project files?'
-          const allowed=await hooks.permission(description)
+          const allowed=await Promise.race([hooks.permission(description),exited.then(()=>{throw new Error('Codex exited while waiting for permission.')})])
           send({id:m.id,result:{decision:allowed?'accept':'decline'}})
         }else{
           hooks.event('info','Unsupported provider request declined: '+m.method)
@@ -100,7 +108,10 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
           if(text)hooks.message(text)
           partial.delete(item.id)
         }
-        if(item.type==='fileChange')for(const c of item.changes||[])hooks.event('tool','Changed '+c.path)
+        if(item.type==='fileChange' && item.status==='completed')for(const c of item.changes||[]){
+          hooks.changed?.(c.path)
+          hooks.event('tool','Changed '+c.path)
+        }
       }
       if(m.method==='turn/diff/updated'&&args.diff)hooks.event('diff',args.diff)
       if(m.method==='turn/completed'){
@@ -109,9 +120,11 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
         break
       }
     }
+    if(signal.aborted)throw new Error('Stopped')
     if(!complete)throw failure||new Error(stderr.trim()||'Codex disconnected before the response finished')
   }finally{
     clearTimeout(startup)
+    clearTimeout(interruptDeadline)
     signal.removeEventListener('abort',cancel)
     lines.close()
     child.stdin.end()

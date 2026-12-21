@@ -30,6 +30,7 @@ export interface Session {
   provider: Provider
   model: string
   externalId: string
+  changedFiles?: string[]
   status: Status
   context: string[]
   updated: number
@@ -77,6 +78,7 @@ export const providers: Provider[] = ['codex','grok','opencode']
 export const names = {codex:'Codex',grok:'Grok Build',opencode:'OpenCode'}
 export const active = (s:Session) => s.status==='running' || s.status==='waiting'
 export interface Hooks {
+  changed?:(path:string)=>void
   message:(text:string)=>void
   stream:(text:string)=>void
   event:(type:Entry['type'],text:string)=>void

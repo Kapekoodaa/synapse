@@ -2,8 +2,8 @@ import type { Note, Point, Project, Session } from '../../../packages/shared/src
 import { names, providers } from '../../../packages/shared/src/model'
 import { parseLinks } from '../../../packages/shared/src/links'
 
-export type Vertex = { id: string; kind: 'project' | 'note' | 'memory' | 'task' | 'session' | 'agent'; title: string; point: Point; projectId: string }
-export type Edge = { from: string; to: string; kind: 'wiki' | 'contains' | 'context' | 'agent' | 'source' }
+export type Vertex = { id: string; kind: 'project' | 'note' | 'memory' | 'task' | 'session' | 'agent' | 'file'; title: string; point: Point; projectId: string; filePath?: string }
+export type Edge = { from: string; to: string; kind: 'wiki' | 'contains' | 'context' | 'agent' | 'source' | 'changed' }
 
 type NoteIndex = {
   byPath: Map<string, Note[]>
@@ -14,6 +14,7 @@ type NoteIndex = {
 const GAP = 136
 const TURN = 2.399963229728653
 const SPIRAL_LIMIT = 100000
+const FILE_CAP = 300
 
 function pathKey(path: string): string {
   let p = path.replace(/\\/g, '/').trim()
@@ -196,9 +197,57 @@ function reservedIds(projectId: string): Set<string> {
   return ids
 }
 
+function changedFilesOf(session: Session): readonly string[] {
+  const files = session.changedFiles
+  return files ?? []
+}
+
+function reportedPath(path: string): string {
+  return path
+}
+
+function fileVertexId(projectId: string, path: string): string {
+  // A bounded ID keeps Unicode paths and slashes out of route parameters.
+  let a = 2166136261, b = 5381
+  for (let i=0;i<path.length;i++){
+    a=Math.imul(a ^ path.charCodeAt(i),16777619)
+    b=Math.imul(b,33) ^ path.charCodeAt(i)
+  }
+  return projectId+':file:'+(a>>>0).toString(36)+'-'+(b>>>0).toString(36)
+}
+
+function fileTitle(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  const i = normalized.lastIndexOf('/')
+  const base = i === -1 ? normalized : normalized.slice(i + 1)
+  return base || path
+}
+
+function collectChangedFiles(sessions: Session[], projectId: string, reserved: Set<string>): string[] {
+  const paths: string[] = []
+  const seen = new Set<string>()
+  const seenSessions = new Set<string>()
+  collect: for (const session of sessions) {
+    if (session.projectId !== projectId) continue
+    if (reserved.has(session.id) || seenSessions.has(session.id)) continue
+    seenSessions.add(session.id)
+    for (const raw of changedFilesOf(session)) {
+      const path = reportedPath(raw)
+      if (!path || seen.has(path)) continue
+      seen.add(path)
+      paths.push(path)
+      if (paths.length >= FILE_CAP) break collect
+    }
+  }
+  return paths
+}
+
 export function network(project: Project, notes: Note[], sessions: Session[], positions: Record<string, Point>): { nodes: Vertex[]; edges: Edge[] } {
   const reserved = reservedIds(project.id)
   const used = new Set<string>([project.id])
+  const previewFiles = collectChangedFiles(sessions, project.id, reserved)
+  for (const path of previewFiles) reserved.add(fileVertexId(project.id, path))
+
   const projectNotes: Note[] = []
   const projectSessions: Session[] = []
   for (const note of notes) {
@@ -214,9 +263,12 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
     projectSessions.push(session)
   }
 
+  const filePaths = previewFiles
+  const sessionFiles = new Map(projectSessions.map(s=>[s.id,changedFilesOf(s)]))
   const noteIndex = indexNotes(projectNotes)
   const noteIds = new Set(projectNotes.map((n) => n.id))
   const sessionIds = new Set(projectSessions.map((s) => s.id))
+  const fileIds = new Set(filePaths.map((path) => fileVertexId(project.id, path)))
   const nodes: Vertex[] = [{ id: project.id, kind: 'project', title: project.name, point: { x: 0, y: 0 }, projectId: project.id }]
   for (const note of projectNotes) {
     nodes.push({ id: note.id, kind: note.kind, title: note.title, point: { x: 0, y: 0 }, projectId: project.id })
@@ -226,6 +278,12 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
   }
   for (const provider of providers) {
     nodes.push({ id: `${project.id}:${provider}`, kind: 'agent', title: names[provider], point: { x: 0, y: 0 }, projectId: project.id })
+  }
+  for (const path of filePaths) {
+    const id = fileVertexId(project.id, path)
+    if (used.has(id)) continue
+    used.add(id)
+    nodes.push({ id, kind: 'file', title: fileTitle(path), point: { x: 0, y: 0 }, projectId: project.id, filePath: path })
   }
 
   const edges: Edge[] = []
@@ -248,6 +306,12 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
   for (const session of projectSessions) {
     for (const id of session.context) if (noteIds.has(id)) add(session.id, id, 'context')
     add(session.id, `${project.id}:${session.provider}`, 'agent')
+  }
+  for (const session of projectSessions) {
+    for (const path of sessionFiles.get(session.id) ?? []) {
+      const id = fileVertexId(project.id, path)
+      if (fileIds.has(id)) add(session.id, id, 'changed')
+    }
   }
 
   const ids = nodes.filter((n) => n.id !== project.id).map((n) => n.id)

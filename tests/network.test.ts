@@ -103,3 +103,14 @@ describe('network', () => {
     expect(new Set(keys).size).toBe(auto.nodes.length)
   })
 })
+
+it('only maps explicitly reported edits in this project and groups equal paths',()=>{
+  const edited = session('edited',{changedFiles:['src/app.ts','src/app.ts','lib/app.ts']})
+  const followup = session('second',{changedFiles:['src/app.ts']})
+  const other = session('elsewhere',{projectId:'elsewhere',changedFiles:['other.ts']})
+  const result = network(project,[],[edited,followup,other],{})
+  const paths = result.nodes.filter(n=>n.kind==='file')
+  expect(paths.map(n=>n.filePath).sort()).toEqual(['lib/app.ts','src/app.ts'])
+  expect(new Set(paths.map(n=>n.id)).size).toBe(2)
+  expect(result.edges.filter(e=>e.kind==='changed')).toHaveLength(3)
+})

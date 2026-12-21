@@ -29,7 +29,10 @@ const projectSchema=z.object({
  remote:z.string().max(240).regex(/^([a-zA-Z0-9._-]+@[a-zA-Z0-9._:-]+)?$/).default(''),
  remotePath:z.string().max(2048).default('')
 }).refine(p=>p.remote?p.remotePath.startsWith('/'):!p.remotePath,'Provide an absolute path for the remote project.')
-const turn=z.object({prompt,context})
+const turn=z.object({
+  prompt, context,
+  expected:z.array(z.object({path,revision})).max(50).optional()
+})
 const preferences = z.object({
   projectId:id, openId:z.string().max(128), selected:z.string().max(128),
   view:z.enum(['universe','notes','tasks','sessions','memory','changes']),
@@ -156,8 +159,8 @@ export async function serve(folder:string, assets:string, port=0){
  post('position/:id',z.object({x:z.number().min(-1e7).max(1e7),y:z.number().min(-1e7).max(1e7)}),(b,id)=>store.position(id,b))
  post('reset/:id',z.object({}),(_,id)=>store.resetPositions(store.project(id)))
  post('sessions',turn.extend({projectId:id,provider:z.enum(providers),model:z.string().max(128).regex(/^[\w.\/#:-]*$/),writable:z.boolean()}),
-  b=>runs.start(b.projectId,b.provider,b.prompt,b.context,b.writable,b.model))
- post('sessions/:id/turn',turn,(b,id)=>runs.turn(id,b.prompt,b.context))
+  b=>runs.start(b.projectId,b.provider,b.prompt,b.context,b.writable,b.model,b.expected))
+ post('sessions/:id/turn',turn,(b,id)=>runs.turn(id,b.prompt,b.context,b.expected))
  post('sessions/:id/stop',z.object({}),(_,id)=>runs.stop(id))
  post('sessions/:id/approve',z.object({entryId:z.number().int(),allow:z.boolean()}),(b,id)=>runs.approve(id,b.entryId,b.allow))
  app.addHook('onClose',async()=>{
