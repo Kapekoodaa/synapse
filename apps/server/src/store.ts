@@ -8,6 +8,72 @@ import { redact } from './redact'
 import { providers } from '../../../packages/shared/src/model'
 import { starter, agentLayout } from './starter'
 
+const LEGACY_ATLAS: Record<string, Point> = {
+  'atlas-0': { x: -182, y: -102 },
+  'atlas-1': { x: -330, y: -176 },
+  'atlas-2': { x: -348, y: -38 },
+  'atlas-3': { x: -167, y: -254 },
+  'atlas-4': { x: -34, y: -180 },
+  'atlas-5': { x: 177, y: -88 },
+  'atlas-6': { x: 211, y: -246 },
+  'atlas-7': { x: 343, y: -168 },
+  'atlas-8': { x: 350, y: 8 },
+  'atlas-9': { x: -206, y: 132 },
+  'atlas-10': { x: -348, y: 207 },
+  'atlas-11': { x: -140, y: 252 },
+  'atlas-12': { x: 196, y: 148 },
+  'atlas-13': { x: 350, y: 191 },
+  'atlas-14': { x: 121, y: 266 },
+  'welcome:codex': { x: 79, y: -242 },
+  'welcome:grok': { x: -45, y: 134 },
+  'welcome:opencode': { x: 95, y: 71 },
+}
+
+function samePoint(saved: Point | undefined, point: Point): boolean {
+  return !!saved && saved.x === point.x && saved.y === point.y
+}
+
+function legacyAtlasUntouched(
+  positions: Record<string, Point>,
+  projects: Project[],
+  notes: Note[],
+  sessions: Session[],
+): boolean {
+  if (!projects.some((project) => project.id === 'welcome')) return false
+  if (positions.welcome) return false
+  const keys = Object.keys(LEGACY_ATLAS)
+  if (keys.length !== 18) return false
+  for (const key of keys) {
+    const legacy = LEGACY_ATLAS[key]
+    if (!legacy || !samePoint(positions[key], legacy)) return false
+  }
+  const owned = new Set<string>(['welcome', ...keys])
+  for (const note of notes) if (note.projectId === 'welcome') owned.add(note.id)
+  for (const session of sessions) if (session.projectId === 'welcome') owned.add(session.id)
+  for (const id of Object.keys(positions)) {
+    if (id === 'welcome' || id.startsWith('welcome:') || id.startsWith('atlas-')) owned.add(id)
+    if (owned.has(id) && LEGACY_ATLAS[id] === undefined) return false
+  }
+  return true
+}
+
+function presentAtlasPositions(
+  positions: Record<string, Point>,
+  projects: Project[],
+  notes: Note[],
+  sessions: Session[],
+): Record<string, Point> {
+  if (!legacyAtlasUntouched(positions, projects, notes, sessions)) return positions
+  const next: Record<string, Point> = { ...positions }
+  starter.forEach((note, index) => {
+    next[`atlas-${index}`] = { x: note.point.x, y: note.point.y }
+  })
+  for (const [provider, point] of Object.entries(agentLayout)) {
+    next[`welcome:${provider}`] = { x: point.x, y: point.y }
+  }
+  return next
+}
+
 export class Store {
   readonly db: DatabaseSync
   private notes = new Map<string,Note[]>()
@@ -146,7 +212,38 @@ export class Store {
   events(id:string):Entry[]{
     return this.db.prepare('SELECT * FROM events WHERE sessionId=? ORDER BY id').all(id) as unknown as Entry[]
   }
+  private storedPositions(): Record<string, Point> {
+    const stored: Record<string, Point> = {}
+    for (const row of this.db.prepare('SELECT * FROM positions').all()) stored[String(row.id)] = { x: Number(row.x), y: Number(row.y) }
+    return stored
+  }
+  private ownsWelcome(id: string): boolean {
+    if (id === 'welcome' || id.startsWith('welcome:') || id.startsWith('atlas-')) return true
+    if ((this.notes.get('welcome') ?? []).some((note) => note.id === id)) return true
+    return this.sessions().some((session) => session.projectId === 'welcome' && session.id === id)
+  }
   position(id:string,p:Point){
+    const stored = this.storedPositions()
+    const projects = this.projects()
+    const notes = [...this.notes.values()].flat()
+    const sessions = this.sessions()
+    if (this.ownsWelcome(id) && legacyAtlasUntouched(stored, projects, notes, sessions)) {
+      const shown = presentAtlasPositions(stored, projects, notes, sessions)
+      const put = this.db.prepare('INSERT OR REPLACE INTO positions VALUES(?,?,?)')
+      this.db.exec('BEGIN')
+      try {
+        for (const key of Object.keys(LEGACY_ATLAS)) {
+          const point = shown[key]
+          if (point) put.run(key, point.x, point.y)
+        }
+        put.run(id, p.x, p.y)
+        this.db.exec('COMMIT')
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
+      }
+      return
+    }
     this.db.prepare('INSERT OR REPLACE INTO positions VALUES(?,?,?)').run(id,p.x,p.y)
   }
   resetPositions(p:Project){
@@ -247,8 +344,11 @@ export class Store {
     return this.db.prepare('SELECT id FROM search WHERE search MATCH ? ORDER BY rank LIMIT 100').all(terms.join(' ')).map(row=>row.id)
   }
   snapshot(providers:Record<Provider,boolean>):Snapshot{
-    const positions:Record<string,Point>={}
-    for(const row of this.db.prepare('SELECT * FROM positions').all())positions[String(row.id)]={x:Number(row.x),y:Number(row.y)}
-    return {preferences:this.preferences(),unavailable:[...this.unavailable],projects:this.projects(),notes:[...this.notes.values()].flat(),sessions:this.sessions(),positions,warnings:[...this.warnings.values()].flat(),providers}
+    const stored=this.storedPositions()
+    const projects=this.projects()
+    const notes=[...this.notes.values()].flat()
+    const sessions=this.sessions()
+    const positions=presentAtlasPositions(stored,projects,notes,sessions)
+    return {preferences:this.preferences(),unavailable:[...this.unavailable],projects,notes,sessions,positions,warnings:[...this.warnings.values()].flat(),providers}
   }
 }

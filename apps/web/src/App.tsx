@@ -197,6 +197,9 @@ export default function App() {
   const openRef = useRef(openId)
   const viewRef = useRef(view)
   const statusRef = useRef<Record<string, string>>({})
+  const streamClock = useRef(0)
+  const streamGen = useRef(new Map<string, number>())
+  const fetchStreamClock = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
 
   openRef.current = openId
@@ -210,9 +213,11 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     const seq = ++refreshSeq.current
+    const started = streamClock.current
     try {
       const next = await api<Snapshot>('workspace')
       if (seq !== refreshSeq.current) return
+      fetchStreamClock.current = started
       if (!initialized.current) {
         initialized.current=true
         const saved=next.preferences
@@ -282,9 +287,19 @@ export default function App() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const url = `${proto}//${location.host}/api/live`
       socket = token ? new WebSocket(url, token) : new WebSocket(url)
+      const bumpGrid = () => {
+        if (viewRef.current==='sessions' && !openRef.current && !gridFrame) {
+          gridFrame = window.requestAnimationFrame(() => {
+            gridFrame = 0
+            updateGrid(n => n + 1)
+          })
+        }
+      }
       socket.onopen = () => {
         delay = 800
         setLive(true)
+        // The socket replays every live turn (empty for one with no output).
+        // Keep the last frame until that replay or the refreshed snapshot arrives.
       }
       socket.onclose = () => {
         setLive(false)
@@ -309,13 +324,12 @@ export default function App() {
           return
         }
         if (signal.type === 'stream') {
-          streams.current.set(signal.sessionId,signal.text)
-          if (viewRef.current==='sessions' && !openRef.current && !gridFrame) {
-            gridFrame = window.requestAnimationFrame(() => {
-              gridFrame = 0
-              updateGrid(n => n + 1)
-            })
-          }
+          // Keep streams that arrive before the workspace snapshot shows the session.
+          streamClock.current += 1
+          streamGen.current.set(signal.sessionId, streamClock.current)
+          if (signal.text) streams.current.set(signal.sessionId,signal.text)
+          else streams.current.delete(signal.sessionId)
+          bumpGrid()
           if (openRef.current===signal.sessionId && viewRef.current==='sessions')setStream({sessionId:signal.sessionId,text:signal.text})
           return
         }
@@ -339,8 +353,11 @@ export default function App() {
     if (!snapshot) return
     for (const session of snapshot.sessions) {
       const prev = statusRef.current[session.id]
-      if (!active(session) && (prev!==session.status || streams.current.has(session.id))) {
+      const gen = streamGen.current.get(session.id) ?? 0
+      // A stream that arrived after this workspace read started may belong to a newer turn.
+      if (!active(session) && gen <= fetchStreamClock.current && (prev!==session.status || streams.current.has(session.id))) {
         streams.current.delete(session.id)
+        streamGen.current.delete(session.id)
         if (openRef.current===session.id)setStream({sessionId:'',text:''})
       }
       statusRef.current[session.id] = session.status
@@ -410,7 +427,7 @@ export default function App() {
       return
     }
     setEvents([])
-    setStream({sessionId:openSession.id,text:streams.current.get(openSession.id)??''})
+    setStream({sessionId:openSession.id,text:active(openSession)?(streams.current.get(openSession.id)??''):''})
     void loadEvents(openSession.id)
   }, [view, openSession?.id])
 
@@ -804,7 +821,7 @@ export default function App() {
               <SessionPane key={openSession.id}
                 session={openSession}
                 events={events.filter(entry => entry.sessionId === openSession.id)}
-                stream={stream.sessionId === openSession.id ? stream.text : ''}
+                stream={active(openSession) && stream.sessionId === openSession.id ? stream.text : ''}
                 onFile={openFile}
                 notes={projectNotes}
                 onError={onError}

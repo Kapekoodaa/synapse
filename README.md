@@ -1,4 +1,4 @@
-# Synapse 0.1.0-alpha.2
+# Synapse 0.1.0-alpha.3
 
 Synapse connects a Markdown workspace to coding agents on Linux. Pick a note in Universe, send it to an agent, review the result and continue the conversation from its graph node. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -7,8 +7,8 @@ Synapse connects a Markdown workspace to coding agents on Linux. Pick a note in 
 The private archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.2-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.2-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.3-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.3-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 
@@ -17,11 +17,17 @@ Open **Synapse** from your application menu. If the launcher is unavailable, run
 ## Try it in Atlas
 
 1. Open **Universe**. Double-click Helsinki to edit the sample note. Use **Ctrl+S** to save. Add a link such as `[[Bookshops]]`, then open the linked note or return to the graph.
-2. Drag a node and zoom with the wheel. The list toggle offers a searchable keyboard alternative. Use **Ctrl+K** for quick find. **Settings** includes motion and glow controls.
+2. Drag a card on the technical map and zoom with the wheel. The map uses compact marks at low zoom. Zoom in to read a title, or choose **Fit** to see the whole project. The list toggle offers a searchable keyboard alternative. Use **Ctrl+K** for quick find. **Settings** includes motion and glow controls.
 3. Use the plus button beside the project selector to choose your own code folder and, optionally, a separate Markdown vault. An empty path creates an app-managed folder. Agent tools run in the project root. Notes are indexed from the vault.
 4. Choose **Run agent**, review the selected provider, model, project, permissions and full prompt preview, then send. Attach only saved notes you want the provider to receive. A changed reference blocks submission until you review the update.
 5. Follow the session timeline. The approval inbox opens pending Codex requests. **Stop** interrupts a turn. Save useful answers to Memory. **Changes** shows local Git state, including work done outside Synapse. File nodes represent successful changes explicitly reported by Codex. Shell commands and other tools can edit files without reporting a file event.
 6. Reopen a session and send a follow-up to resume the same provider ID. Reopening the window or graph never resubmits a prompt.
+
+## Watch simultaneous sessions
+
+Open **Sessions** in the project you want to monitor. Each active session has a card with its latest text and permission state. Select a card for the conversation and approval controls. Finished sessions remain in the history. Reconnecting restores live previews without resending the user prompt.
+
+The live grid shows sessions launched in Synapse. External terminals and the development team console run separately.
 
 ## Connect a saved conversation
 
@@ -76,7 +82,7 @@ pnpm exec playwright install chromium
 bash scripts/check.sh
 node scripts/browser-bench.mjs
 bash scripts/package-linux.sh
-bash scripts/test-package.sh "$PWD"/release/synapse-0.1.0-alpha.2-linux-x64.tar.gz
+bash scripts/test-package.sh "$PWD"/release/synapse-0.1.0-alpha.3-linux-x64.tar.gz
 ```
 
 For browser development run `pnpm build`, then `pnpm dev`, and open the one-time address in the terminal. Use `SYNAPSE_PORT` to choose the local port. Run `pnpm start` to serve an existing production build. Use the archive for the complete desktop runtime. Tests use disposable profiles and stub providers. Live CLI checks are separate and use provider allowances.

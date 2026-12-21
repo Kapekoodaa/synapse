@@ -1,6 +1,6 @@
 [package]
 name = "synapse"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 description = "Local-first notes and agent sessions"
 edition = "2021"
 publish = false

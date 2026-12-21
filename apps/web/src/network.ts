@@ -11,10 +11,15 @@ type NoteIndex = {
   byLocal: Map<string, Note[]>
 }
 
-const GAP = 136
-const TURN = 2.399963229728653
-const SPIRAL_LIMIT = 100000
+const CARD_W = 168
+const CARD_H = 64
+const COL = 224
+const ROW = 130
+const CLEAR_X = Math.max(224, CARD_W)
+const CLEAR_Y = Math.max(116, CARD_H)
 const FILE_CAP = 300
+
+type Cell = { c: number; r: number }
 
 function pathKey(path: string): string {
   let p = path.replace(/\\/g, '/').trim()
@@ -101,56 +106,189 @@ export function resolveNote(target: string, notes: Note[], from?: Note): Note | 
   return lookupNote(indexNotes(notes), target, from)
 }
 
-function cell(p: Point): string {
-  return `${Math.floor(p.x / GAP)},${Math.floor(p.y / GAP)}`
+function cellKey(c: number, r: number): string {
+  return `${c},${r}`
 }
 
-function originKey(p: Point): string {
-  return `${p.x},${p.y}`
+function bucketKey(p: Point): string {
+  return `${Math.floor(p.x / CLEAR_X)},${Math.floor(p.y / CLEAR_Y)}`
 }
 
-function free(grid: Map<string, Point[]>, p: Point): boolean {
-  const cx = Math.floor(p.x / GAP)
-  const cy = Math.floor(p.y / GAP)
+function collides(a: Point, b: Point): boolean {
+  return Math.abs(a.x - b.x) < CLEAR_X && Math.abs(a.y - b.y) < CLEAR_Y
+}
+
+function occupy(grid: Map<string, Point[]>, p: Point): void {
+  const key = bucketKey(p)
+  const list = grid.get(key)
+  if (list) list.push(p)
+  else grid.set(key, [p])
+}
+
+function blocked(grid: Map<string, Point[]>, p: Point): boolean {
+  const cx = Math.floor(p.x / CLEAR_X)
+  const cy = Math.floor(p.y / CLEAR_Y)
   for (let dx = -1; dx <= 1; dx += 1) {
     for (let dy = -1; dy <= 1; dy += 1) {
       const list = grid.get(`${cx + dx},${cy + dy}`)
       if (!list) continue
-      for (const q of list) {
-        const x = p.x - q.x
-        const y = p.y - q.y
-        if (x * x + y * y < GAP * GAP) return false
-      }
+      for (const q of list) if (collides(p, q)) return true
     }
   }
-  return true
+  return false
 }
 
-function occupy(grid: Map<string, Point[]>, p: Point): void {
-  const k = cell(p)
-  const list = grid.get(k)
-  if (list) list.push(p)
-  else grid.set(k, [p])
+function pointAt(origin: Point, c: number, r: number): Point {
+  return { x: origin.x + c * COL, y: origin.y + r * ROW }
 }
 
-function spiralPoint(origin: Point, i: number): Point {
-  const r = GAP * Math.sqrt(i)
-  const a = i * TURN
-  return { x: Math.round(origin.x + r * Math.cos(a)), y: Math.round(origin.y + r * Math.sin(a)) }
-}
-
-function findSpot(grid: Map<string, Point[]>, origin: Point, start: number): { point: Point; index: number } {
-  const spiralEnd = start + SPIRAL_LIMIT
-  for (let i = start; i < spiralEnd; i += 1) {
-    const point = spiralPoint(origin, i)
-    if (free(grid, point)) return { point, index: i }
+function nearestCell(origin: Point, p: Point): Cell {
+  return {
+    c: Math.round((p.x - origin.x) / COL),
+    r: Math.round((p.y - origin.y) / ROW),
   }
-  const lineEnd = spiralEnd + SPIRAL_LIMIT
-  for (let i = spiralEnd; i < lineEnd; i += 1) {
-    const point = { x: origin.x + i * GAP, y: origin.y }
-    if (free(grid, point)) return { point, index: i }
+}
+
+function ringCells(c0: number, r0: number, rad: number): Cell[] {
+  if (rad === 0) return [{ c: c0, r: r0 }]
+  const out: Cell[] = []
+  for (let dc = -rad; dc <= rad; dc += 1) out.push({ c: c0 + dc, r: r0 - rad })
+  for (let dr = -rad + 1; dr <= rad; dr += 1) out.push({ c: c0 + rad, r: r0 + dr })
+  for (let dc = rad - 1; dc >= -rad; dc -= 1) out.push({ c: c0 + dc, r: r0 + rad })
+  for (let dr = rad - 1; dr >= -rad + 1; dr -= 1) out.push({ c: c0 - rad, r: r0 + dr })
+  return out
+}
+
+function cellFree(
+  origin: Point,
+  cell: Cell,
+  taken: Set<string>,
+  grid: Map<string, Point[]>,
+): boolean {
+  if (taken.has(cellKey(cell.c, cell.r))) return false
+  return !blocked(grid, pointAt(origin, cell.c, cell.r))
+}
+
+function takeCell(
+  origin: Point,
+  cell: Cell,
+  taken: Set<string>,
+  grid: Map<string, Point[]>,
+): Point {
+  const point = pointAt(origin, cell.c, cell.r)
+  taken.add(cellKey(cell.c, cell.r))
+  occupy(grid, point)
+  return point
+}
+
+function nextFreeCell(
+  origin: Point,
+  start: Cell,
+  taken: Set<string>,
+  grid: Map<string, Point[]>,
+  cursor: { rad: number; index: number },
+): Cell {
+  for (;;) {
+    const ring = ringCells(start.c, start.r, cursor.rad)
+    while (cursor.index < ring.length) {
+      const cell = ring[cursor.index]
+      cursor.index += 1
+      if (cell && cellFree(origin, cell, taken, grid)) return cell
+    }
+    cursor.rad += 1
+    cursor.index = 0
+    if (cursor.rad > 100000) return { c: start.c + cursor.rad, r: start.r + cursor.rad }
   }
-  return { point: { x: origin.x + lineEnd * GAP, y: origin.y + lineEnd * GAP }, index: lineEnd }
+}
+
+function clusterOrder(members: string[], hub: string, adj: Map<string, string[]>): string[] {
+  const allow = new Set(members)
+  const order: string[] = []
+  const seen = new Set<string>([hub])
+  const queue = [hub]
+  let head = 0
+  while (head < queue.length) {
+    const id = queue[head]
+    head += 1
+    if (id === undefined) continue
+    order.push(id)
+    for (const next of adj.get(id) ?? []) {
+      if (!allow.has(next) || seen.has(next)) continue
+      seen.add(next)
+      queue.push(next)
+    }
+  }
+  const rest = members.filter((id) => !seen.has(id)).sort()
+  for (const id of rest) order.push(id)
+  return order
+}
+
+function layoutNodes(
+  projectId: string,
+  nodes: Vertex[],
+  clusters: { hub: string; members: string[] }[],
+  adj: Map<string, string[]>,
+  positions: Record<string, Point>,
+): Map<string, Point> {
+  const placed = new Map<string, Point>()
+  const grid = new Map<string, Point[]>()
+  const taken = new Set<string>()
+  for (const node of nodes) {
+    const saved = positions[node.id]
+    if (!saved) continue
+    const point = { x: saved.x, y: saved.y }
+    placed.set(node.id, point)
+    occupy(grid, point)
+  }
+  if (!placed.has(projectId)) {
+    const originPoint = { x: 0, y: 0 }
+    placed.set(projectId, originPoint)
+    occupy(grid, originPoint)
+  }
+
+  const origin = placed.get(projectId) ?? { x: 0, y: 0 }
+  taken.add(cellKey(0, 0))
+  for (const node of nodes) {
+    const point = placed.get(node.id)
+    if (!point) continue
+    const cell = nearestCell(origin, point)
+    if (pointAt(origin, cell.c, cell.r).x === point.x && pointAt(origin, cell.c, cell.r).y === point.y) {
+      taken.add(cellKey(cell.c, cell.r))
+    }
+  }
+
+  const ordered = clusters.slice().sort((a, b) => (a.hub < b.hub ? -1 : a.hub > b.hub ? 1 : 0))
+  const hubWalk = { rad: 0, index: 0 }
+  const hubCell = new Map<string, Cell>()
+
+  for (const cluster of ordered) {
+    const savedHub = placed.get(cluster.hub)
+    if (savedHub) {
+      hubCell.set(cluster.hub, nearestCell(origin, savedHub))
+      continue
+    }
+    const cell = nextFreeCell(origin, { c: 0, r: 0 }, taken, grid, hubWalk)
+    placed.set(cluster.hub, takeCell(origin, cell, taken, grid))
+    hubCell.set(cluster.hub, cell)
+  }
+
+  for (const cluster of ordered) {
+    const start = hubCell.get(cluster.hub) ?? { c: 0, r: 0 }
+    const walk = { rad: 0, index: 0 }
+    for (const id of clusterOrder(cluster.members, cluster.hub, adj)) {
+      if (placed.has(id)) continue
+      const cell = nextFreeCell(origin, start, taken, grid, walk)
+      placed.set(id, takeCell(origin, cell, taken, grid))
+    }
+  }
+
+  for (const node of nodes) {
+    if (placed.has(node.id)) continue
+    const cell = nextFreeCell(origin, { c: 0, r: 0 }, taken, grid, hubWalk)
+    placed.set(node.id, takeCell(origin, cell, taken, grid))
+  }
+
+  return placed
 }
 
 function findRoot(parent: Map<string, string>, id: string): string {
@@ -341,6 +479,7 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
 
   const byId = new Map(nodes.map((n) => [n.id, n]))
   const keyNotes = new Set(projectNotes.filter((n) => n.kind === 'note').map((n) => n.id))
+  const clusters: { hub: string; members: string[] }[] = []
   for (const group of groups.values()) {
     const first = group[0]
     if (first === undefined) continue
@@ -349,60 +488,10 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
     add(project.id, pick, 'contains')
     adj.get(project.id)?.push(pick)
     adj.get(pick)?.push(project.id)
+    clusters.push({ hub: pick, members: group })
   }
   for (const list of adj.values()) list.sort()
 
-  const placed = new Map<string, Point>()
-  const grid = new Map<string, Point[]>()
-  for (const node of nodes) {
-    const saved = positions[node.id]
-    if (!saved) continue
-    placed.set(node.id, saved)
-    occupy(grid, saved)
-  }
-  if (!placed.has(project.id)) {
-    const origin = { x: 0, y: 0 }
-    placed.set(project.id, origin)
-    occupy(grid, origin)
-  }
-
-  const nextIndex = new Map<string, number>()
-  // A separate spiral per tiny cluster can rescan the entire dense center of a
-  // large vault. Breadth-first ordering on a shared spiral keeps that work bounded.
-  const dense = nodes.length > 450
-  const center = placed.get(project.id) ?? { x: 0, y: 0 }
-  const queue = [project.id]
-  const walked = new Set<string>([project.id])
-  let head = 0
-  while (head < queue.length) {
-    const id = queue[head]
-    head += 1
-    if (id === undefined) continue
-    const origin = dense ? center : placed.get(id) ?? center
-    const key = originKey(origin)
-    for (const next of adj.get(id) ?? []) {
-      if (!walked.has(next)) {
-        walked.add(next)
-        queue.push(next)
-      }
-      if (placed.has(next)) continue
-      const start = nextIndex.get(key) ?? 1
-      const spot = findSpot(grid, origin, start)
-      nextIndex.set(key, spot.index + 1)
-      placed.set(next, spot.point)
-      occupy(grid, spot.point)
-    }
-  }
-
-  const home = placed.get(project.id) ?? { x: 0, y: 0 }
-  let cursor = 1
-  for (const node of nodes) {
-    if (placed.has(node.id)) continue
-    const spot = findSpot(grid, home, cursor)
-    cursor += 1
-    placed.set(node.id, spot.point)
-    occupy(grid, spot.point)
-  }
-
+  const placed = layoutNodes(project.id, nodes, clusters, adj, positions)
   return { nodes: nodes.map((node) => ({ ...node, point: placed.get(node.id) ?? { x: 0, y: 0 } })), edges }
 }

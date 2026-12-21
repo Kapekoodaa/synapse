@@ -110,7 +110,7 @@ export function SessionPane({session,events,stream,notes,onError,onMemory,onOpen
       const el=scroller.current
       if(el)stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<72
     }}>
-      {events.length===0&&!stream&&<div className="empty">No messages yet</div>}
+      {events.length===0&&!(live&&stream)&&<div className="empty">No messages yet</div>}
       {events.map(entry=>{
         const approve=waiting&&lastApproval?.id===entry.id
         return <article key={entry.id} className={'session-entry '+entry.type}>
@@ -128,7 +128,7 @@ export function SessionPane({session,events,stream,notes,onError,onMemory,onOpen
           </div>}
         </article>
       })}
-      {stream&&<article className="session-entry agent streaming">
+      {live&&stream&&<article className="session-entry agent streaming">
         <div className="row"><span className="eyebrow">agent</span><span className="muted">live</span></div>
         <div className="session-text">{stream}</div>
       </article>}

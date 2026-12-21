@@ -11,10 +11,21 @@ import { redact } from './redact'
 const TIMEOUT = 45 * 60 * 1000
 const STREAM_FLUSH_MS = 200
 
+type Live = {
+  abort: AbortController
+  done: Promise<void>
+  preview?: string
+  stream?: string
+  streamRedacted?: boolean
+  timer?: ReturnType<typeof setTimeout>
+  timeout?: ReturnType<typeof setTimeout>
+  closed?: boolean
+  stopping?: boolean
+}
+
 export class Runs {
-  private live = new Map<string, { abort: AbortController; done: Promise<void>; preview?: string }>()
+  private live = new Map<string, Live>()
   private pending = new Map<string, { entryId: number; resolve: (allow: boolean) => void }>()
-  private streams = new Map<string, { text: string; timer: ReturnType<typeof setTimeout> | undefined; signal: AbortSignal }>()
 
   constructor(private store: Store, private emit: (signal: Signal) => void) {}
 
@@ -36,7 +47,7 @@ export class Runs {
       location: remote ? project.remote + ':' + project.remotePath : project.root,
     }
     this.save(session)
-    this.launch(session, prompt, notes)
+    this.begin(session, prompt, notes)
     return session
   }
 
@@ -62,7 +73,8 @@ export class Runs {
 
   turn(id: string, prompt: string, context: string[], expected?: Reference[]): Session {
     const session = this.session(id)
-    if (this.live.has(id) || active(session)) throw new Error('This session already has a turn in progress.')
+    const live = this.live.get(id)
+    if ((live && !live.closed) || active(session)) throw new Error('This session already has a turn in progress.')
     if (!session.externalId) throw new Error('This run has no provider session ID. Start a new run instead.')
     const project=this.store.project(session.projectId)
     const location=session.provider==='opencode' && project.remote ? project.remote+':'+project.remotePath : project.root
@@ -71,17 +83,21 @@ export class Runs {
     session.context = [...context]
     session.status = 'running'
     this.save(session)
-    this.launch(session, prompt, notes)
+    this.emit({ type: 'stream', sessionId: id, text: '' })
+    this.begin(session, prompt, notes)
     return session
   }
 
   stop(id: string): void {
     const run = this.live.get(id)
-    if (!run) return
+    if (!run || run.closed || run.stopping) return
+    run.stopping = true
     this.clear(id)
-    const session = this.session(id)
-    session.status = 'stopped'
-    this.save(session)
+    this.dropStream(id, run.abort)
+    if (run.timeout !== undefined) {
+      clearTimeout(run.timeout)
+      run.timeout = undefined
+    }
     run.abort.abort()
   }
 
@@ -118,131 +134,221 @@ export class Runs {
     return notes
   }
 
+  private begin(session: Session, prompt: string, notes: Note[]): void {
+    try {
+      this.launch(session, prompt, notes)
+    } catch (error) {
+      if (!this.live.has(session.id)) this.settleActive(session.id, undefined, error)
+      throw error
+    }
+  }
+
   private launch(session: Session, prompt: string, notes: Note[]): void {
     this.log(session.id, 'user', prompt)
     if (notes.length) this.log(session.id, 'info', notes.map(note => `${note.path} @ ${note.revision}`).join('\n'))
     const abort = new AbortController()
-    const timer = setTimeout(() => abort.abort(), TIMEOUT)
-    const slot = { abort, done: Promise.resolve() }
+    const slot: Live = { abort, done: Promise.resolve() }
+    slot.timeout = setTimeout(() => abort.abort(), TIMEOUT)
     this.live.set(session.id, slot)
-    slot.done = this.run(session, attach(prompt, notes), abort).finally(() => {
-      clearTimeout(timer)
-      this.live.delete(session.id)
+    slot.done = this.run(session, attach(prompt, notes), abort).catch(error => {
+      this.settleActive(session.id, abort, error)
+    }).finally(() => {
+      this.release(session.id, slot)
     })
+  }
+
+  private release(id: string, slot: Live): void {
+    if (slot.timeout !== undefined) {
+      clearTimeout(slot.timeout)
+      slot.timeout = undefined
+    }
+    this.dropStream(id, slot.abort)
+    slot.closed = true
+    if (this.live.get(id) === slot) this.live.delete(id)
+  }
+
+  private owned(id: string, abort: AbortController): Live | undefined {
+    const slot = this.live.get(id)
+    if (!slot || slot.abort !== abort || slot.closed || abort.signal.aborted) return
+    return slot
   }
 
   private async run(session: Session, prompt: string, abort: AbortController): Promise<void> {
     let failed = false
     let disconnected = false
-    const project = this.store.project(session.projectId)
-    const drop = () => this.dropStream(session.id)
-    abort.signal.addEventListener('abort', drop, { once: true })
-    const hooks: Hooks = {
-      changed: path => {
-        if (abort.signal.aborted) return
-        const local=relative(project.root,isAbsolute(path)?path:project.root+'/'+path)
-        if (!local || local==='..' || local.startsWith('../') || local.includes('\0'))return
-        const current=this.session(session.id)
-        const paths=current.changedFiles??[]
-        if(paths.length>=300 || paths.includes(local))return
-        current.changedFiles=session.changedFiles=[...paths,local]
-        this.save(current)
-      },
-      message: text => {
-        if (abort.signal.aborted) return
-        this.flushStream(session.id)
-        this.log(session.id, 'agent', text)
-      },
-      stream: text => { if (!abort.signal.aborted) this.queueStream(session.id, text, abort.signal) },
-      event: (type, text) => {
-        if (abort.signal.aborted) return
-        if (type === 'error') failed = true
-        this.log(session.id, type, text)
-      },
-      identify: externalId => {
-        if (abort.signal.aborted) return
-        if (session.externalId && session.externalId !== externalId) throw new Error('Unexpected provider session ID.')
-        if (session.externalId) return
-        session.externalId = externalId
-        this.save(session)
-      },
-      permission: description => this.permission(session, description, abort.signal),
-    }
-    const job: Job = { session, project, prompt, hooks, signal: abort.signal }
+    let drop: (() => void) | undefined
     try {
-      if (session.provider === 'codex') await runCodex(job)
-      else disconnected = (await runCli(job)) === 'disconnected'
+      const project = this.store.project(session.projectId)
+      drop = () => this.dropStream(session.id, abort)
+      abort.signal.addEventListener('abort', drop, { once: true })
+      const hooks: Hooks = {
+        changed: path => {
+          if (!this.owned(session.id, abort)) return
+          const local=relative(project.root,isAbsolute(path)?path:project.root+'/'+path)
+          if (!local || local==='..' || local.startsWith('../') || local.includes('\0'))return
+          const current=this.session(session.id)
+          const paths=current.changedFiles??[]
+          if(paths.length>=300 || paths.includes(local))return
+          current.changedFiles=session.changedFiles=[...paths,local]
+          this.save(current)
+        },
+        message: text => {
+          if (!this.owned(session.id, abort)) return
+          this.flushStream(session.id, abort)
+          this.log(session.id, 'agent', text)
+        },
+        stream: text => { if (this.owned(session.id, abort)) this.queueStream(session.id, text, abort) },
+        event: (type, text) => {
+          if (!this.owned(session.id, abort)) return
+          if (type === 'error') failed = true
+          this.log(session.id, type, text)
+        },
+        identify: externalId => {
+          const slot = this.live.get(session.id)
+          if (!slot || slot.abort !== abort || slot.closed) return
+          const current = this.session(session.id)
+          if ((current.externalId && current.externalId !== externalId) || (session.externalId && session.externalId !== externalId)) {
+            throw new Error('Unexpected provider session ID.')
+          }
+          if (current.externalId || session.externalId) {
+            session.externalId = current.externalId || session.externalId
+            return
+          }
+          current.externalId = session.externalId = externalId
+          this.save(current)
+        },
+        permission: description => this.permission(session, description, abort.signal),
+      }
+      const job: Job = { session, project, prompt, hooks, signal: abort.signal }
+      try {
+        if (session.provider === 'codex') await runCodex(job)
+        else disconnected = (await runCli(job)) === 'disconnected'
+      } catch (error) {
+        failed = true
+        if (!abort.signal.aborted) this.log(session.id, 'error', error instanceof Error ? error.message : String(error))
+      }
     } catch (error) {
       failed = true
-      if (!abort.signal.aborted) this.log(session.id, 'error', error instanceof Error ? error.message : String(error))
+      try {
+        if (!abort.signal.aborted) this.log(session.id, 'error', error instanceof Error ? error.message : String(error))
+      } catch { /* Keep terminal cleanup going if history cannot be written. */ }
+    } finally {
+      if (drop) abort.signal.removeEventListener('abort', drop)
+      const slot = this.live.get(session.id)
+      if (slot?.abort === abort && slot.timeout !== undefined) {
+        clearTimeout(slot.timeout)
+        slot.timeout = undefined
+      }
+      if (abort.signal.aborted) this.dropStream(session.id, abort)
+      else this.flushStream(session.id, abort)
+      if (slot?.abort === abort) slot.closed = true
     }
-    abort.signal.removeEventListener('abort', drop)
-    if (abort.signal.aborted) this.dropStream(session.id)
-    else this.flushStream(session.id)
-    this.clear(session.id)
-    const current = this.session(session.id)
-    if (current.status === 'stopped') return
-    if (abort.signal.aborted) {
-      current.status = 'error'
+    try {
+      this.clear(session.id)
+      const current = this.session(session.id)
+      const slot = this.live.get(session.id)
+      if (slot?.abort === abort && slot.stopping) {
+        current.status = 'stopped'
+        this.save(current)
+        return
+      }
+      if (current.status === 'stopped') return
+      if (abort.signal.aborted) {
+        current.status = 'error'
+        this.save(current)
+        this.log(current.id, 'error', 'The turn timed out after 45 minutes.')
+        return
+      }
+      current.status = disconnected ? 'disconnected' : failed ? 'error' : 'complete'
       this.save(current)
-      this.log(current.id, 'error', 'The turn timed out after 45 minutes.')
-      return
+    } catch (error) {
+      this.settleActive(session.id, abort, error)
     }
-    current.status = disconnected ? 'disconnected' : failed ? 'error' : 'complete'
-    this.save(current)
+    this.settleActive(session.id, abort)
+  }
+
+  private settleActive(id: string, abort: AbortController | undefined, error?: unknown): void {
+    try {
+      const current = this.session(id)
+      if (!active(current)) return
+      const slot = this.live.get(id)
+      if (abort && slot?.abort === abort && slot.stopping) current.status = 'stopped'
+      else current.status = 'error'
+      this.save(current)
+      if (current.status === 'error' && error !== undefined && abort && !abort.signal.aborted) {
+        try { this.log(id, 'error', error instanceof Error ? error.message : String(error)) } catch { /* History is best-effort during cleanup. */ }
+      }
+    } catch { /* The session row may already be gone. */ }
   }
 
   replayStreams(send: (signal: Signal) => void): void {
     for (const [sessionId,run] of this.live) {
-      if (run.preview && !run.abort.signal.aborted) send({type:'stream',sessionId,text:run.preview})
+      if (run.closed || run.stopping || run.abort.signal.aborted) continue
+      const session = this.store.sessions().find(item => item.id === sessionId)
+      if (!session || !active(session)) continue
+      const latest = run.stream !== undefined ? (run.streamRedacted ? run.stream : redact(run.stream)) : undefined
+      send({type:'stream',sessionId,text: latest || run.preview || ''})
     }
   }
 
-  private queueStream(sessionId: string, text: string, signal: AbortSignal): void {
-    if (signal.aborted) return
-    const slice = text.slice(-120000)
-    const pending = this.streams.get(sessionId)
-    if (pending) {
-      pending.text = slice
-      return
+  private queueStream(sessionId: string, text: string, abort: AbortController): void {
+    const slot = this.owned(sessionId, abort)
+    if (!slot) return
+    if (text.length > 120000) {
+      slot.stream = redact(text).slice(-120000)
+      slot.streamRedacted = true
+    } else {
+      slot.stream = text
+      slot.streamRedacted = false
     }
-    const next = { text: slice, timer: undefined as ReturnType<typeof setTimeout> | undefined, signal }
-    this.streams.set(sessionId, next)
-    next.timer = setTimeout(() => {
-      next.timer = undefined
-      this.flushStream(sessionId)
+    if (slot.timer !== undefined) return
+    slot.timer = setTimeout(() => {
+      slot.timer = undefined
+      if (this.live.get(sessionId) !== slot || slot.closed) return
+      this.flushStream(sessionId, abort)
     }, STREAM_FLUSH_MS)
   }
 
-  private flushStream(sessionId: string): void {
-    const pending = this.streams.get(sessionId)
-    if (!pending) return
-    if (pending.timer !== undefined) {
-      clearTimeout(pending.timer)
-      pending.timer = undefined
+  private flushStream(sessionId: string, abort: AbortController): void {
+    const slot = this.live.get(sessionId)
+    if (!slot || slot.abort !== abort) return
+    if (slot.timer !== undefined) {
+      clearTimeout(slot.timer)
+      slot.timer = undefined
     }
-    this.streams.delete(sessionId)
-    if (pending.signal.aborted) return
-    const text = redact(pending.text)
-    const run = this.live.get(sessionId)
-    if (run) run.preview = text
+    const pending = slot.stream
+    const alreadyRedacted = slot.streamRedacted
+    slot.stream = undefined
+    slot.streamRedacted = undefined
+    if (pending === undefined || slot.closed || abort.signal.aborted) return
+    const text = alreadyRedacted ? pending : redact(pending)
+    slot.preview = text
     this.emit({ type: 'stream', sessionId, text })
   }
 
-  private dropStream(sessionId: string): void {
-    const pending = this.streams.get(sessionId)
-    if (!pending) return
-    if (pending.timer !== undefined) clearTimeout(pending.timer)
-    this.streams.delete(sessionId)
+  private dropStream(sessionId: string, abort: AbortController): void {
+    const slot = this.live.get(sessionId)
+    if (!slot || slot.abort !== abort) return
+    if (slot.timer !== undefined) {
+      clearTimeout(slot.timer)
+      slot.timer = undefined
+    }
+    slot.stream = undefined
+    slot.streamRedacted = undefined
+    slot.preview = undefined
   }
 
   private permission(session: Session, description: string, signal: AbortSignal): Promise<boolean> {
     if (session.provider !== 'codex') return Promise.reject(new Error('This provider does not support interactive approval.'))
     if (signal.aborted) return Promise.resolve(false)
+    const slot = this.live.get(session.id)
+    if (!slot || slot.closed || slot.abort.signal !== signal) return Promise.resolve(false)
     if (this.pending.has(session.id)) return Promise.resolve(false)
     const entry = this.log(session.id, 'approval', description)
+    const current = this.session(session.id)
+    current.status = 'waiting'
     session.status = 'waiting'
-    this.save(session)
+    this.save(current)
     return new Promise(resolve => {
       let settled = false
       const finish = (allow: boolean) => {

@@ -69,3 +69,19 @@ WebSocket events and a Markdown save using a disposable profile.
 The Linux packaging command now remaps local compiler paths and fails if the native binary
 still contains the build user's home directory. Verify the archive and downloaded copy
 before distributing this private candidate.
+
+## Linux alpha 3
+
+Universe now draws rectangular cards and orthogonal connections. The Atlas sample uses
+a five-column layout. Existing default Atlas points are recognized as a set, so custom
+layouts retain their saved coordinates. Use the list for keyboard browsing at overview zoom.
+
+Sessions groups running conversations by project and shows approval requests. The server
+coalesces partial output per live turn and replays its latest preview on reconnect. A
+synthetic 12-session run recovered all 12 streams after a forced socket disconnect.
+The sample map was checked at 1120, 1440 and 1920 pixels. A synthetic 10,000-note map
+loaded in about two seconds on the development laptop. Some pan and zoom frames took
+83 ms at that scale. This is a private Linux alpha. Large-map performance and verification
+on other machines remain open.
+
+The final candidate passed 105 unit tests, 28 browser tests, archive integrity and installer checks, and an isolated native close and relaunch.

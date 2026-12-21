@@ -57,6 +57,14 @@ function lastSlice(text: string) {
   return redact(text.slice(-120000))
 }
 
+function oversizedCrossingSecret(secret: string) {
+  const credential = `api_key=${secret}`
+  const head = 'h'.repeat(50)
+  const tail = 't'.repeat(119980)
+  const text = head + credential + tail
+  return text
+}
+
 function burstText(sessionId: string, chunk: number) {
   return `${sessionId}:chunk:${chunk}:api_key=${SECRET}`
 }
@@ -169,6 +177,53 @@ it('redacts stream text and keeps the last slice only', async () => {
   expect(mine.at(-1)?.text).toBe(lastSlice(chunks[chunks.length - 1] ?? ''))
   expect(mine.every(signal => !signal.text.includes(SECRET))).toBe(true)
   expect(JSON.stringify(store.events(session.id))).not.toContain(SECRET)
+})
+
+it('redacts an oversized stream before truncating when the run finishes', async () => {
+  const text = oversizedCrossingSecret(SECRET)
+  expect(text.length).toBeGreaterThan(120000)
+  expect(text.slice(-120000)).toContain(SECRET)
+  expect(redact(text.slice(-120000))).toContain(SECRET)
+  expect(redact(text).slice(-120000)).not.toContain(SECRET)
+
+  cli.mockImplementation(async job => {
+    job.hooks.stream(text)
+  })
+
+  const session = runs.start(projectId, 'grok', 'Oversized finish', [], false, 'm')
+  await waitForStatus(session.id, 'complete')
+
+  const mine = streamSignals(session.id)
+  expect(mine.length).toBeGreaterThan(0)
+  expect(mine.at(-1)?.text).toBe(redact(text).slice(-120000))
+  expect(mine.at(-1)?.text).not.toBe(lastSlice(text))
+  expect(mine.every(signal => !signal.text.includes(SECRET))).toBe(true)
+})
+
+it('replays an oversized pending stream after redact-then-slice', async () => {
+  const text = oversizedCrossingSecret(SECRET)
+  cli.mockImplementation(async job => {
+    job.hooks.stream(text)
+    await hang(job)
+  })
+
+  const session = runs.start(projectId, 'grok', 'Oversized replay', [], false, 'm')
+  await vi.waitFor(() => { expect(cli).toHaveBeenCalledTimes(1) })
+
+  const replayed: string[] = []
+  runs.replayStreams(signal => {
+    if (signal.type === 'stream' && signal.sessionId === session.id) replayed.push(signal.text)
+  })
+  expect(replayed.at(-1)).toBe(redact(text).slice(-120000))
+  expect(replayed.at(-1)).not.toContain(SECRET)
+
+  await delay(WINDOW_MS + 50)
+  const mine = streamSignals(session.id)
+  expect(mine.at(-1)?.text).toBe(redact(text).slice(-120000))
+  expect(mine.every(signal => !signal.text.includes(SECRET))).toBe(true)
+
+  runs.stop(session.id)
+  await waitForStatus(session.id, 'stopped')
 })
 
 it('emits no stream signal after abort and retains stored events', async () => {
