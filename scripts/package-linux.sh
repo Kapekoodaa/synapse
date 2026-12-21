@@ -105,6 +105,9 @@ MARKER="X-Synapse-Id=dev.kapekoodaa.synapse"
 
 mkdir -p "$OPT_PARENT" "$APP_DIR"
 
+exec 9< "$OPT_PARENT"
+flock -n 9 || die "another installation is in progress"
+[[ ! -L "$DESKTOP" && ! -L "$OPT_DIR" && ! -L "$PREV_DIR" ]] || die "refusing to overwrite a symbolic link"
 if [[ -e "$DESKTOP" ]]; then
   grep -Fqx "$MARKER" "$DESKTOP" || die "refusing to overwrite unknown desktop file: $DESKTOP"
 fi
@@ -112,7 +115,7 @@ fi
 write_desktop() {
   local bin
   bin="$(escape_desktop_exec "${OPT_DIR}/synapse")"
-  cat > "$DESKTOP" <<EOF
+  cat > "$TEMP_DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
 Version=1.0
@@ -127,7 +130,28 @@ StartupWMClass=synapse
 StartupNotify=false
 ${MARKER}
 EOF
+  chmod 644 "$TEMP_DESKTOP"
+  mv -T -- "$TEMP_DESKTOP" "$DESKTOP"
 }
+
+TEMP_DESKTOP="$(mktemp "$APP_DIR/.synapse-launcher.XXXXXX")"
+STAGE_INSTALL=""
+ROTATED=""
+moved_old=0
+moved_new=0
+cleanup() {
+  local result=$?
+  set +e
+  if ((result != 0)); then
+    if ((moved_new)); then mv -T -- "$OPT_DIR" "$STAGE_INSTALL"; fi
+    if ((moved_old)) && [[ ! -e "$OPT_DIR" ]]; then mv -T -- "$PREV_DIR" "$OPT_DIR"; fi
+    if [[ -n "$ROTATED" && ! -e "$PREV_DIR" && -d "$ROTATED" ]]; then mv -T -- "$ROTATED" "$PREV_DIR"; fi
+  fi
+  rm -f -- "$TEMP_DESKTOP"
+  if [[ -n "$STAGE_INSTALL" && -d "$STAGE_INSTALL" ]]; then rm -rf -- "$STAGE_INSTALL"; fi
+  exit "$result"
+}
+trap cleanup EXIT
 
 src_real="$(readlink -f "$SRC")"
 if [[ -e "$OPT_DIR" && "$src_real" == "$(readlink -f "$OPT_DIR")" ]]; then
@@ -144,24 +168,24 @@ if [[ -e "$PREV_DIR" ]]; then
   is_synapse_dir "$PREV_DIR" || die "refusing to overwrite unknown path: $PREV_DIR"
 fi
 
-STAGE_INSTALL="${OPT_DIR}.installing.$$"
-[[ -e "$STAGE_INSTALL" ]] && die "refusing to overwrite unknown path: $STAGE_INSTALL"
-
-mkdir -p "$STAGE_INSTALL"
+STAGE_INSTALL="$(mktemp -d "$OPT_PARENT/.synapse-install.XXXXXX")"
 cp -a "${SRC}/." "$STAGE_INSTALL/"
 chmod +x "${STAGE_INSTALL}/synapse" "${STAGE_INSTALL}/runtime/node"
 
 if [[ -e "$PREV_DIR" ]]; then
   ROTATED="${PREV_DIR}.$(date +%Y%m%d%H%M%S)"
   [[ -e "$ROTATED" ]] && die "refusing to overwrite unknown path: $ROTATED"
-  mv "$PREV_DIR" "$ROTATED"
+  mv -T -- "$PREV_DIR" "$ROTATED"
 fi
 if [[ -e "$OPT_DIR" ]]; then
-  mv "$OPT_DIR" "$PREV_DIR"
+  mv -T -- "$OPT_DIR" "$PREV_DIR"
+  moved_old=1
 fi
 
-mv "$STAGE_INSTALL" "$OPT_DIR"
+mv -T -- "$STAGE_INSTALL" "$OPT_DIR"
+moved_new=1
 write_desktop
+trap - EXIT
 
 printf 'Installed Synapse to %s\n' "$OPT_DIR"
 if [[ -d "$PREV_DIR" ]]; then
@@ -175,6 +199,8 @@ cat > "${STAGE}/Synapse/uninstall.sh" <<'REMOVE'
 set -eu
 dest="$HOME/.local/opt/synapse"
 launcher="$HOME/.local/share/applications/dev.kapekoodaa.synapse.desktop"
+exec 9< "$HOME/.local/opt"
+flock -n 9 || { echo 'Another installation is in progress.' >&2; exit 1; }
 if [[ -L "$dest" || ! -f "$dest/.synapse-install" ]] || ! grep -Fxq 'dev.kapekoodaa.synapse' "$dest/.synapse-install"; then
   echo 'No managed Synapse installation found.' >&2
   exit 1

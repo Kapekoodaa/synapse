@@ -261,6 +261,20 @@ function buildNoticePackage(pkg) {
     });
   }
 
+  // Some crates publish a workspace-level license only in their upstream repository.
+  const source = new Map([
+    ['selectors@0.41.0', 'selectors'],
+    ['libappindicator-sys@0.10.0', 'libappindicator-sys'],
+    ['alloc-stdlib@0.3.0', 'alloc-stdlib'],
+    ['dlopen2@0.8.2', 'dlopen2'],
+    ['dlopen2_derive@0.4.3', 'dlopen2'],
+  ]).get(pkg.name + '@' + pkg.version);
+  if (!hasLicenseFile && source) {
+    const body = readLocalText(join(dirname(fileURLToPath(import.meta.url)), 'licenses', source + '.txt'));
+    if (!body) throw new Error('Missing notice for ' + pkg.name);
+    files.push({ name:'LICENSE', body, hash:hashBody(body) });
+    hasLicenseFile = true;
+  }
   const missingLicense = !hasLicenseFile;
   if (missingLicense) {
     const spdxNote = pkg.license ? pkg.license : 'none';

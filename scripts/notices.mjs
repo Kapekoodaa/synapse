@@ -161,6 +161,9 @@ function collectPackages(rootPkg) {
         warn(`warning: unreadable license file ${file.name} for ${pkgName}@${version}`);
       }
     }
+    if (!licenseFiles.length && pkgName === 'abstract-logging' && version === '2.0.1') {
+      licenseFiles.push({ name:'LICENSE', text:readLicenseText(join(ROOT, 'scripts/licenses/abstract-logging.txt')) });
+    }
     if (!licenseFiles.length) {
       warn(`warning: no license file for ${pkgName}@${version}; using SPDX ${license}`);
     }

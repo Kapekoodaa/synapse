@@ -28,11 +28,26 @@ printf 'foreign\n' > "${OPT}/keep-me"
 if "${SRC}/install.sh" >/dev/null 2>&1; then die "foreign destination was overwritten"; fi
 [[ -f "${OPT}/keep-me" ]] || die "foreign destination changed"
 rm -rf "$OPT"
+ln -s "$TMP/unused" "$DESKTOP"
+if "$SRC/install.sh" >/dev/null 2>&1; then die "linked launcher was accepted"; fi
+[[ -L "$DESKTOP" && ! -e "$TMP/unused" ]] || die "linked launcher was modified"
+rm -- "$DESKTOP"
 "${SRC}/install.sh" >/dev/null
 [[ -x "${OPT}/synapse" && -x "${OPT}/runtime/node" && -f "$DESKTOP" ]] || die "install failed"
 grep -Fqx 'X-Synapse-Id=dev.kapekoodaa.synapse' "$DESKTOP" || die "desktop marker missing"
 if command -v desktop-file-validate >/dev/null 2>&1; then desktop-file-validate "$DESKTOP"; fi
-printf 'preserved\n' > "${OPT}/reinstall-marker"
+printf 'preserved\n' > "$OPT/reinstall-marker"
+# Force a failure at the last move and check that the old app and launcher survive.
+mkdir "$TMP/shim"
+export REAL_MV="$(command -v mv)"
+cat > "$TMP/shim/mv" <<'SHIM'
+#!/usr/bin/env bash
+case "$*" in *".synapse-launcher."*) exit 42 ;; esac
+exec "$REAL_MV" "$@"
+SHIM
+chmod +x "$TMP/shim/mv"
+if PATH="$TMP/shim:$PATH" "$SRC/install.sh" >/dev/null 2>&1; then die "expected failed launcher update"; fi
+[[ -f "$OPT/reinstall-marker" && -x "$OPT/runtime/node" && -f "$DESKTOP" && ! -e "$PREV" ]] || die "rollback failed"
 "${SRC}/install.sh" >/dev/null
 [[ -f "${PREV}/reinstall-marker" && -x "${OPT}/runtime/node" ]] || die "reinstall did not preserve old install"
 [[ ! -e "${OPT}/node_modules" && ! -e "${OPT}/runtime/node_modules" && ! -e "${TMP}/unrelated work/node_modules" ]] || die "node_modules present"

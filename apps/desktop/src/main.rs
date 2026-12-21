@@ -39,7 +39,9 @@ fn parse_ready_url(line: &str) -> Result<(Url, u16), String> {
         .trim()
         .parse()
         .map_err(|_| "backend ready url is invalid".to_string())?;
-    let port = url.port().ok_or_else(|| "backend ready url is invalid".to_string())?;
+    let port = url
+        .port()
+        .ok_or_else(|| "backend ready url is invalid".to_string())?;
     let token_ok = url
         .fragment()
         .and_then(|fragment| fragment.strip_prefix("token="))
@@ -128,7 +130,7 @@ fn start_backend() -> Result<(Backend, Url, u16), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let result = tauri::Builder::default()
         .setup(|app| {
             let (backend, url, port) = start_backend()?;
             app.manage(Mutex::new(backend));
@@ -142,6 +144,50 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("failed to run Synapse");
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        eprintln!("Synapse could not start: {error}");
+        let _ = Command::new("notify-send")
+            .args([
+                "--app-name=Synapse",
+                "Synapse could not start",
+                "Check for an open Synapse window. If none is open, check the profile folder and installation.",
+            ])
+            .status();
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restrict_navigation_to_the_current_backend() {
+        let (url, port) = parse_ready_url("http://127.0.0.1:21560/#token=test\n").unwrap();
+        assert!(allowed_navigation(&url, port));
+        assert!(!allowed_navigation(&url, port + 1));
+        for other in [
+            "http://localhost:21560/",
+            "https://127.0.0.1:21560/",
+            "file:///tmp/other",
+        ] {
+            assert!(!allowed_navigation(&Url::parse(other).unwrap(), port));
+        }
+    }
+
+    #[test]
+    fn reject_incomplete_or_unexpected_startup_messages() {
+        for line in [
+            "",
+            "http://127.0.0.1:2000/",
+            "http://127.0.0.1:2000/#token=",
+            "http://127.0.0.1:2000/not-root#token=test",
+            "http://127.0.0.1:2000/?query#token=test",
+            "http://localhost:2000/#token=test",
+            "http://127.0.0.1:0/#token=test",
+        ] {
+            assert!(parse_ready_url(line).is_err());
+        }
+    }
 }
