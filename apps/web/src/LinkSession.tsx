@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Bot, Terminal } from 'lucide-react'
+import { Folder, Search } from 'lucide-react'
+import { ProviderIcon } from './icons'
 import type { Project, Provider, SavedThread, Session } from '../../../packages/shared/src/model'
 import { names, providers } from '../../../packages/shared/src/model'
 import { api, ApiError } from './api'
 
 type LinkProvider = 'codex' | 'opencode'
-const icons = { codex: Terminal, opencode: Bot } as const
 
 function isLinkProvider(provider: Provider): provider is LinkProvider {
   return provider === 'codex' || provider === 'opencode'
@@ -87,23 +87,22 @@ export function LinkSession({project,installed,onLinked,onError}:{project:Projec
   }
 
   return (
-    <form className="form" onSubmit={onSubmit} aria-busy={locked}>
+    <form className="form link-form" onSubmit={onSubmit} aria-busy={locked}>
       <div>
         <div className="eyebrow" id="link-provider-label">Provider</div>
-        <div className="row" role="group" aria-labelledby="link-provider-label">
+        <div className="row linked-providers" role="group" aria-labelledby="link-provider-label">
           {available.map(p => {
-            const Icon = icons[p]
             const on = current === p
             return (
               <button
                 key={p}
                 type="button"
-                className={on ? 'btn primary sm' : 'btn ghost sm'}
+                className="btn ghost sm"
                 aria-pressed={on}
                 disabled={locked}
                 onClick={() => chooseProvider(p)}
               >
-                <Icon size={14} aria-hidden />
+                <ProviderIcon provider={p} size={16}/>
                 {names[p]}
               </button>
             )
@@ -130,14 +129,16 @@ export function LinkSession({project,installed,onLinked,onError}:{project:Projec
         </label>
       )}
 
-      <div className="row">
-        <button type="button" className="btn ghost sm" disabled={locked || !current} onClick={findSessions}>
+      <div className="linked-discover">
+        <div className="row linked-location"><Folder size={16} aria-hidden/><code>{location}</code></div>
+        <button type="button" className="btn sm" disabled={locked || !current} onClick={findSessions}>
+          <Search size={15} aria-hidden/>
           {busy === 'find' ? 'Finding…' : 'Find sessions'}
         </button>
       </div>
 
       {threads && (
-        <fieldset className="scroll" style={{ maxHeight: 240, margin: 0, padding: 0, border: 0 }}>
+        <fieldset className="linked-results scroll">
           <legend className="eyebrow">Recent conversations</legend>
           {recent.length === 0 ? (
             <p className="empty">No matching conversations. Confirm the provider has saved sessions for this project, then search again.</p>
@@ -165,9 +166,8 @@ export function LinkSession({project,installed,onLinked,onError}:{project:Projec
       )}
 
       <p className="muted">
-        This links a saved conversation in {location}. Only future activity appears here.
-        Your first follow-up starts a turn in {current === 'opencode' ? 'plan' : 'read-only'} mode.
-        Finish any active work in the other app first.
+        Finish any active work in the other app first. Synapse shows new messages only.
+        Your first follow-up starts in {current === 'opencode' ? 'plan' : 'read-only'} mode.
       </p>
 
       {error && <p className="error" role="alert">{error}</p>}

@@ -1,11 +1,14 @@
-import { spawn, type ChildProcess } from 'node:child_process'
-import { accessSync, constants } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { stopProviderProcess } from './providerProcess'
+import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Job, Provider, Project } from '../../../packages/shared/src/model'
+import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
+import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { text: string; seen: boolean; ids: Map<string, string>; session: string }
+type State = { text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -19,21 +22,46 @@ function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
+export function isNodeEntry(cli: string): boolean {
+  return isAbsolute(cli) && /\.cjs$/i.test(cli)
+}
+
+function usable(path: string, mode = constants.X_OK): boolean {
+  try {
+    accessSync(path, mode)
+    return statSync(path).isFile()
+  } catch { return false }
+}
+
+function nativeCli(path: string, mode = constants.X_OK): string | undefined {
+  if (process.platform === 'win32' && !/\.exe$/i.test(path)) {
+    const exe = path + '.exe'
+    return usable(exe, mode) ? exe : undefined
+  }
+  return usable(path, mode) ? path : undefined
+}
+
+function searchDir(entry: string): string | undefined {
+  let dir = entry.trim()
+  if (dir.length >= 2 && ((dir.startsWith('"') && dir.endsWith('"')) || (dir.startsWith("'") && dir.endsWith("'")))) {
+    dir = dir.slice(1, -1).trim()
+  }
+  return dir && isAbsolute(dir) ? dir : undefined
+}
+
 export function resolveCli(cli: string): string | undefined {
+  if (cli.includes('\0') || /\.(?:bat|cmd|ps1)$/i.test(cli)) return undefined
   if (isAbsolute(cli)) {
-    try { accessSync(cli,constants.X_OK);return cli } catch { return undefined }
+    if (isNodeEntry(cli)) return usable(cli, constants.R_OK) ? cli : undefined
+    return nativeCli(cli)
   }
   if (!/^[A-Za-z0-9._+-]+$/.test(cli)) return undefined
-  const dirs = [...(process.env.PATH ?? '').split(delimiter), join(homedir(), '.local/bin'), join(homedir(), '.opencode/bin')]
-  for (const dir of dirs) {
+  const extras = [join(homedir(), '.local/bin'), join(homedir(), '.opencode/bin'), join(homedir(), '.grok/bin')]
+  for (const entry of [...(process.env.PATH ?? '').split(delimiter), ...extras]) {
+    const dir = searchDir(entry)
     if (!dir) continue
-    const path = join(dir, cli)
-    try {
-      accessSync(path, constants.X_OK)
-      return path
-    } catch {
-      continue
-    }
+    const found = nativeCli(join(dir, cli))
+    if (found) return found
   }
   return undefined
 }
@@ -87,6 +115,8 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
   if (type === 'result') {
     const result = str(obj.result)
     identify(job,state,str(obj.session_id))
+    const usage = grokTurnUsage(obj, state.session)
+    if (usage) job.hooks.usage?.(usage)
     if (obj.is_error === true) job.hooks.event('error', result || 'Grok reported an error')
     else if (result && !state.seen) takeText(job, state, result)
     return
@@ -108,27 +138,22 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
   if (!part) return
   const partType = str(part.type)
   if (partType === 'reasoning' || partType === 'thinking') return
-  if (partType === 'text' || type === 'text') takeText(job, state, str(part.text), str(part.id))
-  else if (partType === 'tool_use' || type === 'tool_use') job.hooks.event('tool', str(part.text) || str(part.tool) || 'tool')
-}
-
-function stopGroup(child: ChildProcess): void {
-  const pid = child.pid
-  const kill = (sig: NodeJS.Signals): void => {
-    try {
-      if (pid) process.kill(-pid, sig)
-      else child.kill(sig)
-    } catch {
-      try { child.kill(sig) } catch { /* already exited */ }
-    }
+  if (type === 'step_finish' || partType === 'step-finish') {
+    const usage = openCodeTurnUsage(state.openUsage, obj, part, state.session)
+    if (usage) job.hooks.usage?.(usage)
+    return
   }
-  kill('SIGTERM')
-  const timer = setTimeout(() => kill('SIGKILL'), 2000)
-  child.once('exit', () => clearTimeout(timer))
+  if (partType === 'text' || type === 'text') takeText(job, state, str(part.text), str(part.id))
+  else if (partType === 'tool_use' || type === 'tool_use') job.hooks.event('tool', str(part.tool) || str(part.name) || 'tool')
 }
 
 function grokArgs(job: Job): string[] {
   const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', job.session.writable ? 'default' : 'plan']
+  // Headless Grok can't prompt for an edit. Only grant file edits relative to
+  // a verified, opted-in worker checkout. Never auto-approve shell commands.
+  if (job.session.writable && job.session.team?.base && job.session.team.index > 0) {
+    args.push('--allow', 'Edit(./**)', '--allow', 'Write(./**)')
+  }
   if (job.session.externalId) args.push('--resume', job.session.externalId)
   args.push('-p')
   return args
@@ -145,8 +170,8 @@ function openArgs(job: Job): string[] {
 export function openCodeCommand(project: Project, options: string[]): {file: string; args: string[]} {
   const remote = project.remote.trim()
   if (remote) {
-    if (!isAbsolute(project.remotePath) || project.remotePath.includes('\0')) throw new Error('Remote path must be absolute')
-    if (!/^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$/.test(remote)) throw new Error('Remote must be user@host')
+    if (!isRemotePath(project.remotePath)) throw new Error('Remote path must be absolute')
+    if (!isSshHost(remote)) throw new Error('Remote must be user@host')
     const ssh = resolveCli('ssh')
     if (!ssh) throw new Error('ssh is not available')
     const inner = ['opencode', ...options].map(quote).join(' ')
@@ -165,59 +190,63 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
     ? openCodeCommand(job.project, openArgs(job))
     : {file: resolveCli('grok'), args: grokArgs(job)}
   if (!file) throw new Error('Grok Build is not available')
-  const child = spawn(file, args, { cwd: job.project.root, detached: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] })
+  job.signal.throwIfAborted()
+  const child = spawn(file, args, {
+    cwd: job.project.root,
+    detached: process.platform !== 'win32',
+    shell: false,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
   const stdin = child.stdin
   const stdout = child.stdout
   const stderr = child.stderr
   if (!stdin || !stdout || !stderr) {
-    stopGroup(child)
+    await stopProviderProcess(child)
     throw new Error('Failed to open CLI pipes')
   }
-  const state: State = { text: '', seen: false, ids: new Map(), session: '' }
+  const state: State = { text: '', seen: false, ids: new Map(), session: '', openUsage: emptyOpenCodeUsage() }
   let err = ''
   stderr.on('data', (chunk: Buffer | string) => {
     if (err.length < 8000) err += String(chunk).slice(0, 8000 - err.length)
   })
   const rl = createInterface({ input: stdout, crlfDelay: Infinity })
   let protocolError: Error|undefined
-  rl.on('line', (line) => {
-    if(protocolError || job.signal.aborted)return
-    const trimmed = line.trim()
-    if (!trimmed) return
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (!rec(parsed)) return
-      if (provider === 'grok') grokLine(job, state, parsed)
-      else openLine(job, state, parsed)
-    } catch(error) {
-      if(error instanceof SyntaxError) return
-      protocolError=error instanceof Error?error:new Error('Provider response failed')
-      stopGroup(child)
-    }
-  })
+  let stopping: Promise<void> | undefined
   const code = await new Promise<number | null>((resolve) => {
-    let settled = false
     const finish = (exit: number | null): void => {
-      if (settled) return
-      settled = true
+      job.signal.removeEventListener('abort', stop)
       resolve(exit)
     }
-    const onAbort = (): void => {
-      stopGroup(child)
-      setTimeout(() => finish(null), 5000)
+    const stop = (): void => {
+      stopping ??= stopProviderProcess(child)
+      void stopping.then(() => finish(null))
     }
-    job.signal.addEventListener('abort', onAbort, { once: true })
-    if (job.signal.aborted) onAbort()
-    child.once('error', () => finish(null))
-    child.once('close', (exit) => {
-      job.signal.removeEventListener('abort', onAbort)
-      finish(exit)
+    rl.on('line', (line) => {
+      if (protocolError || job.signal.aborted) return
+      const trimmed = line.trim()
+      if (!trimmed) return
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (!rec(parsed)) return
+        if (provider === 'grok') grokLine(job, state, parsed)
+        else openLine(job, state, parsed)
+      } catch (error) {
+        if (error instanceof SyntaxError) return
+        protocolError = error instanceof Error ? error : new Error('Provider response failed')
+        stop()
+      }
     })
+    child.once('error', stop)
+    child.once('close', finish)
+    job.signal.addEventListener('abort', stop, {once: true})
     stdin.on('error', () => undefined)
-    stdin.end(job.prompt)
+    if (job.signal.aborted) stop()
+    else stdin.end(job.prompt)
   })
   rl.close()
-  if (child.exitCode === null && child.signalCode === null) stopGroup(child)
+  // The provider may close before its tools. Do not release the session early.
+  await stopping
   if (job.signal.aborted) {
     job.hooks.event('info', 'Stopped')
     return
@@ -227,7 +256,11 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
   if (state.text && state.session) job.hooks.message(state.text)
   if (remote && (code === 255 || code === null)) {
     const reason = err.trim() || 'The SSH connection ended unexpectedly.'
-    job.hooks.event('error', reason.slice(0, 8000) + '\nCheck the connection and remote task before sending another message. Nothing will be retried automatically.')
+    const identified = Boolean(state.session || job.session.externalId)
+    const next = identified
+      ? 'Check the connection and remote task before sending another message. Nothing will be retried automatically.'
+      : 'Check the connection and remote work before linking. Nothing will be retried automatically.'
+    job.hooks.event('error', reason.slice(0, 8000) + '\n' + next)
     return 'disconnected'
   }
   if (code !== 0) job.hooks.event('error', (err.trim() || `CLI exited with code ${String(code)}`).slice(0, 8000))

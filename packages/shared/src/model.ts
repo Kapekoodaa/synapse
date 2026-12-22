@@ -18,6 +18,12 @@ export interface Project {
   remote: string
   remotePath: string
 }
+export function isSshHost(value:string):boolean {
+  return /^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$/.test(value)
+}
+export function isRemotePath(value:string):boolean {
+  return value.startsWith('/') && !/[\0\r\n]/.test(value)
+}
 export interface Note {
   id: string
   projectId: string
@@ -30,7 +36,37 @@ export interface Note {
   source?: string
   done?: boolean
 }
+export interface Assignment {
+  role: string
+  brief: string
+  writable: boolean
+}
+export type WorkerDraft = Pick<Assignment, 'role' | 'brief'>
+export interface TeamMember {
+  leadId: string
+  /** Zero for the lead, followed by the workers in assignment order. */
+  index: number
+  role: string
+  brief: string
+  /** Only present on a worker with a separate Git worktree. */
+  base?: string
+  /** Set only while the initial team turn is active on the lead. */
+  phase?: 'preparing' | 'workers' | 'synthesizing'
+  /** Recover setup failures before there are worker rows. Never carries edit permission. */
+  pendingAssignments?: WorkerDraft[]
+  /** Preserve the original note selection when a follow-up changes the lead's context. */
+  initialContext?: string[]
+}
+export interface Usage {
+  /** Input includes cached tokens. Costs are included only when supplied by the provider. */
+  inputTokens: number
+  outputTokens: number
+  costUsd?: number
+  scope: 'turn' | 'thread'
+}
 export interface Session {
+  team?: TeamMember
+  usage?: Usage
   id: string
   projectId: string
   title: string
@@ -43,6 +79,8 @@ export interface Session {
   updated: number
   writable: boolean
   location: string
+  pinned?: boolean
+  archived?: boolean
 }
 export interface Entry {
   id: number
@@ -66,6 +104,9 @@ export interface Draft {
   done:boolean
   revision:string
 }
+export function matchesNote(draft:Draft, note:Note):boolean {
+  return draft.body===note.body && draft.kind===note.kind && draft.done===!!note.done
+}
 export interface DraftRecord {
   version:string
   draft:Draft | null
@@ -79,12 +120,16 @@ export interface Snapshot {
   positions: Record<string,Point>
   warnings: string[]
   providers: Record<Provider, boolean>
+  canPickDirectory?: boolean
 }
+// A cached client may reuse its exact note list across position and session updates.
+export type WorkspaceResponse = Omit<Snapshot, 'notes'> & { notesVersion: string; notes?: Note[] }
 export type Signal = { type: 'update' } | { type: 'event'; entry: Entry } | { type: 'stream'; sessionId:string; text:string }
 export const providers: Provider[] = ['codex','grok','opencode']
 export const names = {codex:'Codex',grok:'Grok Build',opencode:'OpenCode'}
 export const active = (s:Session) => s.status==='running' || s.status==='waiting'
 export interface Hooks {
+  usage?: (usage: Usage) => void
   changed?:(path:string)=>void
   message:(text:string)=>void
   stream:(text:string)=>void

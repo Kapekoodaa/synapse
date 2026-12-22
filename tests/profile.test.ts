@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -6,6 +6,7 @@ import { expect, it } from 'vitest'
 import { Conflict } from '../apps/server/src/files'
 import { Store } from '../apps/server/src/store'
 import type { Preferences, Session } from '../packages/shared/src/model'
+import { createDirectoryLink } from './fixture-links'
 
 const flags = { codex: false, grok: false, opencode: false }
 
@@ -99,7 +100,7 @@ it('treats a symlink or missing vault as unavailable and recovers after reconnec
       const project = store.project('welcome')
       const parked = `${project.vault}.parked`
       renameSync(project.vault, parked)
-      symlinkSync(parked, project.vault)
+      createDirectoryLink(parked, project.vault)
       store.rescan(project)
       expect(store.snapshot(flags).unavailable).toEqual(['welcome'])
       expect(() => store.create(project, 'Blocked.md', 'nope', 'note')).toThrow(/Vault unavailable/)

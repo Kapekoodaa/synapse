@@ -1,0 +1,66 @@
+/* Controls, not the editor, transcript or draggable graph, respond to a press. */
+:where(.btn,.icon,.nav-item,.quick-find,.rail-new,.rail-action,.manage-session,.workspace-switch button,.agent-row,
+  .compose-option,.run-form-send,.agent-choice,.run-form-kind,.turn-diff-path,.sp-btn,.message-body-copy,.note-preview-copy) {
+  transition: background-color 140ms, color 140ms, border-color 140ms, box-shadow 140ms, scale 130ms var(--ease-out);
+}
+:is(.btn,.icon,.workspace-switch button,.compose-option,.run-form-send,.agent-choice,.run-form-kind,.turn-diff-path,.sp-btn,.message-body-copy,.note-preview-copy):enabled:active {
+  scale: .97;
+  transition-duration: 70ms;
+}
+.session-details-toggle svg,
+.context-selector svg:last-child,
+.compose-option[aria-expanded] > .lucide-chevron-down {
+  transition: transform 160ms ease-in-out;
+}
+.compose-option[aria-expanded="true"] > .lucide-chevron-down { transform: rotate(180deg); }
+
+/* Stack the two glyphs in the same footprint and leave the accessible label on the button. */
+.icon-swap { display: inline-grid; place-items: center; }
+.icon-swap svg {
+  grid-area: 1 / 1;
+  transition: opacity 130ms, scale 160ms var(--ease-out), filter 130ms;
+}
+.icon-swap[data-swapped="false"] svg:last-child,
+.icon-swap[data-swapped="true"] svg:first-child { opacity: 0; scale: .82; filter: blur(1.5px); }
+:is(.entry-copy,.message-body-copy,.note-preview-copy) .icon-swap[data-swapped="true"] { color: var(--ok); }
+
+@keyframes surface-in {
+  from { opacity: 0; scale: var(--enter-scale, .97); }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes menu-out {
+  from { opacity: 1; scale: 1; }
+  to { opacity: 0; scale: .95; }
+}
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes row-in { from { opacity: .84; transform: translateY(4px); } }
+@media (prefers-reduced-motion: no-preference) {
+  /* Radix updates this origin when a menu flips above or below the trigger. */
+  .composer-popover {
+    --enter-scale: .95;
+    transform-origin: var(--radix-popover-content-transform-origin);
+  }
+  .composer-popover[data-state="open"] { animation: surface-in 175ms var(--ease-out); }
+  .composer-popover[data-state="closed"] { animation: menu-out 140ms ease-in; pointer-events: none; }
+  .dialog-overlay[data-state="open"] { animation: fade-in 150ms ease-out; }
+  .dialog[data-state="open"] { animation: surface-in 170ms var(--ease-out); }
+  .toast { animation: row-in 160ms var(--ease-out); }
+  /* Only the short, static set of starting actions. Search and live results stay immediate. */
+  .composer-suggestions > button { animation: row-in 160ms var(--ease-out) backwards; }
+  .composer-suggestions > button:nth-child(2) { animation-delay: 30ms; }
+  .composer-suggestions > button:nth-child(3) { animation-delay: 60ms; }
+}
+
+/* The application setting also covers dialogs and popovers portaled outside #root. */
+:root:has(.app.reduce-motion) *,
+:root:has(.app.reduce-motion) *::before,
+:root:has(.app.reduce-motion) *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+:root:has(.app.reduce-motion) :is(button:active,.icon-swap svg) { scale: none !important; filter: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  :root :is(button:active,.icon-swap svg) { scale: none !important; filter: none !important; }
+}

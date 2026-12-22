@@ -1,0 +1,36 @@
+.code-tok {
+  font: inherit;
+  font-style: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  background: none;
+  padding: 0;
+  border: 0;
+}
+
+.code-tok-comment {
+  color: #b8bdc4;
+  font-style: italic;
+}
+
+.code-tok-string {
+  color: #e6c27a;
+}
+
+.code-tok-keyword {
+  color: #d4e8b0;
+}
+
+.code-tok-number {
+  color: #9ecfe0;
+}
+
+@media (forced-colors: active) {
+  .code-tok-comment,
+  .code-tok-string,
+  .code-tok-keyword,
+  .code-tok-number {
+    color: CanvasText;
+    font-style: inherit;
+  }
+}

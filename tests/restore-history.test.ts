@@ -34,7 +34,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-test('restores multiple projects with isolated notes, sparse positions, memory, and session metadata', () => {
+test('restores multiple projects with isolated notes, sparse positions, memory, and session metadata', async () => {
   const home = temp('synapse-history-')
   const vaultA = temp('synapse-vault-a-')
   const vaultB = temp('synapse-vault-b-')
@@ -61,7 +61,7 @@ test('restores multiple projects with isolated notes, sparse positions, memory, 
   })
   const memory = store.create(alpha, 'Memory.md', 'alpha memory\n', 'memory', 'sess-alpha')
   const todo = store.create(beta, 'Todo.md', 'ship it\n', 'task')
-  store.update(todo.id, todo.revision, todo.body, 'task', true)
+  await store.update(todo.id, todo.revision, todo.body, 'task', true)
   store.saveSession({
     id: 'sess-alpha', projectId: alpha.id, title: 'Alpha chat', provider: 'grok', model: 'grok-4',
     externalId: 'ext-alpha', changedFiles: ['app.ts'], status: 'complete', context: [sharedA.id, memory.id],
@@ -71,6 +71,11 @@ test('restores multiple projects with isolated notes, sparse positions, memory, 
     id: 'sess-beta', projectId: beta.id, title: 'Beta chat', provider: 'codex', model: 'gpt-5',
     externalId: 'ext-beta', changedFiles: ['app.ts', 'Shared.md'], status: 'complete', context: [sharedB.id, todo.id],
     updated: 3, writable: false, location: beta.root,
+  })
+  store.saveSession({
+    id: 'sess-remote', projectId: beta.id, title: 'Remote beta', provider: 'opencode', model: 'remote',
+    externalId: 'ext-remote', changedFiles: ['app.ts'], status: 'complete', context: [sharedB.id],
+    updated: 4, writable: false, location: 'kape@example.invalid:/srv/beta',
   })
   store.position(sharedA.id, { x: 8, y: 13 })
   store.position(memory.id, { x: 21, y: 34 })
@@ -124,6 +129,7 @@ test('restores multiple projects with isolated notes, sparse positions, memory, 
   expect(positions[todo.id]).toBeUndefined()
   const alphaSession = restored.sessions().find((item) => item.id === 'sess-alpha')
   const betaSession = restored.sessions().find((item) => item.id === 'sess-beta')
+  const remoteSession = restored.sessions().find((item) => item.id === 'sess-remote')
   expect(alphaSession).toMatchObject({
     projectId: alpha.id, title: 'Alpha chat', provider: 'grok', model: 'grok-4', externalId: 'ext-alpha',
     changedFiles: ['app.ts'], status: 'complete', context: [sharedA.id, memory.id], writable: true, location: liveA.root,
@@ -131,5 +137,9 @@ test('restores multiple projects with isolated notes, sparse positions, memory, 
   expect(betaSession).toMatchObject({
     projectId: beta.id, title: 'Beta chat', provider: 'codex', model: 'gpt-5', externalId: 'ext-beta',
     changedFiles: ['app.ts', 'Shared.md'], status: 'complete', context: [sharedB.id, todo.id], writable: false, location: liveB.root,
+  })
+  expect(remoteSession).toMatchObject({
+    projectId: beta.id, title: 'Remote beta', provider: 'opencode', model: 'remote', externalId: 'ext-remote',
+    changedFiles: ['app.ts'], status: 'complete', context: [sharedB.id], writable: false, location: 'kape@example.invalid:/srv/beta',
   })
 })

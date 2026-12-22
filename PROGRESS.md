@@ -69,3 +69,156 @@ WebSocket events and a Markdown save using a disposable profile.
 The Linux packaging command now remaps local compiler paths and fails if the native binary
 still contains the build user's home directory. Verify the archive and downloaded copy
 before distributing this private candidate.
+
+## Linux alpha 3
+
+Universe now draws rectangular cards and orthogonal connections. The Atlas sample uses
+a five-column layout. Existing default Atlas points are recognized as a set, so custom
+layouts retain their saved coordinates. Use the list for keyboard browsing at overview zoom.
+
+Sessions groups running conversations by project and shows approval requests. The server
+coalesces partial output per live turn and replays its latest preview on reconnect. A
+synthetic 12-session run recovered all 12 streams after a forced socket disconnect.
+The sample map was checked at 1120, 1440 and 1920 pixels. A synthetic 10,000-note map
+loaded in about two seconds on the development laptop. Some pan and zoom frames took
+83 ms at that scale. This is a private Linux alpha. Large-map performance and verification
+on other machines remain open.
+
+The final candidate passed 105 unit tests, 28 browser tests, archive integrity and installer checks, and an isolated native close and relaunch.
+
+## Windows and Linux alpha 3
+
+Synapse now targets Windows x64 alongside Linux x86_64. The Windows ZIP includes
+Synapse.exe, the Node runtime, the web client and dependency notices. Extract it as
+a unit. New Windows profiles use local application data. Existing profiles retain
+their locations. The manual check workflow covers Windows and Linux.
+
+The current fixes cover project creation, stale task edits, multi-window drafts,
+reviewed wiki link updates, Git rename direction, modal dismissal and exact title
+search. Note saves update a single search row. Position and session changes can
+reuse cached note bodies. A backup waits for pending draft writes.
+
+Windows 11 x64 passed type checking, 238 Vitest cases, the production build,
+39 Playwright workflows and three Rust tests. The packaged WebView2 desktop saved
+a nested Unicode note with Ctrl+S, closed its backend and reopened the same text.
+Use pnpm package:windows to build and exercise the portable ZIP. Provider tests
+used fixtures. Recheck live providers and the Linux package on their target
+systems before distributing a new release. No automated publishing is enabled.
+
+## Windows and Linux alpha 4
+
+New profiles open the session composer with an explicit Atlas sample and a direct
+path to add a project. Desktop builds can select or drop a local project folder
+and a separate Markdown vault. Browser clients still accept paths. Existing
+profiles keep their saved view. An empty session list can show new runs from
+another window while preserving an active draft.
+
+The workspace now supports conversation search, pinning and archiving, handoff
+drafts, selected Git index excerpts, recorded diffs beside local changes, and
+linked Markdown previews. The focused project map shows direct connections.
+The code map resolves relative JavaScript and TypeScript imports and marks test
+matches as suggestions. Replacing a busy note retries the individual write
+with fresh path and revision checks, including during linked-note rollback.
+
+Windows x64 passed type checking, the production build, 464 unit tests,
+69 Playwright tests and nine Rust tests. Automated accessibility scans covered
+40 desktop and compact states. A separate local benchmark with 10,000 synthetic
+notes took 439 ms to switch to the map after indexing and 108 ms to search.
+These timings describe this machine and fixture.
+
+The portable ZIP passed checksum, authentication and restart checks. In an
+isolated WebView2 profile the packaged desktop opened a Git folder through
+the Windows chooser, read the branch and staged source, reviewed a diff, saved
+a nested Unicode note and reopened it after restart. Each exit closed its backend.
+Agent tests used fixtures. No live model calls or publishing were part of the
+release check. The Linux shell scripts and locked dependency graph were checked
+here. Build and exercise the Linux desktop and its GTK chooser on Linux before
+distribution.
+
+## Windows and Linux alpha 5
+
+The session composer now puts the project, agent, access and selected context
+together. New profiles can open a repository directly from the Atlas sample.
+The sidebar groups recent conversations, project tools and the Markdown library.
+The focused map keeps the current session at its center. Git review uses a
+neutral selected row and a single rounded frame for each diff. Project files
+shares that treatment across search, code and the dependency map. Provider
+glyphs are adapted from T3 Code, with its MIT notice in both package formats.
+
+An immediate edit survives a workspace refresh, preview and Ctrl+S. Ordinary
+saves check the draft and revision again after a busy file clears. Renames
+wait outside SQLite with no changes left on disk. A blocked later write can
+move to the front of the queue once, after a complete rollback. Every new
+attempt checks the original review and all drafts. An incomplete rollback
+stops the operation and preserves independent edits. A plain Windows move can
+retry after confirming the old file is intact and the new path is absent.
+
+On Windows x64, type checking, the production build, 475 Vitest cases in
+51 files, nine Rust tests and all 78 Playwright cases in each of Chromium and
+WebKit passed. Automated accessibility scans reported no violations in 80
+desktop and compact states. A separate WebKit test exercised 132 first edits
+and immediate previews or saves. A Windows handle test covered transient
+locks, prolonged locks, changed drafts and outside edits. Another test verified
+80 consecutive moves and 240 linked note rewrites.
+
+The unsigned portable ZIP passed checksum, authentication, save and restart
+checks. In a separate WebView2 profile the extracted app opened a test Git
+repository with the Windows picker, displayed staged source, reviewed changes,
+opened both maps and reopened a nested Unicode note after restart. Each of three
+exits closed its backend. The local walkthrough compares eight screens from
+alpha 4 and alpha 5. Agent sessions in these checks used fixtures. Live provider
+turns and the native Linux build and chooser still need verification on their
+target systems. Nothing was published.
+
+## Windows and Linux alpha 6
+
+The active milestone is live provider validation and local multi-agent sessions.
+Keep the alpha 5 release intact. Use the same provider for two to four parallel
+workers and a lead. Keep write permission opt-in per assignment, place writers
+in detached Git worktrees and require review before applying any changes.
+
+The launcher, roster, map and session history share the existing session model.
+Workers have their own provider conversations. Stopping every worker stops the
+lead. A partial failure still allows a summary from completed answers. Reusing
+a team clears write access, including after a failed setup. A restart never
+replays a request. Conversations and assignments survive restart. Separately
+retained Git worktrees are outside the profile backup.
+
+With synthetic repositories and temporary Synapse profiles on Windows, Grok
+Build and Codex both completed live two-turn recall across a server restart.
+Each provider also completed a read-only team and a team with one writer.
+The writer edited only its worktree. The reviewed patch applied unstaged
+and preserved an unrelated dirty file. A temporary OpenCode 1.19.6 CLI passed
+recall and team routing against a loopback test model. A hosted OpenCode run
+is still unverified.
+
+Type checking and the production build passed. All 591 tests across 61 suites
+passed on Windows and in an isolated Debian x86_64 guest. The native Rust suites
+passed on both platforms, with nine Windows tests and ten Linux tests.
+A separate Linux server run checked startup authentication, a nested Unicode
+note, parallel sessions, a resumed conversation after restart, a two-file
+patch and shutdown of an uncooperative child process.
+
+The unsigned Windows ZIP passed checksum, copy, authentication, save and
+restart checks. With an isolated WebView2 profile, the extracted app opened
+a Git repository through the native folder picker, preserved a draft without
+restoring edit permissions and reopened a nested Unicode note after restart.
+The same run checked the team roster, cancelled a patch confirmation, applied
+the reviewed changes, rejected a second apply and closed the backend on exit.
+
+The browser suite passed all 86 scenarios in each of Chromium and WebKit.
+An accessibility pass checked team setup, conversations and patch review
+across five viewport sizes.
+
+The local Linux archive uses a cross-compiled x86_64 Tauri release with
+WebKitGTK 4.1 and the pinned Linux Node runtime. The package test ran as
+an unprivileged user in a network-isolated Debian guest. It verified the
+checksum, install paths with spaces, refusal to replace foreign files,
+rollback after an interrupted upgrade, profile preservation on uninstall
+and a note saved across two launches of the bundled server.
+
+The same archive opened a native GTK window on a virtual X11 display with
+Mesa software rendering. The sample project rendered, Ctrl+K opened Quick
+find and closing the window stopped the backend. The Linux native folder
+chooser and hardware graphics still need a separate check. Both packages
+are local. Nothing was pushed or published.

@@ -1,16 +1,21 @@
-import { spawn } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { gitWorkTreeRoot, spawnGit } from "./gitEnv";
+
+export type GitFile = {
+  path: string;
+  status: string;
+  from?: string;
+};
 
 export type GitInfo = {
   branch: string;
-  files: { path: string; status: string }[];
+  files: GitFile[];
   diff: string;
   truncated: boolean;
 };
 
 const CAP = 90_000;
 const MAX_FILES = 150;
-const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color"];
+const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
 
 function runGit(
   cwd: string,
@@ -18,17 +23,7 @@ function runGit(
   cap: number,
 ): Promise<{ ok: boolean; out: string; cut: boolean }> {
   return new Promise((resolve) => {
-    const child = spawn(
-      "git",
-      ["--no-pager", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "color.ui=never", ...args],
-      {
-        cwd,
-        shell: false,
-        timeout: 10_000,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, GIT_PAGER: "cat", GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-      },
-    );
+    const child = spawnGit(cwd, args);
     let out = "";
     let cut = false;
     let settled = false;
@@ -55,7 +50,11 @@ function runGit(
   });
 }
 
-function parseStatus(raw: string): { files: GitInfo["files"]; more: boolean } {
+function renameOrCopy(status: string): boolean {
+  return status.includes("R") || status.includes("C");
+}
+
+export function parseStatus(raw: string): { files: GitInfo["files"]; more: boolean } {
   const files: GitInfo["files"] = [];
   let more = false;
   const parts = raw.split("\0");
@@ -63,44 +62,63 @@ function parseStatus(raw: string): { files: GitInfo["files"]; more: boolean } {
     const entry = parts[i];
     if (!entry || entry.length < 4) continue;
     const status = entry.slice(0, 2);
-    let path = entry.slice(3);
-    if (status.includes("R") || status.includes("C")) {
-      path = `${path} -> ${parts[++i] ?? ""}`;
+    // porcelain v1 -z prints the destination first, then the source.
+    const path = entry.slice(3);
+    const file: GitFile = { path, status };
+    if (renameOrCopy(status)) {
+      const from = parts[++i];
+      if (from) file.from = from;
     }
-    if (files.length < MAX_FILES) files.push({ path, status });
+    if (files.length < MAX_FILES) files.push(file);
     else more = true;
   }
   return { files, more };
 }
 
+async function currentBranch(root: string): Promise<string> {
+  const branchRun = await runGit(root, ["branch", "--show-current"], 512);
+  let branch = branchRun.out.trim();
+  if (!branch) {
+    branch = (await runGit(root, ["rev-parse", "--short", "HEAD"], 128)).out.trim() || "HEAD";
+  }
+  return branch;
+}
+
+export async function inspectGitBranch(cwd: string): Promise<string | null> {
+  try {
+    const root = await gitWorkTreeRoot(cwd);
+    if (!root) return null;
+    return await currentBranch(root);
+  } catch {
+    return null;
+  }
+}
+
 export async function inspectGit(cwd: string): Promise<GitInfo | null> {
   try {
-    const top = await runGit(cwd, ["rev-parse", "--show-toplevel"], 4096);
-    if (!top.ok || !top.out.trim()) return null;
-    if ((await realpath(cwd)) !== (await realpath(top.out.trim()))) return null;
+    const root = await gitWorkTreeRoot(cwd);
+    if (!root) return null;
 
-    const branchRun = await runGit(cwd, ["branch", "--show-current"], 512);
-    let branch = branchRun.out.trim();
-    if (!branch) {
-      branch = (await runGit(cwd, ["rev-parse", "--short", "HEAD"], 128)).out.trim() || "HEAD";
-    }
+    const branch = await currentBranch(root);
 
-    const status = await runGit(cwd, ["status", "--porcelain=v1", "-z", "-uall"], 512_000);
-    const { files, more } = parseStatus(status.out);
+    const status = await runGit(root, ["status", "--porcelain=v1", "-z", "-uall"], 512_000);
+    if (!status.ok) return null;
+    const complete = status.cut ? status.out.slice(0, status.out.lastIndexOf("\0") + 1) : status.out;
+    const { files, more } = parseStatus(complete);
 
-    const head = await runGit(cwd, ["rev-parse", "--verify", "HEAD"], 128);
+    const head = await runGit(root, ["rev-parse", "--verify", "HEAD"], 128);
     let diff = "";
     let cut = false;
     if (head.ok) {
-      const d = await runGit(cwd, ["diff", "HEAD", ...DIFF_FLAGS], CAP);
+      const d = await runGit(root, ["diff", "HEAD", ...DIFF_FLAGS], CAP);
       diff = d.out;
       cut = d.cut || !d.ok;
     } else {
-      const staged = await runGit(cwd, ["diff", "--cached", ...DIFF_FLAGS], CAP);
+      const staged = await runGit(root, ["diff", "--cached", ...DIFF_FLAGS], CAP);
       diff = staged.out;
       cut = staged.cut || !staged.ok;
       if (!cut && diff.length < CAP) {
-        const unstaged = await runGit(cwd, ["diff", ...DIFF_FLAGS], CAP - diff.length);
+        const unstaged = await runGit(root, ["diff", ...DIFF_FLAGS], CAP - diff.length);
         diff += unstaged.out;
         cut = unstaged.cut || !unstaged.ok;
       } else if (diff.length >= CAP) {

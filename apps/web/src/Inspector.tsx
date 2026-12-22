@@ -49,10 +49,10 @@ function ItemRow({ item, onSelect }: { item: Vertex; onSelect: (id: string) => v
   return (
     <button type="button" className="inspector-link" onClick={() => onSelect(item.id)}>
       <span className="inspector-swatch" style={{ color: colors[item.kind], background: `${colors[item.kind]}24` }}>
-        <NodeIcon node={item} size={14} />
+        <NodeIcon node={item} size={16} />
       </span>
       <span className="inspector-link-name">{item.title}</span>
-      <ChevronRight size={14} />
+      <ChevronRight size={16} strokeWidth={2} />
     </button>
   )
 }
@@ -95,6 +95,7 @@ export function Inspector({
   onClose,
   onEdit,
   onRun,
+  onSource,
 }: {
   node: Vertex
   nodes: Vertex[]
@@ -106,6 +107,7 @@ export function Inspector({
   onOpen: (id: string) => void
   onClose: () => void
   onEdit: () => void
+  onSource?: (path: string) => void
   onRun: (provider?: Provider, context?: string[]) => void
 }) {
   const note = notes.find((item) => item.id === node.id)
@@ -134,14 +136,13 @@ export function Inspector({
         <h2>Inspector</h2>
         <span className="spacer" />
         <button type="button" className="icon" aria-label="Close inspector" onClick={onClose}>
-          <X size={16} />
+          <X size={18} strokeWidth={2} />
         </button>
       </header>
-      {node.kind === 'project' ? <img src="/atlas.svg" alt="" className="inspector-cover" /> : null}
       <div className="inspector-body scroll">
         <div className="inspector-identity">
           <span className="inspector-swatch" style={{ color: colors[node.kind], background: `${colors[node.kind]}24` }}>
-            <NodeIcon node={node} size={16} />
+            <NodeIcon node={node} size={18} />
           </span>
           <div className="inspector-heading">
             <div className="inspector-title">{title}</div>
@@ -149,7 +150,7 @@ export function Inspector({
           </div>
           {node.kind === 'project' ? (
             <button type="button" className="icon" aria-label="Edit project" onClick={onEdit}>
-              <Pencil size={16} />
+              <Pencil size={18} strokeWidth={2} />
             </button>
           ) : null}
         </div>
@@ -170,7 +171,15 @@ export function Inspector({
             <Meta label="Model" value={session.model} />
             <Meta label="Status" value={session.status} />
             <Meta label="Updated" value={stamp(session.updated)} />
-            <Meta label="Location" value={session.location} />
+            {!project.remote && session.location === project.root ? (
+              <div className="inspector-meta-row">
+                <span className="muted">Location</span>
+                <details className="inspector-directory">
+                  <summary title={session.location}>Project root</summary>
+                  <span>{session.location}</span>
+                </details>
+              </div>
+            ) : <Meta label="Location" value={session.location} />}
           </div>
         ) : null}
         {node.kind === 'agent' && provider ? (
@@ -182,33 +191,34 @@ export function Inspector({
         {node.filePath && <div className="inspector-meta"><Meta label="File" value={node.filePath} /></div>}
         <div className="inspector-actions row">
           {node.filePath && <button className="btn sm" type="button" onClick={()=>onOpen(node.id)}>View changes</button>}
+          {node.filePath && onSource && <button className="btn sm" type="button" onClick={()=>onSource(node.filePath!)}>Open source</button>}
           {note ? (
             <button type="button" className="btn ghost sm" onClick={() => onOpen(note.id)}>
-              <ExternalLink size={14} />
+              <ExternalLink size={16} strokeWidth={2} />
               Open
             </button>
           ) : null}
           {session ? (
             <button type="button" className="btn ghost sm" onClick={() => onOpen(session.id)}>
-              <RotateCcw size={14} />
+              <RotateCcw size={16} strokeWidth={2} />
               Resume
             </button>
           ) : null}
           {note ? (
             <button type="button" className="btn ghost sm" onClick={() => onRun(undefined, [note.id])}>
-              <Play size={14} />
+              <Play size={16} strokeWidth={2} />
               Launch with context
             </button>
           ) : null}
           {session ? (
             <button type="button" className="btn ghost sm" onClick={() => onRun(session.provider, session.context)}>
-              <Play size={14} />
+              <Play size={16} strokeWidth={2} />
               Launch with context
             </button>
           ) : null}
           {node.kind === 'agent' && provider ? (
             <button type="button" className="btn primary sm" onClick={() => onRun(provider)}>
-              <Play size={14} />
+              <Play size={16} strokeWidth={2} />
               Launch
             </button>
           ) : null}

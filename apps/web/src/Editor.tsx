@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { autocompletion, startCompletion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
@@ -111,7 +111,7 @@ export function Editor({value,onChange,onLink,onSave,links,readOnly}: {value:str
       state: EditorState.create({
         doc: value,
         extensions: [
-          EditorView.contentAttributes.of({"aria-label": "Markdown editor"}), history(), drawSelection(), EditorView.lineWrapping, markdown(),
+          EditorView.contentAttributes.of({"aria-label": "Markdown editor", tabindex: "0"}), history(), drawSelection(), EditorView.lineWrapping, markdown(),
           syntaxHighlighting(highlight), highlightSelectionMatches(), search({ top: true }),
           autocompletion({ override: [completeWiki(linksRef)] }), wikiLinks(onLinkRef), theme,
           Prec.highest(keymap.of([
@@ -132,7 +132,7 @@ export function Editor({value,onChange,onLink,onSave,links,readOnly}: {value:str
     return () => { view.destroy(); viewRef.current = null; };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view || view.state.doc.toString() === value) return;
     const max = value.length;
@@ -143,7 +143,7 @@ export function Editor({value,onChange,onLink,onSave,links,readOnly}: {value:str
     });
   }, [value]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current?.dispatch({
       effects: readOnlySlot.current.reconfigure([EditorState.readOnly.of(!!readOnly), EditorView.editable.of(!readOnly)]),
     });

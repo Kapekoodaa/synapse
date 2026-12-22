@@ -1,8 +1,9 @@
 import {expect, test, type Page} from '@playwright/test'
 import {spawn, type ChildProcess} from 'node:child_process'
-import {chmod, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {codexServerEnv, protocolLog, jsonLiteral, removeTree, stopChild, writeCodexStub} from './codex-fixture'
 
 interface ClientMsg {
   method?: string
@@ -15,15 +16,16 @@ const FOLLOW = 'STUB-FIXTURE-FOLLOWUP'
 const CHANGED = 'greeting.txt'
 const FAILED = 'failed-change.txt'
 
-const STUB = `#!/usr/bin/env node
-'use strict'
+const STUB = `'use strict'
 const {createInterface}=require('node:readline')
-const {appendFileSync}=require('node:fs')
-const logFile=process.env.CODEX_STUB_LOG
-const replyThread=process.env.CODEX_STUB_REPLY_THREAD||'thr-native-ui'
+const replyThread=process.env.CODEX_STUB_REPLY_THREAD||${jsonLiteral(THREAD)}
+const finalText=${jsonLiteral(FINAL)}
+const followText=${jsonLiteral(FOLLOW)}
+const changed=${jsonLiteral(CHANGED)}
+const failed=${jsonLiteral(FAILED)}
 let resumed=false
 const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
-const log=o=>{if(logFile)appendFileSync(logFile,JSON.stringify(o)+'\\n')}
+${protocolLog}
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);log(m)
   if(m.method==='initialize')send({id:m.id||1})
@@ -31,11 +33,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     if(m.method==='thread/resume')resumed=true
     send({id:m.id||2,result:{thread:{id:replyThread}}})
   }else if(m.method==='turn/start'){
-    const text=resumed?'STUB-FIXTURE-FOLLOWUP':'STUB-FIXTURE-FINAL'
+    const text=resumed?followText:finalText
     const delta=resumed?'STUB-FOLLOW':'STUB-FIXTURE'
     send({id:m.id||3,result:{turn:{id:'turn-1'}}})
-    send({method:'item/completed',params:{item:{id:'f1',type:'fileChange',status:'completed',changes:[{path:'greeting.txt'}]}}})
-    send({method:'item/completed',params:{item:{id:'f2',type:'fileChange',status:'failed',changes:[{path:'failed-change.txt'}]}}})
+    send({method:'item/completed',params:{item:{id:'f1',type:'fileChange',status:'completed',changes:[{path:changed}]}}})
+    send({method:'item/completed',params:{item:{id:'f2',type:'fileChange',status:'failed',changes:[{path:failed}]}}})
     send({method:'item/agentMessage/delta',params:{itemId:'a1',delta}})
     send({method:'item/completed',params:{item:{id:'a1',type:'agentMessage',text}}})
     send({method:'turn/completed',params:{turn:{status:'completed'}}})
@@ -105,14 +107,12 @@ test.describe.configure({mode: 'serial'})
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-native-'))
   stubDir = await mkdtemp(join(tmpdir(), 'synapse-codex-stub-'))
-  const stub = join(stubDir, 'codex')
+  const stub = await writeCodexStub(stubDir, STUB)
   logPath = join(stubDir, 'in.jsonl')
-  await writeFile(stub, STUB)
-  await chmod(stub, 0o755)
   await writeFile(logPath, '')
-  server = spawn('node', ['dist/server.mjs'], {
+  server = spawn(process.execPath, ['dist/server.mjs'], {
     cwd: process.cwd(),
-    env: {...process.env, SYNAPSE_HOME: fixtureHome, SYNAPSE_PORT: '0', SYNAPSE_CODEX: stub, PATH:stubDir + ':' + process.env.PATH, CODEX_STUB_LOG: logPath, CODEX_STUB_REPLY_THREAD: THREAD},
+    env: codexServerEnv({home: fixtureHome, stub, logPath, extra: {CODEX_STUB_REPLY_THREAD: THREAD}}),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   server.stderr?.resume()
@@ -122,32 +122,38 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   const child = server
   server = undefined
-  if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise<void>(resolve => {
-      child.once('exit', () => resolve())
-    })
-    child.kill('SIGTERM')
-    await exited
-  }
-  if (fixtureHome) await rm(fixtureHome, {recursive: true, force: true})
-  if (stubDir) await rm(stubDir, {recursive: true, force: true})
+  await stopChild(child)
+  await removeTree(fixtureHome)
+  await removeTree(stubDir)
   fixtureHome = ''
   stubDir = ''
 })
 
 test('runs a stubbed Codex session, reloads, follows up, and saves memory', async ({page}) => {
   const errors = await openWorkspace(page)
+  await page.getByRole('button', {name: 'Project map', exact:true}).click()
   await page.getByRole('button', {name: 'Run agent'}).click()
   const dialog = page.getByRole('dialog', {name: 'Run agent'})
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('group', {name: 'Provider'})).toBeVisible()
-  await expect(dialog.getByRole('button', {name: 'Codex'})).toHaveAttribute('aria-pressed', 'true')
-  await expect(dialog.getByLabel('Model')).toHaveValue('Default')
-  await expect(dialog.getByLabel('Prompt')).toBeVisible()
-  await expect(dialog.getByLabel('Request write access')).not.toBeChecked()
-  await expect(dialog).toContainText('The agent runs in')
-  await expect(dialog).toContainText('Selected notes are attached as context.')
-  await dialog.getByLabel('Prompt').fill('Summarize Atlas without writing files.')
+  await dialog.getByRole('button', {name:'Agent · Codex'}).click()
+  const provider = page.getByRole('group', {name:'Provider'})
+  await expect(provider.getByRole('button', {name:/Codex/})).toHaveAttribute('aria-pressed', 'true')
+  await expect(provider.getByText('Default model', {exact:true})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByLabel('Prompt',{exact:true})).toBeVisible()
+  await dialog.getByRole('button',{name:'Permissions · Read only'}).click()
+  const permissions = page.getByRole('group', {name:'Agent permissions'})
+  await expect(permissions.getByRole('button', {name:/Request write access/})).toHaveAttribute('aria-pressed','false')
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('button',{name:'Working directory'}).click()
+  await expect(page.locator('.run-form-location')).toContainText('Working directory')
+  await expect(page.locator('.run-form-location code')).not.toBeEmpty()
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('button', {name:'Context notes (0)'})).toBeVisible()
+  await dialog.getByRole('button',{name:'Full prompt preview'}).click()
+  await expect(page.getByRole('dialog',{name:'Full prompt preview'})).toContainText('Full prompt preview')
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('textbox', {name:'Prompt', exact:true}).fill('Summarize Atlas without writing files.')
   await dialog.getByRole('button', {name: 'Run', exact: true}).click()
   await expect(page.locator('.session-pane')).toBeVisible()
   await expect(page.locator('.session-meta')).toContainText('Read only')
@@ -174,9 +180,9 @@ test('runs a stubbed Codex session, reloads, follows up, and saves memory', asyn
   expect(turnStarts(afterFollow)).toBe(2)
   await page.locator('.session-entry.agent').filter({hasText: FINAL}).getByTitle('Save as memory').click()
   await expect(page.locator('.note-pane')).toBeVisible()
-  await expect(page.locator('.note-head .eyebrow')).toContainText('memory')
+  await expect(page.getByRole('combobox', {name:'Note type'})).toHaveValue('memory')
   await expect(page.getByRole('button', {name: 'Open session'})).toBeVisible()
-  await page.getByRole('button', {name: 'Universe'}).click()
+  await page.getByRole('button', {name: 'Project map', exact:true}).click()
   await expect(page.locator('.graph')).toBeVisible()
   await page.locator('.graph').getByRole('button', {name: 'Fit'}).click()
   const memoryNode = page.locator('button.vertex').filter({hasText: FINAL})
@@ -190,24 +196,25 @@ test('runs a stubbed Codex session, reloads, follows up, and saves memory', asyn
   expect(errors).toEqual([])
 })
 
-test('shows completed Codex file changes in the session and Universe', async ({page}) => {
+test('shows completed Codex file changes in the session and Project map', async ({page}) => {
   const errors = await openWorkspace(page)
+  await page.getByRole('button', {name: 'Project map', exact:true}).click()
   await page.getByRole('button', {name: 'Run agent'}).click()
   const dialog = page.getByRole('dialog', {name: 'Run agent'})
   await expect(dialog).toBeVisible()
-  await dialog.getByLabel('Prompt').fill('Update greeting.txt.')
+  await dialog.getByRole('textbox', {name:'Prompt', exact:true}).fill('Update greeting.txt.')
   await dialog.getByRole('button', {name: 'Run', exact: true}).click()
   await expect(page.locator('.session-pane')).toBeVisible()
   await expect(page.getByRole('log', {name: 'Session activity'})).toContainText(FINAL)
   await expect(page.locator('.session-pane')).toContainText('Changed files')
   await expect(page.locator('.session-pane')).toContainText(CHANGED)
   await expect(page.locator('.session-pane')).not.toContainText(FAILED)
-  await page.getByRole('button', {name: 'Universe'}).click()
+  await page.getByRole('button', {name: 'Project map', exact:true}).click()
   await expect(page.locator('.graph')).toBeVisible()
   await page.locator('.graph').getByRole('button', {name: 'Fit'}).click()
-  const fileNode = page.getByRole('button', {name: 'File '+CHANGED, exact: true})
+  const fileNode = page.getByRole('button', {name: CHANGED+' File', exact: true})
   await expect(fileNode).toBeVisible()
-  await expect(page.getByRole('button', {name: 'File '+FAILED, exact: true})).toHaveCount(0)
+  await expect(page.getByRole('button', {name: FAILED+' File', exact: true})).toHaveCount(0)
   await expect(page.locator('.toast.error')).toHaveCount(0)
   expect(errors).toEqual([])
 })

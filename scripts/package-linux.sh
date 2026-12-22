@@ -40,7 +40,20 @@ CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}" pnpm desktop
   printf 'error: missing apps/desktop/target/release/synapse\n' >&2
   exit 1
 }
-if [[ "$HOME" != "/" ]] && LC_ALL=C grep -aFq -- "$HOME/" apps/desktop/target/release/synapse; then
+path_leaked() {
+  local prefix=$1 target=$2 rc=0
+  [[ -n "$prefix" && "$prefix" == /* && "$prefix" != "/" ]] || return 1
+  if [[ -d "$target" ]]; then
+    LC_ALL=C grep -a -rFq -- "${prefix}/" "$target" || rc=$?
+  else
+    LC_ALL=C grep -aFq -- "${prefix}/" "$target" || rc=$?
+  fi
+  ((rc == 0)) && return 0
+  ((rc == 1)) && return 1
+  printf 'error: path leak scan failed\n' >&2
+  exit 1
+}
+if path_leaked "$HOME" apps/desktop/target/release/synapse || path_leaked "$ROOT" apps/desktop/target/release/synapse; then
   printf 'error: build path remained in the native executable\n' >&2
   exit 1
 fi
@@ -228,6 +241,11 @@ rm -r -- "$dest"
 echo 'Removed the app. Your profile, notes, backups and any previous installs were kept.'
 REMOVE
 chmod +x "${STAGE}/Synapse/uninstall.sh"
+
+if path_leaked "$HOME" "${STAGE}/Synapse" || path_leaked "$ROOT" "${STAGE}/Synapse"; then
+  printf 'error: build path remained in the package\n' >&2
+  exit 1
+fi
 
 mkdir -p release
 tar -C "$STAGE" -czf "release/${ARCHIVE}" Synapse

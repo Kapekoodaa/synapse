@@ -1,14 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 die() { printf '%s\n' "$*" >&2; exit 1; }
+path_leaked() {
+  local prefix=$1 tree=$2 rc=0
+  [[ -n "$prefix" && "$prefix" == /* && "$prefix" != "/" ]] || return 1
+  LC_ALL=C grep -a -rFq -- "${prefix}/" "$tree" || rc=$?
+  ((rc == 0)) && return 0
+  ((rc == 1)) && return 1
+  die "path leak scan failed"
+}
 [[ $# -eq 1 ]] || die "usage: $0 <archive.tar.gz>"
 ARCHIVE="$1"
 [[ -f "$ARCHIVE" && -f "${ARCHIVE}.sha256" ]] || die "archive or companion .sha256 missing"
+ARCHIVE="$(cd -- "$(dirname -- "$ARCHIVE")" && pwd)/$(basename -- "$ARCHIVE")"
+BUILD_HOME="${HOME-}"
+CHECKOUT="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 expected="$(cut -d ' ' -f 1 "${ARCHIVE}.sha256")"
 actual="$(sha256sum -- "$ARCHIVE")"; actual="${actual%% *}"
 [[ "$actual" == "$expected" ]] || die "sha256 mismatch"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/synapse pkg test.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+DOWNLOAD="${TMP}/download copy"
+mkdir -p "$DOWNLOAD"
+cp -- "$ARCHIVE" "${ARCHIVE}.sha256" "$DOWNLOAD/"
+COPY_ARCHIVE="${DOWNLOAD}/$(basename -- "$ARCHIVE")"
+copy_expected="$(cut -d ' ' -f 1 "${COPY_ARCHIVE}.sha256")"
+copy_actual="$(sha256sum -- "$COPY_ARCHIVE")"; copy_actual="${copy_actual%% *}"
+[[ "$copy_expected" == "$expected" && "$copy_actual" == "$expected" && "$copy_actual" == "$actual" ]] || die "copied archive sha256 mismatch"
 export HOME="${TMP}/home dir"
 [[ "$HOME" == "$TMP/"* ]] || die "temp HOME required"
 export XDG_DATA_HOME="${HOME}/.local/share" XDG_CONFIG_HOME="${HOME}/.config"
@@ -17,9 +35,13 @@ export SYNAPSE_HOME="${XDG_DATA_HOME}/synapse"
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" \
   "${TMP}/unpack dir" "${TMP}/unrelated work" "${TMP}/vault dir"
 chmod 700 "$XDG_RUNTIME_DIR"
-tar -xzf "$ARCHIVE" -C "${TMP}/unpack dir"
+tar -xzf "$COPY_ARCHIVE" -C "${TMP}/unpack dir"
 SRC="${TMP}/unpack dir/Synapse"
 [[ -f "${SRC}/install.sh" && -x "${SRC}/runtime/node" && -f "${SRC}/runtime/server.mjs" && -d "${SRC}/runtime/web" ]] || die "incomplete package"
+[[ -s "${SRC}/THIRD_PARTY_NOTICES.md" && -s "${SRC}/runtime/LICENSE.node" ]] || die "package notices missing"
+if path_leaked "$BUILD_HOME" "$SRC" || path_leaked "$CHECKOUT" "$SRC"; then
+  die "build path remained in the package"
+fi
 OPT="${HOME}/.local/opt/synapse"
 PREV="${HOME}/.local/opt/synapse.previous"
 DESKTOP="${HOME}/.local/share/applications/dev.kapekoodaa.synapse.desktop"

@@ -11,7 +11,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CARGO_MAX_BUFFER = 100 * 1024 * 1024;
-const TARGET_PLATFORM = 'x86_64-unknown-linux-gnu';
+const TARGET_PLATFORM = process.platform === 'win32' ? 'x86_64-pc-windows-msvc' : 'x86_64-unknown-linux-gnu';
 const MANIFEST_RELATIVE = 'apps/desktop/Cargo.toml';
 const LICENSE_DIR_NAMES = ['licenses', 'license', 'LICENSES'];
 
@@ -268,6 +268,9 @@ function buildNoticePackage(pkg) {
     ['alloc-stdlib@0.3.0', 'alloc-stdlib'],
     ['dlopen2@0.8.2', 'dlopen2'],
     ['dlopen2_derive@0.4.3', 'dlopen2'],
+    ['webview2-com@0.39.1', 'webview2-rs'],
+    ['webview2-com-sys@0.39.1', 'webview2-rs'],
+    ['webview2-com-macros@0.8.1', 'webview2-rs'],
   ]).get(pkg.name + '@' + pkg.version);
   if (!hasLicenseFile && source) {
     const body = readLocalText(join(dirname(fileURLToPath(import.meta.url)), 'licenses', source + '.txt'));

@@ -1,9 +1,11 @@
-import { execFile, spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { resolve } from 'node:path'
+import { posix } from 'node:path'
 import { promisify } from 'node:util'
 import type { LinkProvider, Project, SavedThread } from '../../../packages/shared/src/model'
-import { openCodeCommand, resolveCli } from './cli'
+import { openCodeCommand } from './cli'
+import { spawnCodexAppServer } from './codexCommand'
+import { stopProviderProcess } from './providerProcess'
 import { redact } from './redact'
 
 const execute = promisify(execFile)
@@ -43,15 +45,20 @@ export function parseThreads(provider: LinkProvider, directory: string, rows: un
 
 // thread/list only. Never open a second writer or import a prompt preview while browsing.
 async function codexThreads(directory: string): Promise<SavedThread[]> {
-  const cli = resolveCli(process.env.SYNAPSE_CODEX || 'codex')
-  if (!cli) throw new Error('Install Codex and sign in first.')
-  const child = spawn(cli, ['app-server'], {cwd:directory, stdio:['pipe','pipe','ignore']})
-  const lines = createInterface({input:child.stdout})
-  const stop = () => { lines.close(); child.kill() }
+  const child = spawnCodexAppServer(directory, ['pipe','pipe','ignore'])
+  const stdin = child.stdin
+  const stdout = child.stdout
+  if (!stdin || !stdout) {
+    await stopProviderProcess(child, 250)
+    throw new Error('Could not list Codex threads. Check Codex sign-in and the project folder.')
+  }
+  const lines = createInterface({input:stdout})
+  const stop = () => lines.close()
   const timer = setTimeout(stop, timeout)
-  child.once('error', stop)
-  child.stdin.once('error', stop)
-  function send(message: object) { child.stdin.write(JSON.stringify(message) + '\n') }
+  child.on('error', stop)
+  stdin.on('error', stop)
+  stdout.on('error', stop)
+  const send = (message: object) => { if (stdin.writable) stdin.write(JSON.stringify(message) + '\n') }
   try {
     send({id:1,method:'initialize',params:{clientInfo:{name:'synapse',title:'Synapse',version:'0.1.0'}}})
     for await (const line of lines) {
@@ -71,8 +78,8 @@ async function codexThreads(directory: string): Promise<SavedThread[]> {
     // Drop raw provider output. Only display the non-sensitive diagnostic below.
   } finally {
     clearTimeout(timer)
-    child.stdin.end()
-    stop()
+    lines.close()
+    await stopProviderProcess(child, 250)
   }
   throw new Error('Could not list Codex threads. Check Codex sign-in and the project folder.')
 }
@@ -84,8 +91,8 @@ export async function discover(project: Project, provider: LinkProvider): Promis
   }
   const {file,args} = openCodeCommand(project,['session','list','--format','json','--max-count',String(limit)])
   try {
-    const {stdout} = await execute(file,args,{cwd:project.root,timeout,maxBuffer:2*1024*1024})
-    const directory = project.remote ? resolve(project.remotePath) : project.root
+    const {stdout} = await execute(file,args,{cwd:project.root,timeout,maxBuffer:2*1024*1024,windowsHide:true,shell:false})
+    const directory = project.remote ? posix.resolve(project.remotePath) : project.root
     return parseThreads(provider,directory,JSON.parse(stdout))
   } catch {
     throw new Error(project.remote

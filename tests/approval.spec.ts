@@ -1,8 +1,9 @@
 import {expect, test, type Page} from '@playwright/test'
 import {spawn, type ChildProcess} from 'node:child_process'
-import {chmod, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {codexServerEnv, protocolLog, jsonLiteral, removeTree, stopChild, writeCodexStub} from './codex-fixture'
 
 interface ClientMsg {
   id?: number | string
@@ -17,14 +18,11 @@ const COMMAND = 'STUB-SYNTHETIC-COMMAND'
 const DENIED = 'STUB-DENIED'
 const HANG_CMD = 'STUB-SYNTHETIC-HANG'
 
-const STUB = `#!/usr/bin/env node
-'use strict'
+const STUB = `'use strict'
 const {createInterface}=require('node:readline')
-const {appendFileSync}=require('node:fs')
-const logFile=process.env.CODEX_STUB_LOG
-const replyThread=process.env.CODEX_STUB_REPLY_THREAD||'thr-approval-ui'
+const replyThread=process.env.CODEX_STUB_REPLY_THREAD||${jsonLiteral(THREAD)}
 const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
-const log=o=>{if(logFile)appendFileSync(logFile,JSON.stringify(o)+'\\n')}
+${protocolLog}
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);log(m)
   if(m.method==='initialize')send({id:m.id||1})
@@ -34,15 +32,15 @@ createInterface({input:process.stdin}).on('line',line=>{
     const text=(((m.params||{}).input||[])[0]||{}).text||''
     send({id:m.id||3,result:{turn:{id:'turn-1'}}})
     if(text.includes('HANG')){
-      send({method:'item/started',params:{item:{id:'c1',type:'commandExecution',command:'STUB-SYNTHETIC-HANG'}}})
+      send({method:'item/started',params:{item:{id:'c1',type:'commandExecution',command:${jsonLiteral(HANG_CMD)}}}})
     }else{
-      send({id:10,method:'item/commandExecution/requestApproval',params:{reason:'STUB-APPROVAL-REASON',command:'STUB-SYNTHETIC-COMMAND'}})
+      send({id:10,method:'item/commandExecution/requestApproval',params:{reason:${jsonLiteral(REASON)},command:${jsonLiteral(COMMAND)}}})
     }
   }else if(m.method==='turn/interrupt'){
     send({method:'turn/completed',params:{turn:{status:'interrupted'}}})
   }else if(!m.method&&m.id===10){
     const decision=(m.result||{}).decision
-    send({method:'item/completed',params:{item:{id:'a1',type:'agentMessage',text:decision==='decline'?'STUB-DENIED':'STUB-ALLOWED'}}})
+    send({method:'item/completed',params:{item:{id:'a1',type:'agentMessage',text:decision==='decline'?${jsonLiteral(DENIED)}:'STUB-ALLOWED'}}})
     send({method:'turn/completed',params:{turn:{status:'completed'}}})
   }
 })
@@ -109,14 +107,12 @@ test.use({viewport: {width: 1536, height: 864}})
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-approval-'))
   stubDir = await mkdtemp(join(tmpdir(), 'synapse-codex-stub-'))
-  const stub = join(stubDir, 'codex')
+  const stub = await writeCodexStub(stubDir, STUB)
   logPath = join(stubDir, 'in.jsonl')
-  await writeFile(stub, STUB)
-  await chmod(stub, 0o755)
   await writeFile(logPath, '')
-  server = spawn('node', ['dist/server.mjs'], {
+  server = spawn(process.execPath, ['dist/server.mjs'], {
     cwd: process.cwd(),
-    env: {...process.env, SYNAPSE_HOME: fixtureHome, SYNAPSE_PORT: '0', SYNAPSE_CODEX: stub, PATH: stubDir + ':' + process.env.PATH, CODEX_STUB_LOG: logPath, CODEX_STUB_REPLY_THREAD: THREAD},
+    env: codexServerEnv({home: fixtureHome, stub, logPath, extra: {CODEX_STUB_REPLY_THREAD: THREAD}}),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   server.stderr?.resume()
@@ -126,27 +122,22 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   const child = server
   server = undefined
-  if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise<void>(resolve => {
-      child.once('exit', () => resolve())
-    })
-    child.kill('SIGTERM')
-    await exited
-  }
-  if (fixtureHome) await rm(fixtureHome, {recursive: true, force: true})
-  if (stubDir) await rm(stubDir, {recursive: true, force: true})
+  await stopChild(child)
+  await removeTree(fixtureHome)
+  await removeTree(stubDir)
   fixtureHome = ''
   stubDir = ''
 })
 
 test('requires an explicit deny for a stubbed approval, then stops a hanging turn', async ({page}) => {
   const errors = await openWorkspace(page)
+  await page.getByRole('button', {name: 'Project map', exact:true}).click()
   await page.getByRole('button', {name: 'Run agent'}).click()
   const dialog = page.getByRole('dialog', {name: 'Run agent'})
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('button', {name: 'Codex'})).toHaveAttribute('aria-pressed', 'true')
-  await expect(dialog.getByLabel('Request write access')).not.toBeChecked()
-  await dialog.getByLabel('Prompt').fill('Ask before a synthetic command.')
+  await expect(dialog.getByRole('button', {name:'Agent · Codex'})).toBeVisible()
+  await expect(dialog.getByRole('button', {name:'Permissions · Read only'})).toBeVisible()
+  await dialog.getByRole('textbox', {name:'Prompt', exact:true}).fill('Ask before a synthetic command.')
   await dialog.getByRole('button', {name: 'Run', exact: true}).click()
   await expect(page.locator('.session-pane')).toBeVisible()
   await expect(page.locator('.session-meta')).toContainText('Read only')
@@ -156,6 +147,9 @@ test('requires an explicit deny for a stubbed approval, then stops a hanging tur
   await expect(page.getByRole('button', {name: 'Allow'})).toBeVisible()
   await expect(page.getByRole('button', {name: 'Deny'})).toBeVisible()
   await expect(page.locator('.session-state')).toHaveText('waiting')
+  await page.getByRole('button', {name:'Review request'}).click()
+  await expect(activity.getByRole('article', {name:'Approval needed'})).toBeFocused()
+  await expect(activity.locator('.request-body')).toContainText(COMMAND)
   const beforeClick = await readLog()
   expect(beforeClick.some(m => m.method === 'initialize')).toBe(true)
   expect(beforeClick.find(m => m.method === 'thread/start')?.params?.sandbox).toBe('read-only')
@@ -170,15 +164,17 @@ test('requires an explicit deny for a stubbed approval, then stops a hanging tur
   await page.getByLabel('Follow up').fill('HANG the turn until stopped.')
   await page.getByRole('button', {name: 'Send follow-up'}).click()
   await expect(activity).toContainText(HANG_CMD)
-  await expect(page.getByRole('button', {name: 'Stop'})).toBeVisible()
+  await expect(page.getByRole('button', {name:'Stop',exact:true})).toBeVisible()
+  await expect(page.getByRole('timer',{name:'Turn elapsed'})).toHaveText(/^\d+:\d\d$/)
+  await expect(page.getByRole('button',{name:'Review request'})).toHaveCount(0)
   const beforeStop = await readLog()
   expect(beforeStop.find(m => m.method === 'thread/resume')?.params?.threadId).toBe(THREAD)
   expect(beforeStop.find(m => m.method === 'thread/resume')?.params?.sandbox).toBe('read-only')
   expect(beforeStop.filter(m => m.method === 'turn/start')).toHaveLength(2)
   expect(beforeStop.some(m => m.method === 'turn/interrupt')).toBe(false)
-  await page.getByRole('button', {name: 'Stop'}).click()
+  await page.getByRole('button', {name:'Stop',exact:true}).click()
   await expect.poll(async () => (await readLog()).some(m => m.method === 'turn/interrupt')).toBe(true)
-  await expect(page.getByRole('button', {name: 'Stop'})).toHaveCount(0)
+  await expect(page.getByRole('button', {name:'Stop',exact:true})).toHaveCount(0)
   await expect(page.locator('.toast.error')).toHaveCount(0)
   expect(errors).toEqual([])
 })

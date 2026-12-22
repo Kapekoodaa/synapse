@@ -57,6 +57,11 @@ describe('links and resolution', () => {
     expect(resolveNote('docs/Alpha.md', all)?.id).toBe('d1')
     expect(resolveNote('Alpha|alias', all, from)?.id).toBe('d1')
   })
+
+  it('handles unfinished wiki syntax without losing later links or code boundaries', () => {
+    const body = '[['.repeat(50000) + ' `code\n[[Alpha]]` [[docs/Beta]]\n[[]] [[Alpha]]'
+    expect(resolved(body, notes)).toEqual(['b', 'a'])
+  })
 })
 
 describe('network', () => {
