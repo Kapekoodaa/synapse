@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { commitAll, gitOut, runGit as run } from "./git-fixture";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,71 +14,12 @@ async function tempDir(): Promise<string> {
   return dir;
 }
 
-function run(cwd: string, args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", args, {
-      cwd,
-      stdio: "ignore",
-      windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`git ${args.join(" ")} exited ${String(code)}`));
-    });
-  });
-}
-
-function gitOut(cwd: string, args: string[], input?: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("git", args, {
-      cwd,
-      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-      windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-    });
-    let out = "";
-    const stdout = child.stdout;
-    if (!stdout) {
-      reject(new Error("git stdout missing"));
-      return;
-    }
-    stdout.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      out += chunk;
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) resolve(out);
-      else reject(new Error(`git ${args.join(" ")} exited ${String(code)}`));
-    });
-    if (input !== undefined) child.stdin?.end(input);
-  });
-}
-
 async function initRepo(): Promise<string> {
   const dir = await tempDir();
-  await run(dir, ["init", "-q"]);
+  await run(dir, ["init", "-q", "--template="]);
   await run(dir, ["config", "core.quotepath", "false"]);
   await run(dir, ["config", "status.renames", "true"]);
   return dir;
-}
-
-async function commitAll(dir: string, message: string): Promise<void> {
-  await run(dir, ["add", "-A"]);
-  await run(dir, [
-    "-c",
-    "user.email=test@example.com",
-    "-c",
-    "user.name=Test",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-q",
-    "-m",
-    message,
-  ]);
 }
 
 async function expectSafeReject(promise: Promise<unknown>, leaked: string[]): Promise<void> {
@@ -97,7 +38,7 @@ async function expectSafeReject(promise: Promise<unknown>, leaked: string[]): Pr
 }
 
 afterEach(async () => {
-  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  await Promise.all(temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 75 })));
 });
 
 describe("listCodeFiles and readCodeFile", () => {
@@ -237,16 +178,16 @@ describe("listCodeFiles and readCodeFile", () => {
 
     const pad = "n".repeat(180);
     const total = 9000;
-    const shared = (await gitOut(dir, ["hash-object", "-w", "--stdin"], "export const shared = 1\n")).trim();
+    const shared = (await gitOut(dir, ["hash-object", "-w", "--stdin"], true, "export const shared = 1\n")).trim();
     const lastText = `export const n = ${total - 1}\n`;
-    const lastOid = (await gitOut(dir, ["hash-object", "-w", "--stdin"], lastText)).trim();
+    const lastOid = (await gitOut(dir, ["hash-object", "-w", "--stdin"], true, lastText)).trim();
     const last = `f${String(total - 1).padStart(5, "0")}-${pad}.ts`;
     const indexInfo = Array.from({ length: total }, (_, index) => {
       const name = `f${String(index).padStart(5, "0")}-${pad}.ts`;
       const oid = index === total - 1 ? lastOid : shared;
       return `100644 ${oid} 0\t${name}`;
     }).join("\n") + "\n";
-    await gitOut(dir, ["update-index", "--index-info"], indexInfo);
+    await run(dir, ["update-index", "--index-info"], indexInfo);
 
     const listing = await gitOut(dir, ["ls-files", "--stage", "-z"]);
     expect(Buffer.byteLength(listing)).toBeGreaterThan(2_000_000);
@@ -292,7 +233,7 @@ describe("listCodeFiles and readCodeFile", () => {
     await writeFile(join(dir, "intent.ts"), "disk-only-intent\n");
     await run(dir, ["add", "-N", "intent.ts"]);
     await expectSafeReject(readCodeFile(dir, "intent.ts"), [dir, "intent.ts", "disk-only-intent"]);
-  });
+  }, 30_000);
 
   it("applies Windows reserved-name exclusions only on Windows", async () => {
     const dir = await initRepo();

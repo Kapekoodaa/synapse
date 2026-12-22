@@ -10,6 +10,7 @@ import type {Hooks,Job,Project,Session} from '../packages/shared/src/model'
 interface ClientMsg{id?:number|string;method?:string;params?:{threadId?:string;sandbox?:string;approvalPolicy?:string;cwd?:string};result?:{decision?:string}}
 const LISTED='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const STUB=`'use strict'
+const {spawn}=require('node:child_process')
 const {createInterface}=require('node:readline')
 const {writeFileSync}=require('node:fs')
 const mode=process.env.CODEX_STUB_MODE||'ok'
@@ -26,6 +27,12 @@ createInterface({input:process.stdin}).on('line',line=>{
   else if(m.method==='thread/list')send({id:2,result:{data:[{id:'${LISTED}',cwd:(m.params&&m.params.cwd)||'',updatedAt:42,name:'Saved'}]}})
   else if(m.method==='turn/start'){
     send({id:3,result:{turn:{id:'turn-1'}}})
+    if(mode==='command'){
+      const tool=process.env.CODEX_STUB_TOOL
+      const marker=process.env.CODEX_STUB_MARKER
+      if(tool&&marker&&readyFile)spawn(process.execPath,[tool,marker,readyFile],{stdio:'ignore',shell:false,windowsHide:true})
+      return
+    }
     if(readyFile)writeFileSync(readyFile,'1')
     if(mode==='hang')return
     if(mode==='approval'){send({id:99,method:'item/commandExecution/requestApproval',params:{command:'echo hi',reason:'Need approval'}});return}
@@ -37,7 +44,21 @@ createInterface({input:process.stdin}).on('line',line=>{
   else if(m.method==='turn/interrupt')send({method:'turn/completed',params:{turn:{status:'interrupted'}}})
 })
 `
-let dir='',stub='',logPath='',readyPath='',pidPath=''
+const TOOL=`'use strict'
+const {appendFileSync,writeFileSync}=require('node:fs')
+const marker=process.argv[2]
+const ready=process.argv[3]
+const until=Date.now()+20000
+if(process.platform!=='win32')process.on('SIGTERM',()=>{})
+const beat=()=>{
+  if(Date.now()>until)process.exit(0)
+  try{appendFileSync(marker,'.')}catch{process.exit(0)}
+}
+beat()
+writeFileSync(ready,'1')
+setInterval(beat,40)
+`
+let dir='',stub='',tool='',logPath='',readyPath='',pidPath='',markerPath=''
 const project=(root:string):Project=>({id:'p1',name:'P',root,vault:root,description:'',remote:'',remotePath:''})
 const session=(over:Partial<Session>={}):Session=>({id:'s1',projectId:'p1',title:'T',provider:'codex',model:'m',externalId:'',status:'running',context:[],updated:0,writable:true,location:'',...over})
 function hooks(permission=async()=>false){
@@ -52,10 +73,16 @@ async function readLog():Promise<ClientMsg[]>{
   const raw=await readFile(logPath,'utf8').catch(()=>'')
   return raw.split('\n').filter(Boolean).map(line=>JSON.parse(line) as ClientMsg)
 }
-async function waitReady(ms=5000){
+async function waitUntil(check:()=>Promise<boolean>,ms:number,message:string){
   const start=Date.now()
-  while(Date.now()-start<ms){try{await readFile(readyPath);return}catch{await new Promise(r=>setTimeout(r,20))}}
-  throw new Error('stub did not start turn')
+  while(Date.now()-start<ms){if(await check())return;await new Promise(r=>setTimeout(r,20))}
+  throw new Error(message)
+}
+async function waitReady(ms=5000){
+  await waitUntil(async()=>{try{await readFile(readyPath);return true}catch{return false}},ms,'stub did not start turn')
+}
+async function readMarker(){
+  return (await readFile(markerPath,'utf8').catch(()=>'')).trim()
 }
 async function stubPid(){
   return Number(await readFile(pidPath,'utf8'))
@@ -75,13 +102,13 @@ async function withUnhandled(run:()=>Promise<void>){
 }
 beforeEach(async()=>{
   dir=await mkdtemp(join(tmpdir(),'codex-stub-'))
-  stub=join(dir,'codex-stub.cjs');logPath=join(dir,'in.jsonl');readyPath=join(dir,'ready');pidPath=join(dir,'pid')
-  await writeFile(stub,STUB);await chmod(stub,0o755)
+  stub=join(dir,'codex-stub.cjs');tool=join(dir,'tool.cjs');logPath=join(dir,'in.jsonl');readyPath=join(dir,'ready');pidPath=join(dir,'pid');markerPath=join(dir,'marker')
+  await writeFile(stub,STUB);await writeFile(tool,TOOL);await chmod(stub,0o755)
   vi.stubEnv('SYNAPSE_CODEX',stub);vi.stubEnv('CODEX_STUB_LOG',logPath);vi.stubEnv('CODEX_STUB_READY',readyPath)
-  vi.stubEnv('CODEX_STUB_PID',pidPath)
+  vi.stubEnv('CODEX_STUB_PID',pidPath);vi.stubEnv('CODEX_STUB_TOOL',tool);vi.stubEnv('CODEX_STUB_MARKER',markerPath)
   vi.stubEnv('CODEX_STUB_MODE','ok');vi.stubEnv('CODEX_STUB_REPLY_THREAD','thr-1')
 })
-afterEach(async()=>{vi.unstubAllEnvs();if(dir)await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:50});dir=''})
+afterEach(async()=>{vi.unstubAllEnvs();if(dir)await rm(dir,{recursive:true,force:true,maxRetries:12,retryDelay:50});dir=''})
 describe('runCodex protocol',()=>{
   it('initializes a new thread and starts a turn',async()=>{
     const {h,ids}=hooks()
@@ -163,6 +190,29 @@ describe('runCodex protocol',()=>{
     await expect(pending).rejects.toThrow('Stopped')
     expect(processAlive(pid)).toBe(false)
   },10000)
+  it('stops a running command tool only after it cannot continue',async()=>{
+    vi.stubEnv('CODEX_STUB_MODE','command')
+    const ac=new AbortController()
+    const {h}=hooks()
+    const pending=runCodex(job({hooks:h,signal:ac.signal}))
+    try{
+      await waitReady(8000)
+      const started=await readMarker()
+      expect(started).not.toBe('')
+      await waitUntil(async()=>{const value=await readMarker();return value!==''&&value!==started},8000,'tool did not keep working')
+      ac.abort()
+      await expect(pending).rejects.toThrow('Stopped')
+      expect((await readLog()).some(m=>m.method==='turn/interrupt')).toBe(true)
+      const frozen=await readMarker()
+      expect(frozen).not.toBe('')
+      await new Promise(r=>setTimeout(r,400))
+      expect(await readMarker()).toBe(frozen)
+    }catch(error){
+      ac.abort()
+      await pending.catch(()=>{})
+      throw error
+    }
+  },20000)
   it('fails cleanly when the configured Codex binary is missing',async()=>{
     await withUnhandled(async()=>{
       vi.stubEnv('SYNAPSE_CODEX',join(dir,'missing-codex'))

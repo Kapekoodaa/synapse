@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import type {Note} from '../packages/shared/src/model'
 import {attach, MAX_INPUT} from '../packages/shared/src/context'
+import {MAX_BRIEF, MAX_ROLE, MAX_WORKERS, MIN_WORKERS} from '../packages/shared/src/team'
 
 vi.mock('../apps/web/src/api', () => ({
   api: vi.fn(),
@@ -102,6 +103,73 @@ describe('run form helpers', () => {
     }))).toBeNull()
     writeRunDraft('alpha', {prompt: '  ', selected: [], openCodeModel: ''})
     expect(storage.getItem(runDraftKey('alpha'))).toBeNull()
+  })
+
+  it('round-trips partial team roles and briefs without write access, base paths or extra keys', () => {
+    const workers = [
+      {role: 'Implementation', brief: ''},
+      {role: '', brief: 'Check edges'}
+    ]
+    const unsafe = {
+      prompt: 'Shared work',
+      selected: ['n1'],
+      provider: 'codex' as const,
+      openCodeModel: '',
+      writable: true,
+      base: 'C:/tmp/wt',
+      workers: [
+        {role: 'Implementation', brief: '', writable: true, base: 'C:/tmp/wt', extra: 'ignore'},
+        {role: '', brief: 'Check edges', writable: true, base: 'C:/tmp/other'}
+      ]
+    }
+    const safe = {prompt: unsafe.prompt, selected: ['n1'], provider: 'codex', openCodeModel: '', workers}
+    writeRunDraft('alpha', unsafe)
+    expect(JSON.parse(storage.getItem(runDraftKey('alpha')) ?? 'null')).toEqual(safe)
+    expect(readRunDraft('alpha')).toEqual(safe)
+    expect(parseRunDraft(JSON.stringify(unsafe))).toEqual(safe)
+  })
+
+  it('keeps an empty shared prompt when only team assignments are present and clears on discard', () => {
+    const workers = [
+      {role: 'Implementation', brief: 'Find the bug'},
+      {role: 'Verification', brief: 'Cover the edges'}
+    ]
+    writeRunDraft('alpha', {prompt: '', selected: [], openCodeModel: '', workers})
+    expect(readRunDraft('alpha')).toEqual({
+      prompt: '',
+      selected: [],
+      provider: undefined,
+      openCodeModel: '',
+      workers
+    })
+    writeRunDraft('alpha', null)
+    expect(readRunDraft('alpha')).toBeNull()
+    expect(storage.getItem(runDraftKey('alpha'))).toBeNull()
+  })
+
+  it('keeps the rest of a draft when team workers are malformed, the wrong count, or over shared bounds', () => {
+    const rest = {
+      prompt: 'Keep this',
+      selected: ['n1'],
+      provider: 'codex' as const,
+      openCodeModel: ''
+    }
+    const valid = [
+      {role: 'A'.repeat(MAX_ROLE), brief: 'B'.repeat(MAX_BRIEF)},
+      {role: 'Verification', brief: 'Cover the edges'}
+    ]
+    expect(parseRunDraft(JSON.stringify({...rest, workers: valid}))).toEqual({...rest, workers: valid})
+    for (const workers of [
+      'nope',
+      [null, {role: 'Verification', brief: 'Cover the edges'}],
+      [{role: 'Implementation'}, {role: 'Verification', brief: 'Cover the edges'}],
+      Array.from({length: MIN_WORKERS - 1}, (_, i) => ({role: 'W' + i, brief: 'Do work'})),
+      Array.from({length: MAX_WORKERS + 1}, (_, i) => ({role: 'W' + i, brief: 'Do work'})),
+      [{role: 'A'.repeat(MAX_ROLE + 1), brief: 'Find the bug'}, {role: 'Verification', brief: 'Cover the edges'}],
+      [{role: 'Implementation', brief: 'B'.repeat(MAX_BRIEF + 1)}, {role: 'Verification', brief: 'Cover the edges'}]
+    ]) {
+      expect(parseRunDraft(JSON.stringify({...rest, workers}))).toEqual(rest)
+    }
   })
 
   it('merges requested context with a restored draft and filters foreign or missing notes', () => {

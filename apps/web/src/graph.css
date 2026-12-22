@@ -178,6 +178,15 @@
 .graph .vertex-agent { --kind: var(--kind-agent); }
 .graph .vertex-file { --kind: var(--kind-file); }
 
+.graph .vertex.team-lead .vertex-kind,
+.graph .vertex.team-worker .vertex-kind,
+.graph .vertex.team-lead .orbit-type,
+.graph .vertex.team-worker .orbit-type,
+.graph-list-item.team-lead .graph-list-kind,
+.graph-list-item.team-worker .graph-list-kind {
+  color: var(--kind-session);
+}
+
 .graph .vertex-row {
   display: flex;
   justify-content: space-between;

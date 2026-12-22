@@ -42,12 +42,12 @@ import {
   type Project,
   type Provider,
   type Session,
+  type WorkerDraft,
   type Snapshot,
   type WorkspaceResponse,
 } from '../../../packages/shared/src/model'
 import {canonicalNotePath} from '../../../packages/shared/src/paths'
 import {api, ApiError, token} from './api'
-import {Changes} from './Changes'
 import {Graph} from './Graph'
 import {Inspector} from './Inspector'
 import {NodeIcon, ProviderIcon} from './icons'
@@ -67,6 +67,13 @@ import {handoffPrompt} from './sessionWorkspace'
 const NotePane = lazy(() => import('./NotePane').then(module => ({default: module.NotePane})))
 const SessionPane = lazy(() => import('./SessionPane').then(module => ({default: module.SessionPane})))
 const SourcePicker = lazy(() => import('./SourcePicker').then(module => ({default: module.SourcePicker})))
+const ChangeReview = lazy(() => import('./Changes').then(module => ({default: module.Changes})))
+
+function Changes(props: React.ComponentProps<typeof ChangeReview>) {
+  return <Suspense fallback={<div className="empty" role="status">Loading changes…</div>}>
+    <ChangeReview {...props}/>
+  </Suspense>
+}
 type SourceRequest = { projectId: string; initialPath?: string; insert?: (snippet: string) => void }
 
 type View = 'universe' | 'notes' | 'tasks' | 'memory' | 'sessions' | 'changes'
@@ -211,9 +218,9 @@ export default function App() {
   })
   const [openId, setOpenId] = useState(() => store.get('synapse.open'))
   const [selected, setSelected] = useState('')
-  const [sidebar, setSidebar] = useState(true)
-  const [inspector, setInspector] = useState(true)
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 900)
+  const [sidebar, setSidebar] = useState(!narrow)
+  const [inspector, setInspector] = useState(!narrow)
   const [live, setLive] = useState(false)
   const [events, setEvents] = useState<Entry[]>([])
   const [, updateGrid] = useState(0)
@@ -240,10 +247,12 @@ export default function App() {
   })
   const [compact,setCompact]=useState(()=>window.innerWidth<1160)
   const [sessionPanel,setSessionPanel]=useState(()=>store.get('synapse.sessionPanel')!=='hidden')
+  const [workerReview, setWorkerReview] = useState<{id:string; path?:string} | null>(null)
   const [review,setReview]=useState<{path?:string} | null>(null)
   const [manageId,setManageId]=useState('')
   const [keysOpen,setKeysOpen]=useState(false)
   const [runPrompt, setRunPrompt] = useState('')
+  const [runTeam, setRunTeam] = useState<{workers:WorkerDraft[]; model:string}>()
   const [source, setSource] = useState<SourceRequest | null>(null)
   const lastSession=useRef(new Map<string,string>())
   type Location={view:View;id:string;file?:string;compose:boolean;selected:string}
@@ -351,6 +360,7 @@ export default function App() {
   const selectedNode = graph.nodes.find(n => n.id === selected) ?? graph.nodes.find(n => n.id === project?.id)
   const openNote = projectNotes.find(n => n.id === openId)
   const openSession = projectSessions.find(s => s.id === openId)
+  const reviewingWorker = workerReview && projectSessions.find(s => s.id === workerReview.id && s.team?.base)
   const managedSession = manageId ? projectSessions.find(s=>s.id===manageId) : undefined
   // Empty history can host a draft. If a session arrives from another window,
   // show it in the list unless the user has started a draft or chose New.
@@ -706,9 +716,14 @@ export default function App() {
   }
 
   const inspectChanges = useCallback((path?: string) => {
+    if (isThread && openSession?.team?.base) {
+      if (active(openSession)) onError('Wait for this worker to finish before reviewing its changes.')
+      else setWorkerReview({id: openSession.id, path})
+      return
+    }
     if (compact || !isThread) go('changes', '', {path})
     else setReview({path})
-  }, [compact, isThread, go])
+  }, [compact, isThread, go, openSession, onError])
 
   function handoff(){
     if(!openSession||!snapshot||!project||!canHandoff)return
@@ -756,7 +771,23 @@ export default function App() {
   const chooseCode = project && !project.remote
     ? (insert:(snippet:string)=>void) => browseCode(undefined,insert) : undefined
 
-  function launch(provider?: Provider, context: string[] = [], prompt = '', from?: string) {
+  function reuseTeam() {
+    if (!project || !openSession || openSession.team?.index !== 0 || !canHandoff) return
+    const goal = currentEvents.find(entry => entry.type === 'user')?.text
+    const workers = openSession.team.pendingAssignments ?? projectSessions
+      .filter(s => s.team?.leadId === openSession.id && s.id !== openSession.id)
+      .sort((a,b) => a.team!.index - b.team!.index)
+      .map(s => ({role: s.team!.role, brief: s.team!.brief}))
+    if (!goal || workers.length < 2) {
+      onError('The original team setup is incomplete. Start a new session to choose new assignments.')
+      return
+    }
+    const provider = snapshot?.providers[openSession.provider] ? openSession.provider : undefined
+    const model = openSession.provider === 'opencode' ? openSession.model : ''
+    launch(provider, openSession.team.initialContext ?? openSession.context, goal, 'team:' + openSession.id, {workers, model})
+  }
+
+  function launch(provider?: Provider, context: string[] = [], prompt = '', from?: string, team?: {workers:WorkerDraft[]; model:string}) {
     if (!project || !snapshot) return
     if(unavailable){ onError("Reconnect this project before running an agent."); return }
     if (provider && !(project.remote ? provider === 'opencode' : snapshot.providers[provider])) {
@@ -771,6 +802,7 @@ export default function App() {
       return
     }
     setRunProvider(provider)
+    setRunTeam(team)
     setHandoffId(from)
     setRunPrompt(prompt)
     setRunContext(context)
@@ -1138,10 +1170,13 @@ export default function App() {
                 <Suspense fallback={<div className="empty" role="status">Loading session…</div>}>
                   <SessionPane key={openSession.id}
                     session={openSession}
+                    sessions={projectSessions}
+                    onReuseTeam={canHandoff && openSession.team?.index === 0 && !project.remote ? reuseTeam : undefined}
+                    onReview={id => setWorkerReview({id})}
                     events={currentEvents}
                     stream={active(openSession) && stream.sessionId === openSession.id ? stream.text : ''}
                     onFile={inspectChanges}
-                    onChooseFile={chooseCode}
+                    onChooseFile={openSession.team?.base ? undefined : chooseCode}
                     notes={projectNotes}
                     onError={onError}
                     onMemory={saveMemory}
@@ -1159,10 +1194,12 @@ export default function App() {
                       onError={onError} onInspectFile={project.remote?undefined:path=>browseCode(path)}/>
                   </aside>:
                   <SessionWorkspace session={openSession} notes={projectNotes}
+                    peers={openSession.team ? projectSessions.filter(s=>s.team?.leadId===openSession.team?.leadId && s.id!==openSession.id).sort((a,b)=>a.team!.index-b.team!.index) : []}
+                    onReview={id=>setWorkerReview({id})}
                     onOpen={openNode} onMap={showMap} onFile={inspectChanges}
                     onProvider={()=>{setSelected(project.id+':'+openSession.provider);setInspector(true);go('universe')}}
                     onManage={s=>setManageId(s.id)} onClose={()=>setSessionPanel(false)}
-                    onHandoff={handoff} canHandoff={canHandoff} onBrowse={project.remote?undefined:()=>browseCode()}/>
+                    onHandoff={handoff} canHandoff={canHandoff} onBrowse={project.remote || openSession.team?.base ? undefined : ()=>browseCode()}/>
                 )}
               </div>
             ) : isNew ? (
@@ -1196,6 +1233,12 @@ export default function App() {
         ))}
       </div>
 
+      <Modal open={!!reviewingWorker} title={'Worktree · ' + (reviewingWorker?.team?.role ?? 'Worker')} large
+        onOpenChange={open => { if (!open) setWorkerReview(null) }}>
+        {project && reviewingWorker && <Changes key={reviewingWorker.id} project={project}
+          worker={reviewingWorker} projectBusy={projectSessions.some(active)} focusPath={workerReview?.path} onError={onError}
+          onProjectChanges={() => {setWorkerReview(null); go('changes')}}/>}
+      </Modal>
       <Modal open={!!managedSession} title="Manage session" onOpenChange={open=>{if(!open)setManageId('')}}>
         {managedSession&&<ManageSession key={managedSession.id} session={managedSession} onSaved={updated=>{
           setManageId('')
@@ -1301,14 +1344,17 @@ export default function App() {
         )}
       </Modal>
 
-      <Modal open={runOpen && !isNew} title="Run agent" onOpenChange={setRunOpen} wide>
-        {runPrompt&&<p className="handoff-note">New conversation · Review the last exchange and choose which context to share.</p>}
+      <Modal open={runOpen && !isNew} title={runTeam ? 'Reuse team' : 'Run agent'} onOpenChange={setRunOpen} wide>
+        {runPrompt && <p className="handoff-note">{runTeam
+          ? 'Review the prompt, notes and assignments. All workers start with edits off.'
+          : 'New conversation · Review the last exchange and choose which context to share.'}</p>}
         {project && snapshot && (
           <RunForm
             project={project}
             notes={projectNotes}
             installed={snapshot.providers}
             initialProvider={runProvider}
+            initialTeam={runTeam}
             initialContext={runContext}
             initialPrompt={runPrompt}
             handoffId={handoffId}

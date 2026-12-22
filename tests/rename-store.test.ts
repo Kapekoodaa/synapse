@@ -291,7 +291,7 @@ it('retries only the blocked link replacement and preserves the note ID', async 
       writes.push('blocked')
       throw busyReplacement()
     }
-    nativeFs.renameSync(tmp, dest)
+    completeReplacement(tmp, dest)
     writes.push(String(dest))
   })
   const moved = await store.rename(alpha.id, alpha.revision, 'Moved.md', links)
@@ -317,7 +317,7 @@ it('preserves an outside edit made during a busy replacement and retries rollbac
       blockedRollback = true
       throw busyReplacement()
     }
-    nativeFs.renameSync(tmp, dest)
+    completeReplacement(tmp, dest)
   })
 
   await expect(store.rename(alpha.id, alpha.revision, 'Moved.md', links)).rejects.toThrow(Conflict)

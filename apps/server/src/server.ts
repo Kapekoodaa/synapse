@@ -7,8 +7,12 @@ import { watch } from 'chokidar'
 import type { WebSocket } from 'ws'
 import { z } from 'zod'
 import type { Signal, Project } from '../../../packages/shared/src/model'
-import { isRemotePath, isSshHost, providers } from '../../../packages/shared/src/model'
+import { active, isRemotePath, isSshHost, providers } from '../../../packages/shared/src/model'
+import { MAX_BRIEF, MAX_ROLE, MAX_WORKERS, MIN_WORKERS } from '../../../packages/shared/src/team'
 import { available } from './cli'
+import { verifyTeamWorktree } from './teamWorktrees'
+import { inspectTeamChanges } from './teamReview'
+import { applyTeamChanges, inspectApply } from './teamApply'
 import { configuredCodex } from './codexCommand'
 import { discover } from './discover'
 import { Conflict } from './files'
@@ -42,6 +46,12 @@ const turn=z.object({
   prompt, context,
   expected:z.array(z.object({path,revision})).max(50).optional()
 })
+const team = turn.extend({
+  projectId:id, provider:z.enum(providers), model,
+  workers:z.array(z.strictObject({
+    role:z.string().max(MAX_ROLE), brief:z.string().max(MAX_BRIEF), writable:z.boolean(),
+  })).min(MIN_WORKERS).max(MAX_WORKERS),
+}).strict()
 const preferences = z.object({
   projectId:id, openId:z.string().max(128), selected:z.string().max(128),
   view:z.enum(['universe','notes','tasks','sessions','memory','changes']),
@@ -235,9 +245,52 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if (!thread) throw new Error('This conversation is no longer available for the selected project.')
    return runs.link(input.projectId, input.provider, thread, input.model)
  })
+ post('teams',team,input=>{
+   checkIdle(store.project(input.projectId).root)
+   if(!installed[input.provider]) throw new Error('Choose an installed provider for your team.')
+   return runs.startTeam(input)
+ })
+ async function workerChanges(sessionId:string){
+   const session=store.session(id.parse(sessionId))
+   const project=store.project(session.projectId)
+   if(!session.team?.base || !session.team.index || !session.writable || project.remote) throw new Error('This session has no separate worktree.')
+   if(active(session)) throw new Error('Wait for this worker to finish before reviewing its changes.')
+   const {base}=session.team
+   const verified=await verifyTeamWorktree(store.folder, project.root, session.id, base)
+   if(verified.checkout!==session.location) throw new Error('The saved worktree location has changed.')
+   const git=await inspectTeamChanges(verified)
+   if(active(store.session(session.id))) throw new Error('The worker started another turn. Refresh after it finishes.')
+   return {git,base,project}
+ }
+ app.get<{Params:{id:string}}>('/api/sessions/:id/changes',async r=>{
+   const {git,base,project}=await workerChanges(r.params.id)
+   return {git,...await inspectApply(project.root,r.params.id,base,git)}
+ })
+ const applying = new Set<string>()
+ function checkIdle(root:string){
+   if(applying.has(root)) throw new Error('Wait for the current patch to finish applying.')
+ }
+ post('sessions/:id/apply', z.strictObject({revision}),async (input,sessionId)=>{
+   const {git,base,project}=await workerChanges(sessionId)
+   checkIdle(project.root)
+   if(store.sessions().some(s=>active(s) && (s.projectId===project.id || s.location===project.root))){
+     throw new Error('Wait for active sessions in this project to finish before applying a patch.')
+   }
+   applying.add(project.root)
+   try {
+     await applyTeamChanges(project.root,sessionId,base,git,input.revision)
+     return {applied:git.files.length}
+   } finally { applying.delete(project.root) }
+ })
  post('sessions',turn.extend({projectId:id,provider:z.enum(providers),model,writable:z.boolean()}),
-  b=>runs.start(b.projectId,b.provider,b.prompt,b.context,b.writable,b.model,b.expected))
- post('sessions/:id/turn',turn,(b,id)=>runs.turn(id,b.prompt,b.context,b.expected))
+  b=>{
+    checkIdle(store.project(b.projectId).root)
+    return runs.start(b.projectId,b.provider,b.prompt,b.context,b.writable,b.model,b.expected)
+  })
+ post('sessions/:id/turn',turn,(b,id)=>{
+   checkIdle(store.project(store.session(id).projectId).root)
+   return runs.turn(id,b.prompt,b.context,b.expected)
+ })
  post('sessions/:id/stop',z.object({}),(_,id)=>runs.stop(id))
  post('sessions/:id/approve',z.object({entryId:z.number().int(),allow:z.boolean()}),(b,id)=>runs.approve(id,b.entryId,b.allow))
  app.addHook('onClose',async()=>{

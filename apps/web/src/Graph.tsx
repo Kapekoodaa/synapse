@@ -70,6 +70,40 @@ const MARK_HALF: Record<Vertex['kind'], { w: number; h: number }> = {
 }
 const TRACE = '#7d8d94'
 const HOT = '#c2ef85'
+const TEAM = '#97d4e4'
+
+function teamCaption(node: Vertex): string | undefined {
+  if (node.team?.role === 'lead') return 'Lead'
+  if (node.team?.role === 'worker') return 'Worker'
+  return undefined
+}
+
+function nodeKindText(node: Vertex, live: boolean): string {
+  if (live) return 'LIVE'
+  const team = teamCaption(node)
+  return team ? team.toUpperCase() : labels[node.kind].toUpperCase()
+}
+
+function nodeAriaLabel(node: Vertex): string {
+  const team = teamCaption(node)
+  const kind = team ? `${team} session` : labels[node.kind]
+  const role = node.team?.name
+  if (team && role && role !== team) return `${kind} ${node.title}, ${role}`
+  return `${kind} ${node.title}`
+}
+
+function nodeTitle(node: Vertex): string {
+  if (node.filePath) return node.filePath
+  const team = teamCaption(node)
+  if (!team) return node.title
+  const role = node.team?.name
+  if (role && role !== team) return `${team} · ${role}: ${node.title}`
+  return `${team}: ${node.title}`
+}
+
+function nodeListKind(node: Vertex): string {
+  return teamCaption(node) ?? labels[node.kind]
+}
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n))
@@ -533,6 +567,7 @@ export function Graph(props: GraphProps) {
     const halfW = ((localLayout?.cardW ?? CARD_W) * scale) / 2
     const halfH = ((localLayout?.cardH ?? CARD_H) * scale) / 2
     const quiet: Point[][] = []
+    const team: Point[][] = []
     const hot: Point[][] = []
     const paintEdges = local
       ? visibleEdges.filter((edge) => layout?.has(edge.from) && layout.has(edge.to))
@@ -553,6 +588,7 @@ export function Graph(props: GraphProps) {
         (Math.max(fromSize.h, toSize.h) * scale) / 2,
       )
       if (edge.from === selected || edge.to === selected || edge.from === localFocus || edge.to === localFocus) hot.push(path)
+      else if (edge.kind === 'team') team.push(path)
       else quiet.push(path)
     }
 
@@ -563,6 +599,9 @@ export function Graph(props: GraphProps) {
     ctx.strokeStyle = TRACE
     ctx.lineWidth = 1.35
     for (const path of quiet) strokeRoute(ctx, path)
+    ctx.strokeStyle = TEAM
+    ctx.lineWidth = 1.55
+    for (const path of team) strokeRoute(ctx, path)
     ctx.strokeStyle = HOT
     ctx.lineWidth = 2
     for (const path of hot) strokeRoute(ctx, path)
@@ -954,6 +993,8 @@ export function Graph(props: GraphProps) {
           const cls = [
             'vertex',
             `vertex-${node.kind}`,
+            node.team?.role === 'lead' ? 'team-lead' : '',
+            node.team?.role === 'worker' ? 'team-worker' : '',
             node.id === pressedId ? 'selected' : '',
             linked.has(node.id) && node.id !== pressedId ? 'near' : '',
             active.has(node.id) ? 'active' : '',
@@ -967,9 +1008,9 @@ export function Graph(props: GraphProps) {
               className={cls}
               style={style}
               data-node={node.id}
-              aria-label={orbit ? undefined : `${labels[node.kind]} ${node.title}`}
+              aria-label={orbit ? undefined : nodeAriaLabel(node)}
               aria-pressed={node.id === pressedId}
-              title={node.filePath || node.title}
+              title={nodeTitle(node)}
               onPointerDown={(event) => onNodeDown(event, node)}
               onClick={(event) => {
                 // Assistive technology can activate a button without pointer events.
@@ -997,11 +1038,11 @@ export function Graph(props: GraphProps) {
             >
               {orbit ? <>
                 <span className="orbit-name"><NodeIcon node={node} size={18}/><span className="node-name">{node.title}</span></span>
-                <span className="orbit-type">{labels[node.kind]}{active.has(node.id) ? ' · Live' : ''}</span>
+                <span className="orbit-type">{nodeListKind(node)}{active.has(node.id) ? ' · Live' : ''}</span>
               </> : <>
                 <span className="vertex-row" aria-hidden="true">
                   <span className="vertex-id" data-code={codes.get(node.id) ?? ''}/>
-                  <span className="vertex-kind" data-code={active.has(node.id) ? 'LIVE' : labels[node.kind].toUpperCase()}/>
+                  <span className="vertex-kind" data-code={nodeKindText(node, active.has(node.id))}/>
                 </span>
                 <span className="node-name">{node.title}</span>
               </>}
@@ -1183,7 +1224,7 @@ export function Graph(props: GraphProps) {
                   data-list={node.id}
                   tabIndex={tabStop ? 0 : -1}
                   aria-selected={node.id === selected}
-                  className={`graph-list-item vertex-${node.kind}${node.id === selected ? ' selected' : ''}`}
+                  className={`graph-list-item vertex-${node.kind}${node.team?.role === 'lead' ? ' team-lead' : ''}${node.team?.role === 'worker' ? ' team-worker' : ''}${node.id === selected ? ' selected' : ''}`}
                   onClick={() => onSelect(node.id)}
                   onDoubleClick={() => onOpen(node.id)}
                   onKeyDown={(event) => {
@@ -1204,7 +1245,7 @@ export function Graph(props: GraphProps) {
                 >
                   <span className="graph-list-id">{codes.get(node.id)}</span>
                   <span className="node-name">{node.title}</span>
-                  <span className="graph-list-kind">{labels[node.kind]}</span>
+                  <span className="graph-list-kind">{nodeListKind(node)}</span>
                   {linked.has(node.id) && node.id !== selected ? <span className="graph-list-link">Linked</span> : null}
                 </button>
                 )

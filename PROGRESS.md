@@ -169,3 +169,56 @@ exits closed its backend. The local walkthrough compares eight screens from
 alpha 4 and alpha 5. Agent sessions in these checks used fixtures. Live provider
 turns and the native Linux build and chooser still need verification on their
 target systems. Nothing was published.
+
+## Windows and Linux alpha 6
+
+The active milestone is live provider validation and local multi-agent sessions.
+Keep the alpha 5 release intact. Use the same provider for two to four parallel
+workers and a lead. Keep write permission opt-in per assignment, place writers
+in detached Git worktrees and require review before applying any changes.
+
+The launcher, roster, map and session history share the existing session model.
+Workers have their own provider conversations. Stopping every worker stops the
+lead. A partial failure still allows a summary from completed answers. Reusing
+a team clears write access, including after a failed setup. A restart never
+replays a request. Conversations and assignments survive restart. Separately
+retained Git worktrees are outside the profile backup.
+
+With synthetic repositories and temporary Synapse profiles on Windows, Grok
+Build and Codex both completed live two-turn recall across a server restart.
+Each provider also completed a read-only team and a team with one writer.
+The writer edited only its worktree. The reviewed patch applied unstaged
+and preserved an unrelated dirty file. A temporary OpenCode 1.19.6 CLI passed
+recall and team routing against a loopback test model. A hosted OpenCode run
+is still unverified.
+
+Type checking and the production build passed. All 591 tests across 61 suites
+passed on Windows and in an isolated Debian x86_64 guest. The native Rust suites
+passed on both platforms, with nine Windows tests and ten Linux tests.
+A separate Linux server run checked startup authentication, a nested Unicode
+note, parallel sessions, a resumed conversation after restart, a two-file
+patch and shutdown of an uncooperative child process.
+
+The unsigned Windows ZIP passed checksum, copy, authentication, save and
+restart checks. With an isolated WebView2 profile, the extracted app opened
+a Git repository through the native folder picker, preserved a draft without
+restoring edit permissions and reopened a nested Unicode note after restart.
+The same run checked the team roster, cancelled a patch confirmation, applied
+the reviewed changes, rejected a second apply and closed the backend on exit.
+
+The browser suite passed all 86 scenarios in each of Chromium and WebKit.
+An accessibility pass checked team setup, conversations and patch review
+across five viewport sizes.
+
+The local Linux archive uses a cross-compiled x86_64 Tauri release with
+WebKitGTK 4.1 and the pinned Linux Node runtime. The package test ran as
+an unprivileged user in a network-isolated Debian guest. It verified the
+checksum, install paths with spaces, refusal to replace foreign files,
+rollback after an interrupted upgrade, profile preservation on uninstall
+and a note saved across two launches of the bundled server.
+
+The same archive opened a native GTK window on a virtual X11 display with
+Mesa software rendering. The sample project rendered, Ctrl+K opened Quick
+find and closing the window stopped the backend. The Linux native folder
+chooser and hardware graphics still need a separate check. Both packages
+are local. Nothing was pushed or published.

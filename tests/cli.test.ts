@@ -10,6 +10,7 @@ type FakeChild = { pid?: number; exitCode: number | null; signalCode: NodeJS.Sig
 
 const spawnState = vi.hoisted(() => ({
   calls: [] as SpawnCall[],
+  stopTree: vi.fn(),
   scripts: [] as Script[],
   children: [] as FakeChild[],
   pid: undefined as number | undefined,
@@ -67,6 +68,13 @@ vi.mock('node:child_process', async (importOriginal) => {
 
   return {
     ...actual,
+    // A fake PID must never reach the operating system.
+    execFile: (file: string, args: string[], options: object, callback: () => void) => {
+      spawnState.stopTree(file, args, options)
+      const child = spawnState.children[0] as (FakeChild & {kill: () => boolean}) | undefined
+      child?.kill()
+      setImmediate(callback)
+    },
     spawn: (file: string, args: readonly string[] = [], options: { cwd?: string; detached?: boolean; shell?: boolean; windowsHide?: boolean } = {}) => {
       spawnState.calls.push({
         file,
@@ -149,6 +157,7 @@ beforeEach(async () => {
   process.env.HOME = dir
   process.env.USERPROFILE = dir
   spawnState.calls.length = 0
+  spawnState.stopTree.mockClear()
   spawnState.scripts.length = 0
   spawnState.children.length = 0
   spawnState.pid = undefined
@@ -305,6 +314,21 @@ describe('Grok argv and session identity', () => {
     expect(messages).toEqual(['Hello'])
   })
 
+  it('allows only relative file edits on opted-in worktree turns and resumes', async () => {
+    const team = {leadId: 'lead', index: 1, role: 'Implementation', brief: 'Edit', base: 'a'.repeat(40)}
+    for (const externalId of ['', 'grok-worker']) {
+      spawnState.scripts.push({
+        stdout: JSON.stringify({ type: 'system', session_id: 'grok-worker' }) + '\n',
+        code: 0,
+      })
+      await runCli(job({hooks: hooks().h, session: session({team, externalId, writable: true})}))
+      expect(spawnState.calls.at(-1)?.args).toEqual([
+        ...grokFresh(true).slice(0, -1), '--allow', 'Edit(./**)', '--allow', 'Write(./**)',
+        ...(externalId ? ['--resume', externalId] : []), '-p',
+      ])
+    }
+  })
+
   it('starts a fresh read-only Grok turn in plan mode', async () => {
     spawnState.scripts.push({
       stdout: JSON.stringify({ type: 'system', session_id: 'grok-plan' }) + '\n',
@@ -385,7 +409,8 @@ describe('CLI stop', () => {
     spawnState.pid = 424242
     spawnState.scripts.push({ hang: true, code: null })
     const abort = new AbortController()
-    const groupKill = vi.spyOn(process, 'kill').mockImplementation(() => {
+    const groupKill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal === 0) throw Object.assign(new Error('Group exited'), {code: 'ESRCH'})
       const hanging = spawnState.children[0] as (FakeChild & { kill: () => boolean }) | undefined
       hanging?.kill()
       return true
@@ -407,6 +432,11 @@ describe('CLI stop', () => {
       expect(spawnState.calls[0]?.shell).toBe(false)
       if (process.platform === 'win32') {
         expect(groupKill).not.toHaveBeenCalled()
+        expect(spawnState.stopTree).toHaveBeenCalledTimes(1)
+        expect(spawnState.stopTree).toHaveBeenCalledWith(
+          join(process.env.SystemRoot!, 'System32', 'taskkill.exe'), ['/PID', '424242', '/T', '/F'],
+          expect.objectContaining({shell:false, windowsHide:true}),
+        )
         expect(spawnState.calls[0]?.detached).toBe(false)
         expect(child?.killCalls).toBeGreaterThan(0)
       } else {

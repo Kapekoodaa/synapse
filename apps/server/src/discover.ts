@@ -4,7 +4,8 @@ import { posix } from 'node:path'
 import { promisify } from 'node:util'
 import type { LinkProvider, Project, SavedThread } from '../../../packages/shared/src/model'
 import { openCodeCommand } from './cli'
-import { spawnCodexAppServer, stopCodexProcess } from './codexCommand'
+import { spawnCodexAppServer } from './codexCommand'
+import { stopProviderProcess } from './providerProcess'
 import { redact } from './redact'
 
 const execute = promisify(execFile)
@@ -48,11 +49,11 @@ async function codexThreads(directory: string): Promise<SavedThread[]> {
   const stdin = child.stdin
   const stdout = child.stdout
   if (!stdin || !stdout) {
-    await stopCodexProcess(child)
+    await stopProviderProcess(child, 250)
     throw new Error('Could not list Codex threads. Check Codex sign-in and the project folder.')
   }
   const lines = createInterface({input:stdout})
-  const stop = () => { lines.close(); try { child.kill() } catch { /* already exited */ } }
+  const stop = () => lines.close()
   const timer = setTimeout(stop, timeout)
   child.on('error', stop)
   stdin.on('error', stop)
@@ -78,7 +79,7 @@ async function codexThreads(directory: string): Promise<SavedThread[]> {
   } finally {
     clearTimeout(timer)
     lines.close()
-    await stopCodexProcess(child)
+    await stopProviderProcess(child, 250)
   }
   throw new Error('Could not list Codex threads. Check Codex sign-in and the project folder.')
 }

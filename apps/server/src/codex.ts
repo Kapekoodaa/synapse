@@ -1,6 +1,8 @@
 import { createInterface } from 'node:readline'
 import type { Job } from '../../../packages/shared/src/model'
-import { spawnCodexAppServer, stopCodexProcess, watchCodexClose } from './codexCommand'
+import { spawnCodexAppServer, watchCodexClose } from './codexCommand'
+import { stopProviderProcess } from './providerProcess'
+import { codexThreadUsage } from './providerUsage'
 
 interface Message {
   id?:number|string
@@ -122,6 +124,10 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
         }
       }
       if(m.method==='turn/diff/updated'&&args.diff)hooks.event('diff',args.diff)
+      if(m.method==='thread/tokenUsage/updated'){
+        const usage=codexThreadUsage(m.params,threadId,turnId)
+        if(usage)hooks.usage?.(usage)
+      }
       if(m.method==='turn/completed'){
         if(args.turn?.status!=='completed')throw new Error(args.turn?.error?.message||'Codex turn interrupted')
         complete=true
@@ -135,6 +141,6 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
     clearTimeout(interruptDeadline)
     signal.removeEventListener('abort',cancel)
     lines?.close()
-    await stopCodexProcess(child,500)
+    await stopProviderProcess(child, complete && !signal.aborted ? 500 : 0)
   }
 }

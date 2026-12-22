@@ -1,6 +1,6 @@
 {
   "name": "synapse-workspace",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "check": "tsc --noEmit",
+    "check:provider": "node scripts/check-provider.ts",
     "test": "vitest run",
     "build": "pnpm build:web && pnpm build:server",
     "build:web": "vite build",

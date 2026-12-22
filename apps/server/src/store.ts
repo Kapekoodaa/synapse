@@ -129,6 +129,7 @@ export class Store {
     `)
     for(const s of this.sessions()){
       if(s.status==='running'||s.status==='waiting'){
+        if(s.team)delete s.team.phase
         this.saveSession({...s,status:'disconnected'})
         this.append(s.id,'info','The server restarted. Check the last result before sending a follow-up.')
       }
@@ -263,6 +264,15 @@ export class Store {
   private readSession(id:string):Session|undefined {
     const row=this.db.prepare('SELECT data FROM sessions WHERE id=?').get(id)
     return row ? this.normalizeSession(JSON.parse(String(row.data)) as Session) : undefined
+  }
+  session(id: string): Session {
+    const session = this.readSession(id)
+    if (!session) throw new Error('Unknown session')
+    return session
+  }
+  finalAnswer(id: string): string {
+    const row = this.db.prepare("SELECT text FROM events WHERE sessionId=? AND type='agent' ORDER BY id DESC LIMIT 1").get(id)
+    return typeof row?.text === 'string' ? row.text : ''
   }
   private writeSession(s:Session){
     this.db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(s.id,JSON.stringify(this.normalizeSession(s)))

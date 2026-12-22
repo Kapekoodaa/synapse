@@ -36,7 +36,37 @@ export interface Note {
   source?: string
   done?: boolean
 }
+export interface Assignment {
+  role: string
+  brief: string
+  writable: boolean
+}
+export type WorkerDraft = Pick<Assignment, 'role' | 'brief'>
+export interface TeamMember {
+  leadId: string
+  /** Zero for the lead, followed by the workers in assignment order. */
+  index: number
+  role: string
+  brief: string
+  /** Only present on a worker with a separate Git worktree. */
+  base?: string
+  /** Set only while the initial team turn is active on the lead. */
+  phase?: 'preparing' | 'workers' | 'synthesizing'
+  /** Recover setup failures before there are worker rows. Never carries edit permission. */
+  pendingAssignments?: WorkerDraft[]
+  /** Preserve the original note selection when a follow-up changes the lead's context. */
+  initialContext?: string[]
+}
+export interface Usage {
+  /** Input includes cached tokens. Costs are included only when supplied by the provider. */
+  inputTokens: number
+  outputTokens: number
+  costUsd?: number
+  scope: 'turn' | 'thread'
+}
 export interface Session {
+  team?: TeamMember
+  usage?: Usage
   id: string
   projectId: string
   title: string
@@ -99,6 +129,7 @@ export const providers: Provider[] = ['codex','grok','opencode']
 export const names = {codex:'Codex',grok:'Grok Build',opencode:'OpenCode'}
 export const active = (s:Session) => s.status==='running' || s.status==='waiting'
 export interface Hooks {
+  usage?: (usage: Usage) => void
   changed?:(path:string)=>void
   message:(text:string)=>void
   stream:(text:string)=>void

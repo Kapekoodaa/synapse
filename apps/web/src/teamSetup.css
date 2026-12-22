@@ -1,0 +1,139 @@
+.new-thread:has(.team-setup) { padding-top:clamp(18px, 10dvh - 25px, 90px) }
+.dialog.wide:has(.team-setup) { width:min(770px,95vw) }
+.new-thread:has(.team-setup),.dialog:has(.team-setup) { scroll-padding-bottom:72px }
+.new-thread:has(.team-setup) .new-thread-inner { padding-bottom:0 }
+.team-setup {
+  border:0;
+  color:var(--text);
+  margin:24px 3px 0;
+  padding:0;
+  min-inline-size:0;
+}
+.team-setup legend { font-size:var(--type-body); font-weight:580; padding:0 }
+.assignment-heading,.assignment-title,.assignment-options,.assignment-access,.team-submit {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+.assignment-heading { margin-top:3px; justify-content:space-between }
+.assignment-heading p,.assignment-access,.team-submit {
+  margin:0;
+  color:var(--muted);
+  font-size:var(--type-control);
+  line-height:1.55;
+  text-wrap:pretty;
+}
+.assignment-heading .btn { flex:none; margin-right:-5px; font-size:var(--type-control); background:var(--hover) }
+.assignment-list {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:14px 20px;
+  list-style:none;
+  margin:14px 0 0;
+  padding:0;
+}
+.assignment-list li { min-width:0 }
+.assignment-title { margin-bottom:5px; gap:4px }
+.assignment-title > svg { margin-inline:2px; color:var(--muted) }
+.assignment-title input[type=text] {
+  flex:1;
+  width:0;
+  min-width:0;
+  height:31px;
+  padding:4px 6px;
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:7px;
+  font:inherit;
+  font-weight:560;
+  color:var(--text);
+  text-overflow:ellipsis;
+}
+.assignment-title input[type=text]:is(:hover,:focus) { background:var(--hover); border-color:var(--line) }
+.assignment-list textarea {
+  display:block;
+  width:100%;
+  resize:vertical;
+  height:84px;
+  min-height:72px;
+  max-height:40dvh;
+  font:inherit;
+  line-height:1.55;
+  font-weight:410;
+  padding:10px 12px;
+  color:var(--text);
+  background:var(--panel);
+  border:1px solid var(--line-strong);
+  border-radius:var(--radius);
+}
+.dialog .assignment-list textarea { background:var(--bg) }
+.assignment-list textarea:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+.assignment-options { margin-top:3px; flex-wrap:wrap; gap:0 6px; justify-content:space-between }
+.assignment-options label {
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  min-height:32px;
+  color:var(--muted);
+  font-size:var(--type-caption);
+  font-weight:460;
+  cursor:pointer;
+}
+.assignment-options input { margin:0; width:15px; height:15px; flex:none; accent-color:var(--accent) }
+.assignment-options label:has(:checked) { color:var(--text) }
+.assignment-access { margin-top:10px; align-items:flex-start; font-size:var(--type-caption) }
+.assignment-access svg { margin-top:2px }
+.team-submit {
+  position:sticky;
+  bottom:0;
+  z-index:1;
+  margin:15px 0 0;
+  padding:12px 3px;
+  background:var(--bg);
+  justify-content:flex-end;
+  border-top:1px solid var(--line);
+  gap:15px;
+}
+.dialog .team-submit { background:var(--panel) }
+.run-form .team-submit .primary {
+  min-height:36px;
+  padding:0 16px;
+  color:var(--bg);
+  font-weight:570;
+  flex:none;
+}
+.team-submit .primary:disabled { opacity:.62 }
+.team-live {
+  position:absolute;
+  inline-size:1px;
+  block-size:1px;
+  padding:0;
+  margin:-1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+  white-space:nowrap;
+}
+@container compose (max-width:575px) {
+  .assignment-list { grid-template-columns:minmax(0,1fr); gap:8px; margin-top:10px }
+  .assignment-heading { align-items:flex-start; flex-wrap:wrap }
+  .team-setup { margin-top:20px; position:relative }
+  .team-setup legend { margin-bottom:7px }
+  .assignment-heading .btn { position:absolute; top:-36px; right:3px }
+  .assignment-heading p { font-size:var(--type-caption) }
+  .assignment-list textarea { height:80px }
+  .team-submit { justify-content:space-between; gap:6px; font-size:var(--type-caption) }
+  .run-form .team-submit .primary { padding:0 12px }
+}
+@container compose (min-width:315px) and (max-width:410px) {
+  .compose-controls:has(.agent-option):not(:has(.run-form-send)) { flex-direction:row; align-items:center }
+}
+@media (max-width:600px) {
+  .new-thread:has(.team-setup) { padding-top:18px; padding-bottom:0 }
+  .new-thread:has(.team-setup) .new-heading { margin-bottom:13px }
+  .session-compose-card.team-recovery { flex-wrap:wrap }
+}
+@media (max-height:680px) { .new-thread:has(.team-setup) { padding-top:16px } }
+@media (forced-colors:active) {
+  .assignment-title input[type=text],.assignment-list textarea,.team-submit button { border:1px solid ButtonText }
+}

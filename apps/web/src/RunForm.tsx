@@ -1,11 +1,13 @@
 import {useEffect, useId, useLayoutEffect, type ReactNode, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref} from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import {ArrowUp, ArrowUpLeft, ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronRight, Eye, FileDiff, FileText, Folder, GitBranch, LoaderCircle, NotebookText, Paperclip, Pencil, Search, Server, ShieldCheck, Waypoints, X} from 'lucide-react'
+import {ArrowUp, ArrowUpLeft, ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronRight, Eye, FileDiff, FileText, Folder, GitBranch, LoaderCircle, NotebookText, Paperclip, Pencil, Search, Server, ShieldCheck, UsersRound, Waypoints, X} from 'lucide-react'
 import {ProviderIcon} from './icons'
-import type {Kind, Note, Project, Provider, Session} from '../../../packages/shared/src/model'
+import type {Assignment, Kind, Note, Project, Provider, Session, WorkerDraft} from '../../../packages/shared/src/model'
 import {names, providers} from '../../../packages/shared/src/model'
 import {attach, MAX_INPUT, references} from '../../../packages/shared/src/context'
 import {api, ApiError} from './api'
+import {assignmentIssue, initialWorkers, MAX_BRIEF, MAX_ROLE, MAX_TEAM_INPUT, MAX_WORKERS, MIN_WORKERS} from '../../../packages/shared/src/team'
+import {TeamSetup} from './TeamSetup'
 import './runForm.css'
 
 const MAX_PROMPT = 40000
@@ -18,6 +20,7 @@ export type RunDraft = {
   selected: string[]
   provider?: Provider
   openCodeModel: string
+  workers?: WorkerDraft[]
 }
 
 export type RunFormControl = {chooseProvider: (provider: Provider) => void; focus: () => void}
@@ -28,6 +31,7 @@ export type RunFormProps = {
   notes: Note[]
   installed: Record<Provider, boolean>
   initialProvider?: Provider
+  initialTeam?: {workers:WorkerDraft[]; model:string}
   handoffId?: string
   initialContext: string[]
   onStart: (s: Session) => void
@@ -70,7 +74,12 @@ export function parseRunDraft(raw: string | null): RunDraft | null {
     if (!value.selected.every(id => typeof id === 'string' && id.length > 0 && id.length <= 128)) return null
     if (value.provider !== undefined && !isProvider(value.provider)) return null
     if (typeof value.openCodeModel !== 'string' || value.openCodeModel.length > 128) return null
+    const workers = value.workers
+    const hasTeam = Array.isArray(workers) && workers.length >= MIN_WORKERS && workers.length <= MAX_WORKERS &&
+      workers.every(w => w && typeof w.role === 'string' && w.role.length <= MAX_ROLE &&
+        typeof w.brief === 'string' && w.brief.length <= MAX_BRIEF)
     return {
+      ...(hasTeam ? {workers: workers.map(({role, brief}) => ({role, brief}))} : {}),
       prompt: value.prompt,
       selected: [...new Set(value.selected)],
       provider: value.provider,
@@ -91,7 +100,7 @@ export function readRunDraft(projectId: string): RunDraft | null {
 
 export function writeRunDraft(projectId: string, draft: RunDraft | null) {
   try {
-    if (!draft || (!draft.prompt.trim() && draft.selected.length === 0 && !draft.openCodeModel.trim())) {
+    if (!draft || (!draft.workers && !draft.prompt.trim() && draft.selected.length === 0 && !draft.openCodeModel.trim())) {
       sessionStorage.removeItem(runDraftKey(projectId))
       return
     }
@@ -99,7 +108,8 @@ export function writeRunDraft(projectId: string, draft: RunDraft | null) {
       prompt: draft.prompt.slice(0, MAX_PROMPT),
       selected: draft.selected.slice(0, MAX_NOTES),
       provider: draft.provider,
-      openCodeModel: draft.openCodeModel.slice(0, 128)
+      openCodeModel: draft.openCodeModel.slice(0, 128),
+      workers: draft.workers?.map(({role, brief}) => ({role, brief}))
     }))
   } catch {
     /* private mode or quota */
@@ -251,7 +261,8 @@ export function RunForm({
   onSetup,
   onExploreSample,
   onDraftStart,
-  initialPrompt
+  initialPrompt,
+  initialTeam
 }: RunFormProps) {
   const remote = Boolean(project.remote)
   const available = useMemo(
@@ -281,7 +292,7 @@ export function RunForm({
     return preferred && available.includes(preferred) ? preferred : (available[0] ?? 'codex')
   })
   const current = available.includes(provider) ? provider : available[0]
-  const [openCodeModel, setOpenCodeModel] = useState(restored?.openCodeModel ?? '')
+  const [openCodeModel, setOpenCodeModel] = useState(restored?.openCodeModel ?? initialTeam?.model ?? '')
   const [prompt, setPrompt] = useState(restored?.prompt ?? initialPrompt ?? '')
   const [selected, setSelected] = useState(() =>
     initialNotes(restored?.selected ?? [], handoffId && restored ? [] : initialContext, projectNotes)
@@ -289,28 +300,38 @@ export function RunForm({
   const [kind, setKind] = useState<Kind | 'all'>('all')
   const [query, setQuery] = useState('')
   const [writeFor, setWriteFor] = useState<Provider>()
-  const writable = !!current && writeFor === current
+  const [teamMode, setTeamMode] = useState(!remote && !!(restored?.workers ?? initialTeam))
+  const [workers, setWorkers] = useState<Assignment[]>(() =>
+    (restored?.workers ?? initialTeam?.workers)?.map(w => ({...w, writable: false})) ?? initialWorkers()
+  )
+  const team = teamMode && !remote
+  const teamError = team ? assignmentIssue(workers) : ''
+  const writable = !team && !!current && writeFor === current
+  function resetPermissions() {
+    setWriteFor(undefined)
+    setWorkers(prev => prev.some(w => w.writable) ? prev.map(w => ({...w, writable: false})) : prev)
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [draftRestored, setDraftRestored] = useState(() => Boolean(restored && (restored.prompt.trim() || restored.selected.length)))
+  const [draftRestored, setDraftRestored] = useState(() => Boolean(restored && (restored.prompt.trim() || restored.selected.length || restored.workers)))
 
   const attachments = useMemo(() => projectNotes.filter(n => selected.includes(n.id)), [projectNotes, selected])
   attachmentsRef.current = attachments
   latestPrompt.current = prompt
   const context = attachments.map(n => n.id)
   const preview = useMemo(() => attach(prompt.trim(), attachments), [prompt, attachments])
-  const tooLarge = preview.length > MAX_INPUT || prompt.length > MAX_PROMPT || context.length > MAX_NOTES
+  const tooLarge = preview.length > (team ? MAX_TEAM_INPUT : MAX_INPUT) || prompt.length > MAX_PROMPT || context.length > MAX_NOTES
   const model = current === 'grok' ? 'grok-4.7' : current === 'opencode' ? openCodeModel.trim() : ''
   const location = remote ? project.remote + ':' + project.remotePath : project.root
   const visibleNotes = useMemo(() => filterContextNotes(projectNotes, query, kind), [projectNotes, query, kind])
   const canAttach = Boolean(onChooseFile) && !remote
-  const canSend = Boolean(current && prompt.trim() && !tooLarge && !busy)
+  const canSend = Boolean(current && prompt.trim() && !tooLarge && !teamError && !busy)
   const describedBy = [promptHelpId, tooLarge ? limitId : '', error ? errorId : ''].filter(Boolean).join(' ')
 
   const [menu, setMenu] = useState<Menu>()
   const branch = useBranch(project)
   const isFullPage = Boolean(ref)
-  const hasDraft = Boolean(prompt || context.length || writable || menu || openCodeModel)
+  const hasDraft = Boolean(prompt || context.length || writable || team || menu || openCodeModel)
   useEffect(() => {
     if (hasDraft) onDraftStart?.()
   }, [hasDraft, onDraftStart])
@@ -336,7 +357,7 @@ export function RunForm({
 
   function pickProvider(next: Provider) {
     if (next === 'opencode') {
-      if (current !== next) setWriteFor(undefined)
+      if (current !== next) resetPermissions()
       setProvider(next)
       requestAnimationFrame(() => document.getElementById(modelId)?.focus())
       return
@@ -346,7 +367,7 @@ export function RunForm({
 
   function chooseProvider(next: Provider) {
     if (submitting.current || !available.includes(next)) return
-    if (next !== current) setWriteFor(undefined)
+    if (next !== current) resetPermissions()
     setProvider(next)
     setMenu(undefined)
     requestAnimationFrame(() => promptRef.current?.focus())
@@ -356,7 +377,7 @@ export function RunForm({
 
   useEffect(() => {
     if (current !== provider) {
-      setWriteFor(undefined)
+      resetPermissions()
       if (current) setProvider(current)
     }
   }, [provider, current])
@@ -372,9 +393,10 @@ export function RunForm({
       prompt,
       selected,
       provider: current,
-      openCodeModel
+      openCodeModel,
+      workers: team ? workers : undefined,
     })
-  }, [draftId, prompt, selected, current, openCodeModel])
+  }, [draftId, prompt, selected, current, openCodeModel, workers, team])
 
   function toggle(id: string) {
     setSelected(prev => {
@@ -388,8 +410,10 @@ export function RunForm({
     writeRunDraft(draftId, null)
     setPrompt(initialPrompt ?? '')
     setSelected(initialNotes([], initialContext, projectNotes))
-    setOpenCodeModel('')
+    setOpenCodeModel(initialTeam?.model ?? '')
     setDraftRestored(false)
+    setTeamMode(!!initialTeam && !remote)
+    setWorkers(initialTeam?.workers.map(w => ({...w, writable: false})) ?? initialWorkers())
     setWriteFor(undefined)
     promptRef.current?.focus()
   }
@@ -406,22 +430,23 @@ export function RunForm({
   }
 
   async function start() {
-    if (submitting.current || busy || tooLarge || !current || !prompt.trim()) return
+    if (submitting.current || busy || tooLarge || teamError || !current || !prompt.trim()) return
     submitting.current = true
     setBusy(true)
     setError('')
     try {
-      const session = await api<Session>('sessions', {
+      const session = await api<Session>(team ? 'teams' : 'sessions', {
         projectId: project.id,
         context,
         expected: references(attachments),
         prompt: prompt.trim(),
         model,
         provider: current,
-        writable
+        ...(team ? {workers} : {writable})
       })
       const pending = readRunDraft(draftId)
       if (pending?.prompt === prompt && pending.provider === current &&
+          JSON.stringify(pending.workers) === JSON.stringify(team ? workers.map(({role, brief}) => ({role, brief})) : undefined) &&
           pending.openCodeModel === openCodeModel && JSON.stringify(pending.selected) === JSON.stringify(selected)) {
         writeRunDraft(draftId, null)
       }
@@ -460,9 +485,9 @@ export function RunForm({
     <form className="run-form" onSubmit={onSubmit} onKeyDown={onSendKey} aria-busy={busy}>
       {draftRestored && (
         <div className="run-form-draft">
-          <span>{handoffId ? 'Unsent handoff restored' : 'Draft restored'}</span>
+          <span>{initialTeam ? 'Team draft restored' : handoffId ? 'Unsent handoff restored' : 'Draft restored'}</span>
           <button type="button" className="run-form-discard" disabled={busy} onClick={discardDraft}>
-            {handoffId ? 'Reset handoff' : 'Discard draft'}
+            {initialTeam ? 'Reset team' : handoffId ? 'Reset handoff' : 'Discard draft'}
           </button>
         </div>
       )}
@@ -490,7 +515,7 @@ export function RunForm({
           required
           disabled={busy}
           autoFocus={isFullPage}
-          placeholder="Ask about code or request edits…"
+          placeholder={team ? "What should the team work on?" : "Ask about code or request edits…"}
           aria-describedby={describedBy}
           aria-invalid={tooLarge || undefined}
         />
@@ -567,7 +592,7 @@ export function RunForm({
                   <Popover.Close type="button" className="btn sm">Done</Popover.Close>
                 </div>
               </Option>
-              <Option label={'Permissions · '+accessLabel} className={'access-option'+(writable?' write':'')} align="end"
+              {!team && <Option label={'Permissions · '+accessLabel} className={'access-option'+(writable?' write':'')} align="end"
                 disabled={busy} shown={menu === 'access'} onShow={openMenu('access')}
                 trigger={<>{writable ? <Pencil size={15} aria-hidden/> : <ShieldCheck size={16} aria-hidden/>}
                   <span>{accessLabel}</span><ChevronDown size={13} aria-hidden/></>}>
@@ -584,12 +609,12 @@ export function RunForm({
                     {write===writable && <Check size={16} aria-hidden/>}
                   </button>)}
                 </div>
-              </Option>
+              </Option>}
             </>}
-            <button type="submit" className="run-form-send" disabled={!canSend} aria-label={busy?'Starting…':'Run'}
+            {!team && <button type="submit" className="run-form-send" disabled={!canSend} aria-label={busy?'Starting…':'Run'}
               title="Run agent (Ctrl+Enter)" aria-keyshortcuts="Control+Enter Meta+Enter">
               {busy ? <LoaderCircle size={18} aria-hidden/> : <ArrowUp size={19} strokeWidth={2.25} aria-hidden/>}
-            </button>
+            </button>}
           </div>
         </div>
       </div>
@@ -606,13 +631,24 @@ export function RunForm({
             {branch && <p><GitBranch size={14} aria-hidden/>{branch}</p>}
           </div>
         </Option>
+        {current && !remote && <button type="button" className="compose-option team-option"
+          aria-pressed={team} aria-label="Team" disabled={busy}
+          title={team ? 'Switch to a single agent' : 'Assign parallel workers and a lead'}
+          onClick={() => {
+            resetPermissions()
+            setTeamMode(!team)
+            setMenu(undefined)
+            setError('')
+          }}>
+          <UsersRound size={15} aria-hidden/><span>Team</span>
+        </button>}
         <span className="spacer"/>
         {prompt.length >= MAX_PROMPT*.8 && <span className="run-form-count">{prompt.length.toLocaleString()} / {MAX_PROMPT.toLocaleString()}</span>}
-        <Option label="Full prompt preview" className="preview-option" align="end" disabled={busy}
+        <Option label={team ? "Shared prompt preview" : "Full prompt preview"} className="preview-option" align="end" disabled={busy}
           shown={menu === 'preview'} onShow={openMenu('preview')}
           trigger={<><Eye size={15} aria-hidden/><span>Preview</span></>}>
           <div className="composer-popover-head">
-            <strong>Full prompt preview</strong>
+            <strong>{team ? 'Shared prompt preview' : 'Full prompt preview'}</strong>
             <small>{preview.length.toLocaleString()} characters</small>
             <Popover.Close type="button" className="icon" aria-label="Close preview"><X size={15}/></Popover.Close>
           </div>
@@ -620,16 +656,26 @@ export function RunForm({
         </Option>
         <span className="run-form-hint" id={promptHelpId}><kbd>Ctrl</kbd><kbd>Enter</kbd> to run</span>
       </div>
+      {team && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} disabled={busy}/>}
+      {teamError && <p className="run-form-error" role="alert">{teamError}</p>}
       {writable && current && <p className="compose-warning" role="status">{names[current]} can request edits in this project.</p>}
       {!current && <div className="agent-unavailable">
         <span>No coding agent detected. You can still prepare a draft.</span>
         <button type="button" className="btn sm" onClick={onSetup}>Set up agents</button>
       </div>}
       {tooLarge && <p className="run-form-error" id={limitId} role="alert">
-        Use up to 40,000 prompt characters, 50 notes and 80,000 characters in total.
+        Use up to 40,000 prompt characters, 50 notes and {team ? '60,000' : '80,000'} characters in total.
       </p>}
       {error && <p className="run-form-error" id={errorId} role="alert">{error}</p>}
-      {isFullPage && !prompt.trim() && context.length===0 && (current || onExploreSample) && (
+      {team && current && <div className="team-submit">
+        <span>Up to {workers.length + 1} {names[current]} turns</span>
+        <button type="submit" className="btn primary" disabled={!canSend} aria-label={busy?'Starting…':'Run team'}
+          title="Run team (Ctrl+Enter)" aria-keyshortcuts="Control+Enter Meta+Enter">
+          {busy ? <LoaderCircle size={16} aria-hidden/> : <ArrowUp size={16} strokeWidth={2.2} aria-hidden/>}
+          {busy ? 'Starting…' : 'Run team'}
+        </button>
+      </div>}
+      {isFullPage && !team && !prompt.trim() && context.length===0 && (current || onExploreSample) && (
         <div className="composer-suggestions" role="group" aria-label="Prompt starters">
           {onExploreSample ? (
             <button type="button" disabled={busy} onClick={onExploreSample}><Waypoints size={17} aria-hidden/>Explore sample map<ArrowUpRight size={16} aria-hidden/></button>

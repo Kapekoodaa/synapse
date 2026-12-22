@@ -1,8 +1,9 @@
 import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
-import {ChevronDown, ChevronLeft, ChevronRight, FileCode2, FolderGit2, GitBranch, RefreshCw} from 'lucide-react'
+import {Check, Copy, ChevronDown, ChevronLeft, ChevronRight, FileCode2, FolderGit2, GitBranch, RefreshCw} from 'lucide-react'
 import type {Project, Session} from '../../../packages/shared/src/model'
 import type {GitFile, GitInfo} from '../../server/src/git'
 import {api, ApiError} from './api'
+import {copyPlainText} from './clipboard'
 import {
   canInspectTrackedFile,
   changeStats,
@@ -14,6 +15,8 @@ import {
 } from './changeStats'
 import {diffChunks} from './diffChunks'
 import {Counts, DiffView} from './DiffView'
+
+type ApplyInfo = {applyRevision?: string | null; applyMessage?: string; inProject?: boolean}
 
 function observedFiles(session: Session) {
   return session.changedFiles ?? []
@@ -28,15 +31,23 @@ export function Changes({
   onError,
   focusPath,
   sessions,
+  worker,
+  projectBusy = false,
+  onProjectChanges,
   onInspectFile,
 }: {
   project: Project
   onError: (message: string) => void
   focusPath?: string
   sessions?: Session[]
+  worker?: Session
+  projectBusy?: boolean
+  onProjectChanges?: () => void
   onInspectFile?: (path: string) => void
 }) {
   const [git, setGit] = useState<GitInfo | null>(null)
+  const [review, setReview] = useState<ApplyInfo>({})
+  const [applying, setApplying] = useState(false)
   const [ready, setReady] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -49,9 +60,11 @@ export function Changes({
     let live = true
     setLoading(true)
     setError('')
-    api<{git: GitInfo | null}>('git/' + project.id).then(data => {
+    const path = worker ? 'sessions/' + worker.id + '/changes' : 'git/' + project.id
+    api<{git: GitInfo | null} & ApplyInfo>(path).then(({git, ...review}) => {
       if (!live) return
-      setGit(data.git)
+      setReview(review)
+      setGit(git)
       setReady(true)
       setLoading(false)
     }).catch(err => {
@@ -63,14 +76,14 @@ export function Changes({
       setLoading(false)
     })
     return () => { live = false }
-  }, [project.id, tick, onError])
+  }, [project.id, worker?.id, worker?.updated, tick, onError])
 
   const parsed = useMemo(() => git ? diffChunks(git.diff) : null, [git])
   const selected = picked
   const reports = useMemo(() => {
     const map = new Map<string, string[]>()
     for (const session of sessions ?? []) {
-      if (session.projectId !== project.id) continue
+      if (session.projectId !== project.id || session.team?.base) continue
       for (const path of observedFiles(session)) {
         const titles = map.get(path) ?? []
         if (!titles.includes(session.title)) titles.push(session.title)
@@ -90,8 +103,9 @@ export function Changes({
     return map
   }, [parsed])
   const selectedFile = git?.files.find(file => file.path === selected)
-  const untracked = !!selectedFile && isUntrackedStatus(selectedFile.status)
   const piece = parsed && selected ? parsed.get(selected) : undefined
+  const untracked = !!selectedFile && isUntrackedStatus(selectedFile.status) && !(worker && piece)
+  const allLabel = worker ? 'All worker changes' : 'All local changes'
   const shown = piece ?? git?.diff ?? ''
   const selectedStats = selected && piece ? statsByPath.get(selected) : (shown ? changeStats(shown) : null)
   const navPaths = useMemo(() => {
@@ -174,7 +188,7 @@ export function Changes({
   const firstLoad = loading && !ready
 
   return (
-    <section className="changes" aria-labelledby="changes-title" onKeyDown={onPaneKey}>
+    <section className={worker ? 'changes worker-changes' : 'changes'} aria-labelledby="changes-title" onKeyDown={onPaneKey}>
       <div className="changes-head">
         <h2 id="changes-title">Changes</h2>
         {git ? (
@@ -192,7 +206,7 @@ export function Changes({
           type="button"
           title="Refresh"
           aria-label="Refresh"
-          disabled={loading}
+          disabled={loading || applying}
           onClick={refresh}
         >
           <RefreshCw size={14} aria-hidden="true" />
@@ -200,14 +214,15 @@ export function Changes({
         </button>
       </div>
       <details className="changes-root">
-        <summary title={project.root}>
+        <summary title={worker?.location ?? project.root}>
           <FolderGit2 size={14} aria-hidden="true" />
           <span>{project.name}</span>
-          <span>{git ? 'Local repository' : 'Local folder'}</span>
+          <span>{worker ? 'Separate worktree' : git ? 'Local repository' : 'Local folder'}</span>
           <ChevronDown size={13} aria-hidden="true" />
         </summary>
-        <code>{project.root}</code>
-        <p>Untracked files are listed by name only. File preview reads the Git index and excludes unstaged edits.</p>
+        <code>{worker?.location ?? project.root}</code>
+        {worker ? <p>Compared with commit {worker.team?.base?.slice(0, 10)}. The worktree remains here after you apply a patch.</p> :
+          <p>Untracked files are listed by name only. File preview reads the Git index and excludes unstaged edits.</p>}
         {project.remote && <p>Remote changes and other checkouts are excluded.</p>}
       </details>
       {firstLoad ? <p className="changes-status" role="status">Loading git status…</p> : null}
@@ -218,8 +233,8 @@ export function Changes({
       ) : null}
       {!loading && !error && ready && !git ? <div className="changes-empty empty">This folder is not a Git repository, or Git is unavailable.</div> : null}
       {git && !error && !firstLoad ? (
-        !git.files.length && !git.diff && !observed.length ? (
-          <div className="changes-empty empty">Working tree clean.</div>
+        !git.files.length && !git.diff && !observed.length && !git.truncated ? (
+          <div className="changes-empty empty">{worker ? 'No changes from the base commit.' : 'Working tree clean.'}</div>
         ) : (
           <>
             <div className="changes-body">
@@ -232,11 +247,11 @@ export function Changes({
                     file={file}
                     reportedBy={reports.get(file.path)}
                     selected={selected === file.path}
-                    stats={isUntrackedStatus(file.status) ? null : statsByPath.get(file.path)}
+                    stats={!worker && isUntrackedStatus(file.status) ? null : statsByPath.get(file.path)}
                     onPick={pick}
                     onKeyDown={onFileKey}
                   />
-                )) : <p className="changes-note">Working tree clean.</p>}
+                )) : <p className="changes-note">{git.truncated ? 'File list incomplete.' : 'Working tree clean.'}</p>}
                 {observed.length > 0 ? (
                   <>
                     <h3 className="changes-group">Other files from sessions <span>{observed.length}</span></h3>
@@ -269,7 +284,7 @@ export function Changes({
                         {pathDetail && <span className="changes-path-detail muted" title={pathDetail}>{pathDetail}</span>}
                       </>
                     ) : (
-                      <strong>All local changes</strong>
+                      <strong>{allLabel}</strong>
                     )}
                     <Counts stats={untracked ? null : selectedStats} />
                   </div>
@@ -296,22 +311,104 @@ export function Changes({
                     ) : null}
                   </div>
                 </div>
-                {untracked ? <p className="changes-banner">Only the name of this untracked file is available. Stage it in Git to review its contents.</p> : null}
-                {selected && !untracked && parsed === null ? <p className="changes-banner">Could not split the diff by path, including quoted Unicode names. Showing all local changes.</p> : null}
-                {selected && !untracked && parsed && !piece ? <p className="changes-banner">No path-specific diff for {selected}. Showing all local changes.</p> : null}
+                {untracked ? <p className="changes-banner">{worker ? 'This file is excluded from the preview. Copy the worktree path to inspect it locally.' : 'Only the name of this untracked file is available. Stage it in Git to review its contents.'}</p> : null}
+                {selected && !untracked && parsed === null ? <p className="changes-banner">Could not split the diff by path, including quoted Unicode names. Showing {allLabel.toLowerCase()}.</p> : null}
+                {selected && !untracked && parsed && !piece ? <p className="changes-banner">No path-specific diff for {selected}. Showing {allLabel.toLowerCase()}.</p> : null}
                 {!untracked && shown ? (
-                  <DiffView key={selected} diff={shown} compact={!!piece} label={selected && piece ? `Diff for ${selected}` : 'All local changes'} />
+                  <DiffView key={selected} diff={shown} compact={!!piece} label={selected && piece ? `Diff for ${selected}` : allLabel} />
                 ) : !untracked ? (
-                  <p className="changes-note">No tracked changes to display. Untracked files are listed by name only.</p>
+                  <p className="changes-note">{worker ? 'No text preview available.' : 'No tracked changes to display. Untracked files are listed by name only.'}</p>
                 ) : null}
-                {git.truncated ? <p className="changes-banner" role="status">Git output was truncated.</p> : null}
+                {git.truncated ? <p className="changes-banner" role="status">{worker ? 'Partial preview. Large, binary or unsupported files may be omitted.' : 'Git output was truncated.'}</p> : null}
               </div>
             </div>
+            {worker && <WorkerPatch key={worker.id + review.applyRevision} session={worker} project={project} git={git}
+              review={review} projectBusy={projectBusy}
+              loading={loading} applying={applying} setApplying={setApplying} onProjectChanges={onProjectChanges}/>}
           </>
         )
       ) : null}
     </section>
   )
+}
+
+function WorkerPatch({session, project, git, review, projectBusy, loading, applying, setApplying, onProjectChanges}: {
+  session: Session
+  project: Project
+  git: GitInfo
+  review: ApplyInfo
+  projectBusy: boolean
+  loading: boolean
+  applying: boolean
+  setApplying: (busy: boolean) => void
+  onProjectChanges?: () => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [done, setDone] = useState(false)
+  const [copied, setCopied] = useState('')
+  const [error, setError] = useState('')
+  const {applyRevision: revision, applyMessage, inProject} = review
+  const action = useRef<HTMLButtonElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const wasConfirming = useRef(false)
+  useEffect(() => {
+    if (confirm) cancel.current?.focus()
+    else if (wasConfirming.current) action.current?.focus()
+    wasConfirming.current = confirm
+  }, [confirm])
+  const count = git.files.length + (git.files.length === 1 ? ' file' : ' files')
+
+  async function copy(value: string, label: string) {
+    setError('')
+    if (await copyPlainText(value)) setCopied(label)
+    else setError('Could not access the clipboard.')
+  }
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(''), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  async function apply() {
+    if (applying || !revision || loading || projectBusy) return
+    setApplying(true)
+    setError('')
+    try {
+      await api('sessions/' + session.id + '/apply', {revision})
+      setDone(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not apply this patch.')
+    } finally {
+      setApplying(false)
+      setConfirm(false)
+    }
+  }
+
+  return <div className="worker-patch">
+    {error && <div role="alert" className="error">{error}</div>}
+    {done || inProject ? <>
+      <span role="status"><Check size={15} aria-hidden/>{done ? 'Applied ' + count + ' to ' + project.name + ' · Unstaged' : applyMessage}</span>
+      {onProjectChanges && <button ref={action} className="btn sm" onClick={onProjectChanges}>Review project</button>}
+    </> : confirm ? <>
+      <span>{projectBusy ? 'Wait for project sessions to finish.' :
+        'Apply ' + count + ' to ' + project.name + '? Changes stay unstaged and use the project’s Git line endings.'}</span>
+      <button ref={cancel} className="btn ghost sm" onClick={() => setConfirm(false)} disabled={applying}>Cancel</button>
+      <button className="btn primary sm" disabled={loading || applying || projectBusy} onClick={() => void apply()}>
+        {applying ? 'Applying…' : 'Apply to project'}
+      </button>
+    </> : <>
+      <button className="btn ghost sm" onClick={() => void copy(session.location, 'path')}>
+        <Copy size={14} aria-hidden/>{copied === 'path' ? 'Path copied' : 'Copy path'}
+      </button>
+      {git.diff && !git.truncated && <button className="btn ghost sm" disabled={loading} onClick={() => void copy(git.diff, 'patch')}>
+        <Copy size={14} aria-hidden/>{copied === 'patch' ? 'Patch copied' : 'Copy patch'}
+      </button>}
+      {revision && projectBusy && <span>Wait for project sessions to finish before applying.</span>}
+      {revision ? <button ref={action} className="btn primary sm" disabled={loading || projectBusy} onClick={() => {setError(''); setConfirm(true)}}>
+        Apply {count}
+      </button> : <span>{applyMessage || 'Review in Git to bring these changes into the project.'}</span>}
+    </>}
+  </div>
 }
 
 function FileButton({

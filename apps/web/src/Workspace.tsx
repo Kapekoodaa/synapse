@@ -1,5 +1,5 @@
 import {useMemo,useState, type FormEvent} from 'react'
-import {Archive, ArchiveRestore, Brain, CheckSquare, ChevronRight, FileCode2, FlaskConical, ArrowUpRight, CodeXml, Ellipsis, FileDiff, FileText, GitBranch, Link2, Network, PanelRightClose, Pin, Repeat2, Search, X} from 'lucide-react'
+import {Archive, ArchiveRestore, Brain, CheckSquare, ChevronRight, FileCode2, FlaskConical, ArrowUpRight, CodeXml, Ellipsis, FileDiff, FileText, GitBranch, Link2, Network, PanelRightClose, Pin, Repeat2, Search, UsersRound, X} from 'lucide-react'
 import {active,names,type Note,type Session} from '../../../packages/shared/src/model'
 import {ProviderIcon,StatusIcon} from './icons'
 import {fileLeaf,recentGroups} from './sessionWorkspace'
@@ -17,7 +17,14 @@ function sessionSummary(session: Session) {
 export function RecentSessions({sessions,currentId,mappedId,onOpen,onManage}:SelectSession & {
   sessions:Session[]; currentId:string; mappedId?:string
 }){
-  const groups=useMemo(()=>recentGroups(sessions),[sessions])
+  const groups=useMemo(()=>{
+    const leads = new Map(sessions.filter(s => s.team?.index === 0 && !s.archived).map(s => [s.id,s]))
+    return recentGroups(sessions.filter(s => {
+      if (!s.team?.index || s.pinned || s.status === 'waiting' || s.id === currentId || s.id === mappedId) return true
+      const lead = leads.get(s.team.leadId)
+      return !lead || (active(s) && !lead.team?.phase)
+    }))
+  },[sessions,currentId,mappedId])
   if(!groups.length)return null
   return <nav className="recent-sessions" aria-label="Project conversations">
     {groups.map(group=><div key={group.label}>
@@ -28,7 +35,8 @@ export function RecentSessions({sessions,currentId,mappedId,onOpen,onManage}:Sel
         return <div className={'recent-item'+(current?' selected':mappedId===s.id?' mapped':'')} key={s.id}>
           <button type="button" className="recent-open" aria-current={current?'page':undefined}
             title={title} aria-label={title} onClick={()=>onOpen(s.id)}>
-            {s.status==='complete'?<ProviderIcon provider={s.provider} size={15}/>:<StatusIcon status={s.status}/>}
+            {s.status==='complete' ? s.team?.index === 0 ? <UsersRound size={15} aria-label="Team"/> : <ProviderIcon provider={s.provider} size={15}/> : <StatusIcon status={s.status}/>}
+            {s.team?.index === 0 && <span className="team-live">Team</span>}
             <span className="recent-copy">{s.title}</span>
           </button>
           <ManageButton session={s} onManage={onManage}/>
@@ -50,7 +58,7 @@ export function SessionIndex({sessions,streams,onOpen,onManage,onLink}:SelectSes
   const rows=useMemo(()=>{
     const q=query.trim().toLowerCase()
     return sessions.filter(s=>!active(s)&&!!s.archived===archived&&
-      (!q||[s.title,names[s.provider],s.status,...(s.changedFiles??[])].some(label=>label.toLowerCase().includes(q))))
+      (!q||[s.title,names[s.provider],s.status,s.team?.role ?? '',s.team?.brief ?? '',...(s.changedFiles??[])].some(label=>label.toLowerCase().includes(q))))
       .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||b.updated-a.updated)
   },[sessions,archived,query])
   const live=sessions.some(active)
@@ -69,7 +77,7 @@ export function SessionIndex({sessions,streams,onOpen,onManage,onLink}:SelectSes
       {rows.length===0&&<div className="empty">{query?'No matching sessions':archived?'No archived sessions':'No earlier sessions'}</div>}
       {rows.map(s=><div key={s.id} className="history-item">
         <button className="list-row" onClick={()=>onOpen(s.id)}>
-          <ProviderIcon provider={s.provider}/><span className="history-name">{s.title}</span>
+          {s.team?.index === 0 ? <UsersRound size={16} aria-label="Team"/> : <ProviderIcon provider={s.provider}/>}<span className="history-name">{s.title}</span>
           {s.pinned&&<Pin size={13} aria-label="Pinned"/>}
           <span className="spacer"/><span className="muted history-provider">{names[s.provider]}</span>
           <span className={'session-state '+s.status}>{s.status}</span>
@@ -115,22 +123,34 @@ export function ManageSession({session,onSaved}:{session:Session;onSaved:(s:Sess
 }
 
 type WorkspaceProps={
-  session:Session; notes:Note[];onOpen:(id:string)=>void;onFile:(path?:string)=>void;onMap:()=>void;onProvider:()=>void
+  session:Session; peers?:Session[]; onReview?:(id:string)=>void; notes:Note[];onOpen:(id:string)=>void;onFile:(path?:string)=>void;onMap:()=>void;onProvider:()=>void
   onManage:(session:Session)=>void;onClose:()=>void;onHandoff:()=>void;canHandoff:boolean;onBrowse?:()=>void
 }
-export function SessionWorkspace({session,notes,onOpen,onFile,onMap,onProvider,onManage,onClose,onHandoff,canHandoff,onBrowse}:WorkspaceProps){
+export function SessionWorkspace({session,peers=[],onReview,notes,onOpen,onFile,onMap,onProvider,onManage,onClose,onHandoff,canHandoff,onBrowse}:WorkspaceProps){
   const related=useMemo(()=>{
     const attachments=new Set(session.context)
     return notes.filter(n=>attachments.has(n.id)||n.source===session.id)
   },[session,notes])
   const files=session.changedFiles??[]
+  const worktrees=peers.filter(s=>s.team?.base)
   return <aside className="session-workspace scroll" aria-label="Session workspace">
     <header className="row"><GitBranch size={16}/><h2>Workspace</h2><span className="spacer"/>
       <ManageButton session={session} onManage={onManage}/>
       <button type="button" className="icon" aria-label="Close workspace panel" onClick={onClose}><PanelRightClose size={16}/></button>
     </header>
-    <section>
-      <div className="row"><h3>Reported edits</h3><span className="rail-count">{files.length}</span>
+    {session.team?.index === 0 && onReview ? <section>
+      <div className="row"><h3>Worktrees</h3><span className="rail-count">{worktrees.length}</span></div>
+      {worktrees.length ? worktrees.map(s=>
+        <button type="button" className="related-path file" key={s.id}
+          onClick={() => active(s) ? onOpen(s.id) : onReview(s.id)}>
+          <GitBranch size={16}/><span>{s.team?.role}
+            <small>{active(s) ? 'Open worker' : 'Review changes'} · {s.team?.base?.slice(0,8)}</small></span>
+          <ChevronRight size={14}/>
+        </button>
+      ) : <p>{session.team.phase === 'preparing' ? 'Preparing assignments…' : 'No separate worktrees in this team.'}</p>}
+      <button className="rail-action" onClick={()=>onFile()}><FileDiff size={15}/>Project changes<ArrowUpRight size={14}/></button>
+    </section> : <section>
+      <div className="row"><h3>{session.team?.base ? 'Worktree files' : 'Reported edits'}</h3><span className="rail-count">{files.length}</span>
         <span className="spacer"/>
         {onBrowse && <button className="icon" title="Browse source" aria-label="Browse source" onClick={onBrowse}><CodeXml size={16}/></button>}
       </div>
@@ -142,8 +162,8 @@ export function SessionWorkspace({session,notes,onOpen,onFile,onMap,onProvider,o
           <ChevronRight size={14}/>
         </button>
       }) : <p>No file edits reported by this session.</p>}
-      <button className="rail-action" onClick={()=>onFile()}><FileDiff size={15}/>Review changes<ArrowUpRight size={14}/></button>
-    </section>
+      <button className="rail-action" disabled={!!session.team?.base && active(session)} onClick={()=>onFile()}><FileDiff size={15}/>{session.team?.base ? 'Review worktree' : 'Review changes'}<ArrowUpRight size={14}/></button>
+    </section>}
     <section>
       <div className="row"><h3>Linked notes</h3><span className="rail-count">{related.length}</span></div>
       {related.length ? related.map(note=>{
@@ -158,7 +178,7 @@ export function SessionWorkspace({session,notes,onOpen,onFile,onMap,onProvider,o
       <button className="context-map" type="button" onClick={onMap} aria-label="Connections · Show this session on the project map">
         <span className="row"><Network size={15}/>Connections<span className="spacer"/><ArrowUpRight size={14}/></span>
       </button>
-      <SessionMap session={session} notes={related} onOpen={onOpen} onFile={onFile} onMap={onMap} onProvider={onProvider}/>
+      <SessionMap session={session} peers={peers} notes={related} onOpen={onOpen} onFile={onFile} onMap={onMap} onProvider={onProvider}/>
     </section>
     <section className="handoff-section">
       <button className="rail-action" onClick={onHandoff} disabled={!canHandoff}
@@ -168,7 +188,7 @@ export function SessionWorkspace({session,notes,onOpen,onFile,onMap,onProvider,o
   </aside>
 }
 
-function SessionMap({session,notes,onOpen,onFile,onMap,onProvider}: Pick<WorkspaceProps, 'session'|'notes'|'onOpen'|'onFile'|'onMap'|'onProvider'>) {
+function SessionMap({session,peers=[],notes,onOpen,onFile,onMap,onProvider}: Pick<WorkspaceProps, 'session'|'peers'|'notes'|'onOpen'|'onFile'|'onMap'|'onProvider'>) {
   const sources = (session.changedFiles ?? []).slice(0,3).map(path=>({
     label:fileLeaf(path),kind:'source',title:path,open:()=>onFile(path)
   }))
@@ -178,7 +198,10 @@ function SessionMap({session,notes,onOpen,onFile,onMap,onProvider}: Pick<Workspa
   const agent = {
     label:names[session.provider],kind:'agent',title:'Show '+names[session.provider]+' on the map',open:onProvider
   }
-  const neighbors=[agent,...links.slice(0,1),...sources,...links.slice(1)].slice(0,4)
+  const related = peers.filter(s => !session.team?.index || s.id === session.team.leadId).map(s=>({
+    label:s.team?.role ?? s.title,kind:'team',title:s.title,open:()=>onOpen(s.id)
+  }))
+  const neighbors=[...related,agent,...links.slice(0,1),...sources,...links.slice(1)].slice(0,4)
   const points=[[24,18],[76,18],[24,82],[76,82]]
   if(neighbors.length===1)points[0][0]=50
   if(neighbors.length===3)points[2][0]=50
@@ -190,7 +213,7 @@ function SessionMap({session,notes,onOpen,onFile,onMap,onProvider}: Pick<Workspa
           fill="none" stroke={node.kind==='agent'?'#998cab':'#778983'} strokeWidth={1.25}/>
       })}
     </svg>
-    <button className="link-point center" title={'Show on map · '+session.title} onClick={onMap}>{session.title}</button>
+    <button className="link-point center" title={'Show on map · '+session.title} onClick={onMap}>{session.team?.role ?? session.title}</button>
     {neighbors.map((node,index)=><button type="button" key={node.kind+node.title}
       className={'link-point '+node.kind} title={node.title} onClick={node.open}
       style={{left:points[index][0]+'%', top:points[index][1]+'%'}}>{node.label}</button>)}

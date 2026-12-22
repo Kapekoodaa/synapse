@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { runCli } from './cli'
+import { collectTeam, prepareTeam, type TeamRequest } from './teams'
+import { teamFileNames } from './teamReview'
+import { verifyTeamWorktree } from './teamWorktrees'
 import { runCodex } from './codex'
 import type { Store } from './store'
 import { active } from '../../../packages/shared/src/model'
@@ -51,6 +54,36 @@ export class Runs {
     return session
   }
 
+  startTeam(input: TeamRequest): Session {
+    const {projectId, prompt, context, expected} = input
+    const project = this.store.project(projectId)
+    const notes = this.prepare(projectId, prompt, context, expected)
+    const plan = prepareTeam(input, project, notes)
+    const {lead} = plan
+    this.save(lead)
+    this.open(lead, prompt, notes, async slot => {
+      const summary = await collectTeam(plan, {
+        signal: slot.abort.signal,
+        store: this.store,
+        start: (worker, instruction) => {
+          this.save(worker)
+          this.begin(worker, prompt, notes, instruction)
+          return this.live.get(worker.id)!.done
+        },
+        stop: id => this.stop(id),
+        save: session => this.save(session),
+        info: text => this.log(lead.id, 'info', text),
+      })
+      slot.abort.signal.throwIfAborted()
+      if (summary === null) {
+        this.save({...this.store.session(lead.id), status: 'stopped'})
+        return
+      }
+      await this.execute(lead, summary, slot)
+    })
+    return lead
+  }
+
   link(projectId: string, provider: LinkProvider, thread: SavedThread, model: string): Session {
     const project = this.store.project(projectId)
     const location = project.remote ? project.remote + ':' + project.remotePath : project.root
@@ -72,14 +105,19 @@ export class Runs {
   }
 
   turn(id: string, prompt: string, context: string[], expected?: Reference[]): Session {
-    const session = this.session(id)
+    const session = this.store.session(id)
     const live = this.live.get(id)
     if ((live && !live.closed) || active(session)) throw new Error('This session already has a turn in progress.')
+    if (session.team && session.team.index > 0 && this.store.session(session.team.leadId).team?.phase) {
+      throw new Error('Wait for the team to finish before continuing this worker.')
+    }
     if (!session.externalId) throw new Error('This run has no provider session ID. Start a new run instead.')
     const project=this.store.project(session.projectId)
     const location=session.provider==='opencode' && project.remote ? project.remote+':'+project.remotePath : project.root
-    if(location!==session.location)throw new Error('This session belongs to another workspace location.')
+    if (!session.team?.base && location !== session.location)throw new Error('This session belongs to another workspace location.')
     const notes = this.prepare(session.projectId, prompt, context, expected)
+    delete session.usage
+    if (session.team?.index === 0) session.team.initialContext ??= session.context
     session.context = [...context]
     session.status = 'running'
     this.save(session)
@@ -105,7 +143,7 @@ export class Runs {
     const wait = this.pending.get(id)
     if (!wait || wait.entryId !== entryId) return
     this.pending.delete(id)
-    const session = this.session(id)
+    const session = this.store.session(id)
     if (session.status === 'waiting') {
       session.status = 'running'
       this.save(session)
@@ -134,27 +172,30 @@ export class Runs {
     return notes
   }
 
-  private begin(session: Session, prompt: string, notes: Note[]): void {
+  private begin(session: Session, prompt: string, notes: Note[], prepared?: string): void {
+    this.open(session, prompt, notes, slot => this.execute(session, prepared ?? attach(prompt, notes), slot))
+  }
+
+  private open(session: Session, prompt: string, notes: Note[], task: (slot: Live) => Promise<void>): void {
     try {
-      this.launch(session, prompt, notes)
+      this.log(session.id, 'user', prompt)
+      if (notes.length) this.log(session.id, 'info', notes.map(note => `${note.path} @ ${note.revision}`).join('\n'))
+      const slot: Live = {abort: new AbortController(), done: Promise.resolve()}
+      this.live.set(session.id, slot)
+      slot.done = task(slot).catch(error => {
+        this.settleActive(session.id, slot.abort, error)
+      }).finally(() => {
+        this.release(session.id, slot)
+      })
     } catch (error) {
-      if (!this.live.has(session.id)) this.settleActive(session.id, undefined, error)
+      this.settleActive(session.id, undefined, error)
       throw error
     }
   }
 
-  private launch(session: Session, prompt: string, notes: Note[]): void {
-    this.log(session.id, 'user', prompt)
-    if (notes.length) this.log(session.id, 'info', notes.map(note => `${note.path} @ ${note.revision}`).join('\n'))
-    const abort = new AbortController()
-    const slot: Live = { abort, done: Promise.resolve() }
-    slot.timeout = setTimeout(() => abort.abort(), TIMEOUT)
-    this.live.set(session.id, slot)
-    slot.done = this.run(session, attach(prompt, notes), abort).catch(error => {
-      this.settleActive(session.id, abort, error)
-    }).finally(() => {
-      this.release(session.id, slot)
-    })
+  private async execute(session: Session, prompt: string, slot: Live) {
+    slot.timeout = setTimeout(() => slot.abort.abort(), TIMEOUT)
+    await this.run(session, prompt, slot.abort)
   }
 
   private release(id: string, slot: Live): void {
@@ -175,18 +216,34 @@ export class Runs {
 
   private async run(session: Session, prompt: string, abort: AbortController): Promise<void> {
     let failed = false
+    let answered = false
     let disconnected = false
     let drop: (() => void) | undefined
     try {
-      const project = this.store.project(session.projectId)
+      const source = this.store.project(session.projectId)
+      let project = source
+      if (session.team && session.writable) {
+        const {base, index} = session.team
+        if (!base || index === 0 || project.remote) throw new Error('This worker has no verified worktree.')
+        const {checkout: root} = await verifyTeamWorktree(this.store.folder, project.root, session.id, base, abort.signal)
+        if (root !== session.location) throw new Error('The worker’s checkout changed. Verify its location.')
+        project = {...project, root}
+      }
+      abort.signal.throwIfAborted()
       drop = () => this.dropStream(session.id, abort)
       abort.signal.addEventListener('abort', drop, { once: true })
       const hooks: Hooks = {
+        usage: usage => {
+          if (!this.owned(session.id, abort)) return
+          const current = this.store.session(session.id)
+          current.usage = session.usage = usage
+          this.save(current)
+        },
         changed: path => {
           if (!this.owned(session.id, abort)) return
           const local=relativeChangedPath(project.root,path)
           if (!local)return
-          const current=this.session(session.id)
+          const current=this.store.session(session.id)
           const paths=current.changedFiles??[]
           if(paths.length>=300 || paths.includes(local))return
           current.changedFiles=session.changedFiles=[...paths,local]
@@ -195,6 +252,7 @@ export class Runs {
         message: text => {
           if (!this.owned(session.id, abort)) return
           this.flushStream(session.id, abort)
+          if (text.trim()) answered = true
           this.log(session.id, 'agent', text)
         },
         stream: text => { if (this.owned(session.id, abort)) this.queueStream(session.id, text, abort) },
@@ -206,7 +264,7 @@ export class Runs {
         identify: externalId => {
           const slot = this.live.get(session.id)
           if (!slot || slot.abort !== abort || slot.closed) return
-          const current = this.session(session.id)
+          const current = this.store.session(session.id)
           if ((current.externalId && current.externalId !== externalId) || (session.externalId && session.externalId !== externalId)) {
             throw new Error('Unexpected provider session ID.')
           }
@@ -223,6 +281,19 @@ export class Runs {
       try {
         if (session.provider === 'codex') await runCodex(job)
         else disconnected = (await runCli(job)) === 'disconnected'
+        if (session.team && !abort.signal.aborted && !failed && !disconnected) {
+          if (!answered) throw new Error('The provider finished without a final answer.')
+          if (session.team.base) {
+            const verified = await verifyTeamWorktree(this.store.folder, source.root, session.id, session.team.base, abort.signal)
+            if (verified.checkout !== project.root) throw new Error('The worker’s checkout changed while it was running.')
+            const files = await teamFileNames(verified)
+            if (this.owned(session.id, abort)) {
+              const current = this.store.session(session.id)
+              current.changedFiles = files
+              this.save(current)
+            }
+          }
+        }
       } catch (error) {
         failed = true
         if (!abort.signal.aborted) this.log(session.id, 'error', error instanceof Error ? error.message : String(error))
@@ -245,7 +316,7 @@ export class Runs {
     }
     try {
       this.clear(session.id)
-      const current = this.session(session.id)
+      const current = this.store.session(session.id)
       const slot = this.live.get(session.id)
       if (slot?.abort === abort && slot.stopping) {
         current.status = 'stopped'
@@ -269,7 +340,7 @@ export class Runs {
 
   private settleActive(id: string, abort: AbortController | undefined, error?: unknown): void {
     try {
-      const current = this.session(id)
+      const current = this.store.session(id)
       if (!active(current)) return
       const slot = this.live.get(id)
       if (abort && slot?.abort === abort && slot.stopping) current.status = 'stopped'
@@ -345,7 +416,7 @@ export class Runs {
     if (!slot || slot.closed || slot.abort.signal !== signal) return Promise.resolve(false)
     if (this.pending.has(session.id)) return Promise.resolve(false)
     const entry = this.log(session.id, 'approval', description)
-    const current = this.session(session.id)
+    const current = this.store.session(session.id)
     current.status = 'waiting'
     session.status = 'waiting'
     this.save(current)
@@ -373,13 +444,8 @@ export class Runs {
     wait.resolve(false)
   }
 
-  private session(id: string): Session {
-    const session = this.store.sessions().find(item => item.id === id)
-    if (!session) throw new Error('Unknown session')
-    return session
-  }
-
   private save(session: Session): void {
+    if (!active(session) && session.team) delete session.team.phase
     session.updated = Date.now()
     this.store.saveSession(session)
     this.emit({ type: 'update' })

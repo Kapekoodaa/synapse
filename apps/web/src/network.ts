@@ -3,8 +3,9 @@ import { names, providers } from '../../../packages/shared/src/model'
 import { parseLinks } from '../../../packages/shared/src/links'
 import { indexNotes, lookupNote } from '../../../packages/shared/src/noteIndex'
 
-export type Vertex = { id: string; kind: 'project' | 'note' | 'memory' | 'task' | 'session' | 'agent' | 'file'; title: string; point: Point; projectId: string; filePath?: string }
-export type Edge = { from: string; to: string; kind: 'wiki' | 'contains' | 'context' | 'agent' | 'source' | 'changed' }
+export type TeamMark = { role: 'lead' | 'worker'; name: string }
+export type Vertex = { id: string; kind: 'project' | 'note' | 'memory' | 'task' | 'session' | 'agent' | 'file'; title: string; point: Point; projectId: string; filePath?: string; team?: TeamMark }
+export type Edge = { from: string; to: string; kind: 'wiki' | 'contains' | 'context' | 'agent' | 'source' | 'changed' | 'team' }
 export { indexNotes, lookupNote, resolveNote } from '../../../packages/shared/src/noteIndex'
 export type { NoteIndex } from '../../../packages/shared/src/noteIndex'
 
@@ -259,9 +260,19 @@ function reservedIds(projectId: string): Set<string> {
   return ids
 }
 
-function changedFilesOf(session: Session): readonly string[] {
-  const files = session.changedFiles
-  return files ?? []
+function sourceCheckoutFiles(session: Session): readonly string[] {
+  // team.base marks a separate worktree; those paths are not source-checkout edits.
+  if (session.team?.base) return []
+  return session.changedFiles ?? []
+}
+
+function teamMark(session: Session): TeamMark | undefined {
+  const team = session.team
+  if (!team) return undefined
+  const name = team.role.trim()
+  if (team.index === 0 && team.leadId === session.id) return { role: 'lead', name: name || 'Lead' }
+  if (team.index !== 0 && team.leadId && team.leadId !== session.id) return { role: 'worker', name: name || 'Worker' }
+  return undefined
 }
 
 function reportedPath(path: string): string {
@@ -293,7 +304,7 @@ function collectChangedFiles(sessions: Session[], projectId: string, reserved: S
     if (session.projectId !== projectId) continue
     if (reserved.has(session.id) || seenSessions.has(session.id)) continue
     seenSessions.add(session.id)
-    for (const raw of changedFilesOf(session)) {
+    for (const raw of sourceCheckoutFiles(session)) {
       const path = reportedPath(raw)
       if (!path || seen.has(path)) continue
       seen.add(path)
@@ -326,7 +337,7 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
   }
 
   const filePaths = previewFiles
-  const sessionFiles = new Map(projectSessions.map(s=>[s.id,changedFilesOf(s)]))
+  const sessionFiles = new Map(projectSessions.map(s=>[s.id,sourceCheckoutFiles(s)]))
   const noteIndex = indexNotes(projectNotes)
   const noteIds = new Set(projectNotes.map((n) => n.id))
   const sessionIds = new Set(projectSessions.map((s) => s.id))
@@ -336,7 +347,8 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
     nodes.push({ id: note.id, kind: note.kind, title: note.title, point: { x: 0, y: 0 }, projectId: project.id })
   }
   for (const session of projectSessions) {
-    nodes.push({ id: session.id, kind: 'session', title: session.title, point: { x: 0, y: 0 }, projectId: project.id })
+    const team = teamMark(session)
+    nodes.push({ id: session.id, kind: 'session', title: session.title, point: { x: 0, y: 0 }, projectId: project.id, ...(team ? { team } : {}) })
   }
   for (const provider of providers) {
     nodes.push({ id: `${project.id}:${provider}`, kind: 'agent', title: names[provider], point: { x: 0, y: 0 }, projectId: project.id })
@@ -374,6 +386,15 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
       const id = fileVertexId(project.id, path)
       if (fileIds.has(id)) add(session.id, id, 'changed')
     }
+  }
+  const placedSessions = new Map(projectSessions.map((session) => [session.id, session]))
+  for (const session of projectSessions) {
+    const team = session.team
+    if (!team || team.index === 0 || !team.leadId || session.id === team.leadId) continue
+    const lead = placedSessions.get(team.leadId)
+    if (!lead || lead.projectId !== session.projectId || lead.projectId !== project.id) continue
+    if (lead.team?.index !== 0 || lead.team.leadId !== lead.id) continue
+    add(lead.id, session.id, 'team')
   }
 
   const ids = nodes.filter((n) => n.id !== project.id).map((n) => n.id)

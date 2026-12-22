@@ -3,6 +3,7 @@ import {Activity, ChevronDown, ExternalLink, FileDiff, Paperclip, NotebookText, 
 import {active, names, type Entry, type Note, type Session} from '../../../packages/shared/src/model'
 import {attach, references} from '../../../packages/shared/src/context'
 import {api, ApiError} from './api'
+import {TeamPanel} from './TeamPanel'
 import {Transcript, TurnTimer} from './Transcript'
 import {timeline} from './timeline'
 import {ConversationSearch} from './ConversationSearch'
@@ -51,6 +52,9 @@ function nearBottom(el: HTMLElement) {
 
 export function SessionPane({
   session,
+  sessions,
+  onReview,
+  onReuseTeam,
   events,
   stream,
   notes,
@@ -60,7 +64,10 @@ export function SessionPane({
   onFile,
   onChooseFile,
 }: {
-  session: Session & {changedFiles?: string[]}
+  session: Session
+  sessions: Session[]
+  onReview: (id: string) => void
+  onReuseTeam?: () => void
   events: Entry[]
   stream: string
   notes: Note[]
@@ -103,7 +110,13 @@ export function SessionPane({
   const waiting = session.status === 'waiting'
   const resumable = Boolean(session.externalId)
   const pendingSend = followUpSendPending(session.id)
-  const canSend = !busy && !live && resumable && !pendingSend
+  const phase = session.team?.phase
+  const isWorker = !!session.team?.index
+  const recoverTeam = session.team?.index === 0 && !live && !resumable
+  const awaitingLead = session.team && session.team.index > 0 && sessions.some(s => s.id === session.team!.leadId && s.team?.phase)
+  const canSend = !busy && !live && resumable && !pendingSend && !awaitingLead
+  const progress = phase === 'preparing' ? 'Preparing workers' : phase === 'workers' ? 'Waiting for workers' :
+    phase === 'synthesizing' ? 'Lead is reviewing answers' : `${names[session.provider]} ${stream ? 'is responding' : 'is working'}`
   const history = useMemo(() => timeline(events), [events])
   const pendingId = waiting ? history.approval : undefined
   const pool = useMemo(()=>notes.filter(n=>n.projectId===session.projectId),[notes,session.projectId])
@@ -111,7 +124,7 @@ export function SessionPane({
   const preview = useMemo(()=>attach(prompt.trim(),selected),[prompt,selected])
   const tooLarge = draftTooLarge(prompt, preview, selected.length)
   const files = session.changedFiles ?? []
-  const writeMode = session.writable ? 'Write requested' : session.provider === 'codex' ? 'Read only' : 'Plan mode'
+  const writeMode = session.team?.base ? 'Worktree' : session.writable ? 'Write requested' : session.provider === 'codex' ? 'Read only' : 'Plan mode'
 
   useLayoutEffect(() => {
     mounted.current = true
@@ -336,7 +349,7 @@ export function SessionPane({
     <div className="session-pane">
       <header className="session-head">
         <div className="row session-meta">
-          <span className="session-provider"><ProviderIcon provider={session.provider} size={15}/>{names[session.provider]}</span>
+          <span className="session-provider"><ProviderIcon provider={session.provider} size={15}/>{names[session.provider]}{session.team?.index === 0 && ' · Lead'}</span>
           {session.model && <span className="muted session-model">{session.model}</span>}
           <span className="muted session-mode">{writeMode}</span>
           <span className="spacer"/>
@@ -356,13 +369,18 @@ export function SessionPane({
           <div>{session.location}</div>
           <div className="muted">{session.model ? session.model+' · ' : ''}{writeMode}</div>
           <div className="muted">
-            {resumable
+            {phase && phase !== 'synthesizing' ? 'The lead starts after the workers finish.' : resumable
               ? `Resumable · ${names[session.provider]} ID ${session.externalId}`
               : live
                 ? `Waiting for ${names[session.provider]} session ID`
                 : `Not resumable · no ${names[session.provider]} session ID`}
           </div>
           <div className="muted">Session ID {session.id}</div>
+          {session.usage && <div className="muted">
+            {session.usage.scope === 'thread' ? 'Thread' : 'Latest turn'} · {session.usage.inputTokens.toLocaleString()} input
+            {' · '}{session.usage.outputTokens.toLocaleString()} output tokens
+            {session.usage.costUsd !== undefined && ' · CLI estimate $' + session.usage.costUsd.toLocaleString('en-US', {maximumSignificantDigits: 4})}
+          </div>}
         {session.context.length > 0 ? (
           <div className="row session-links">
             <span className="eyebrow">Attached</span>
@@ -398,7 +416,10 @@ export function SessionPane({
           </div>
         ) : null}
         </div>
-        {session.status === 'error' && <div className="error">Session ended with an error.</div>}
+        {session.status === 'error' && !recoverTeam && <div className="error">Session ended with an error.</div>}
+        {session.team && <TeamPanel session={session} sessions={sessions} onOpen={onOpen}
+          busy={busy} onReuse={resumable ? onReuseTeam : undefined}
+          onStop={id => void post('sessions/' + id + '/stop', {})} onReview={onReview}/>}
       </header>
       {finding && <ConversationSearch entries={events} onMatch={setMatch} onClose={()=>toggleFind(false)}/>}
       <div className="session-stage">
@@ -416,7 +437,7 @@ export function SessionPane({
         >
           <div className="session-column">
             {events.length === 0 && !(live && stream) ? <div className="empty">No messages yet</div> : null}
-            <Transcript history={history} provider={session.provider}
+            <Transcript history={history} provider={session.provider} worktree={!!session.team?.base}
               pendingId={pendingId} deciding={waiting && busy} copied={copied}
               onCopy={copyText} onDecision={decide} onFile={onFile} onMemory={onMemory}/>
             {files.length>0 && onFile && !history.latestDiff && <div className="thread-files row">
@@ -442,7 +463,16 @@ export function SessionPane({
           </button>
         ) : null}
       </div>
-      <form
+      {recoverTeam ? (
+        <div className="session-composer">
+          <div className="session-compose-card team-recovery">
+            <span>{session.team?.pendingAssignments
+              ? 'Setup stopped before the workers started. Your assignments are saved.'
+              : 'The lead has no conversation to resume. You can still open the workers above.'}</span>
+            {onReuseTeam && <button type="button" className="btn sm" onClick={onReuseTeam}>Reuse team</button>}
+          </div>
+        </div>
+      ) : <form
         className="session-composer"
         onSubmit={(e: FormEvent) => {
           e.preventDefault()
@@ -502,13 +532,14 @@ export function SessionPane({
               {attachError}
             </div>
           ) : null}
-          {session.status === 'disconnected' && !resumable ? (
+          {isWorker && !live && !resumable && <div className="muted">This worker has no conversation to resume. Return to the lead to reuse the team.</div>}
+          {!isWorker && session.status === 'disconnected' && !resumable ? (
             <div className="muted">
               This session disconnected before a provider ID was saved. Check the remote work, then use Link session if
               that conversation is still there, or start a new one.
             </div>
           ) : null}
-          {!live && !resumable && session.status !== 'disconnected' ? (
+          {!isWorker && !live && !resumable && session.status !== 'disconnected' ? (
             <div className="muted">No provider session ID was returned. Start a new run to continue.</div>
           ) : null}
           {resumable && session.status === 'disconnected' ? (
@@ -524,9 +555,10 @@ export function SessionPane({
           </div>}
           {live && !waiting && <div className="row turn-running">
             <Activity size={15} aria-hidden/>
-            <span role="status">{names[session.provider]} {stream ? 'is responding' : 'is working'}</span>
+            <span role="status">{progress}</span>
             {history.turnStart !== undefined && <TurnTimer start={history.turnStart}/>}
           </div>}
+          {awaitingLead && !live && resumable && <p className="muted">You can send a follow-up when the lead finishes.</p>}
           <label className="session-follow-label" htmlFor={'session-follow-' + session.id}>
             Follow up
           </label>
@@ -540,7 +572,9 @@ export function SessionPane({
             aria-invalid={tooLarge || undefined}
             aria-describedby={tooLarge ? 'session-limit-' + session.id : undefined}
             placeholder={
-              live ? 'Draft the next follow-up…' : session.status === 'disconnected' ? 'Reconnect with a follow-up…' : 'Ask a follow-up…'
+              live ? 'Draft the next follow-up…' : session.status === 'disconnected' ? 'Reconnect with a follow-up…' :
+              session.team?.base ? 'Continue in this worktree…' : isWorker ? 'Ask this worker a follow-up…' :
+              session.team ? 'Ask the lead a follow-up…' : 'Ask a follow-up…'
             }
             rows={1}
             title={live?'Enter adds a line while this turn runs':'Enter sends, Shift+Enter adds a line'}
@@ -559,7 +593,7 @@ export function SessionPane({
             {live ? (
               <button type="button" className="btn danger" disabled={busy} onClick={() => void post('sessions/' + session.id + '/stop', {})}>
                 <Square size={16} />
-                Stop
+                {phase ? 'Stop team' : isWorker ? 'Stop worker' : 'Stop'}
               </button>
             ) : (
               <button
@@ -577,7 +611,7 @@ export function SessionPane({
         <div className="session-live" role="status">
           {copied ? 'Message copied.' : ''}
         </div>
-      </form>
+      </form>}
     </div>
   )
 }

@@ -2,13 +2,17 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Project, Provider, Session, Status } from '../../../packages/shared/src/model'
+import type { Project, Provider, Session, Status, TeamMember } from '../../../packages/shared/src/model'
+import { assignmentIssue, MAX_BRIEF, MAX_ROLE, MAX_WORKERS } from '../../../packages/shared/src/team'
 import { portableChangedPath } from './sessionPaths'
 import type { Store } from './store'
 
 import { MAX_FILE, MAX_TOTAL, MAX_FILES } from './files'
 const PROVIDERS: Provider[] = ['codex', 'grok', 'opencode']
 const STATUSES: Status[] = ['running', 'waiting', 'complete', 'error', 'stopped', 'disconnected', 'linked']
+const TEAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const TEAM_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const TEAM_KEYS = new Set(['leadId', 'index', 'role', 'brief', 'base', 'phase', 'pendingAssignments', 'initialContext'])
 
 type FileHash = { path: string; sha256: string }
 type Manifest = { version: 1; kind: 'synapse-profile-backup'; created: number; sourceFolder: string; files: FileHash[]; skipped: string[] }
@@ -137,6 +141,72 @@ function optionalFlag(value: unknown): boolean | undefined {
   return value
 }
 
+function teamUuid(value: unknown): string {
+  if (typeof value !== 'string' || !TEAM_UUID.test(value)) fail('Backup session record is invalid.')
+  return value
+}
+
+function isTeamPhase(value: string): value is NonNullable<TeamMember['phase']> {
+  return value === 'preparing' || value === 'workers' || value === 'synthesizing'
+}
+
+function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMember | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('Backup session record is invalid.')
+  const team = value as Record<string, unknown>
+  for (const key of Object.keys(team)) {
+    if (!TEAM_KEYS.has(key)) fail('Backup session record is invalid.')
+  }
+  const leadId = teamUuid(team.leadId)
+  if (!TEAM_UUID.test(sessionId)) fail('Backup session record is invalid.')
+  if (typeof team.index !== 'number' || !Number.isInteger(team.index) || team.index < 0 || team.index > MAX_WORKERS) {
+    fail('Backup session record is invalid.')
+  }
+  if (typeof team.role !== 'string' || typeof team.brief !== 'string') fail('Backup session record is invalid.')
+  if (team.phase !== undefined && (typeof team.phase !== 'string' || !isTeamPhase(team.phase))) {
+    fail('Backup session record is invalid.')
+  }
+  if (team.base !== undefined && (typeof team.base !== 'string' || !TEAM_SHA.test(team.base))) {
+    fail('Backup session record is invalid.')
+  }
+  if (team.index === 0) {
+    if (writable || sessionId !== leadId || team.role !== 'Lead' || team.brief !== '' || team.base !== undefined) {
+      fail('Backup session record is invalid.')
+    }
+    const lead: TeamMember = { leadId, index: 0, role: 'Lead', brief: '' }
+    if (team.initialContext !== undefined) {
+      if (!Array.isArray(team.initialContext) || team.initialContext.length > 50) fail('Backup team context is invalid.')
+      lead.initialContext = team.initialContext.map((id: unknown) => {
+        if (typeof id !== 'string' || !id || id.length > 128) fail('Backup team context is invalid.')
+        return id
+      })
+    }
+    if (team.pendingAssignments !== undefined) {
+      if (!Array.isArray(team.pendingAssignments) || team.pendingAssignments.length > MAX_WORKERS) fail('Backup assignments are invalid.')
+      lead.pendingAssignments = team.pendingAssignments.map(value => {
+        const draft = rec(value)
+        if (typeof draft.role !== 'string' || typeof draft.brief !== 'string' || Object.keys(draft).length !== 2) fail('Backup assignments are invalid.')
+        return { role: draft.role, brief: draft.brief }
+      })
+      if (assignmentIssue(lead.pendingAssignments)) fail('Backup assignments are invalid.')
+    }
+    return lead
+  }
+  if (team.initialContext !== undefined || team.pendingAssignments !== undefined || team.phase !== undefined || leadId === sessionId) {
+    fail('Backup session record is invalid.')
+  }
+  const role = team.role
+  const brief = team.brief
+  if (!role.trim() || role.length > MAX_ROLE || /[\x00-\x1f\x7f]/.test(role) || role.trim().toLowerCase() === 'lead') {
+    fail('Backup session record is invalid.')
+  }
+  if (!brief.trim() || brief.length > MAX_BRIEF || brief.includes('\0')) fail('Backup session record is invalid.')
+  if ((team.base !== undefined) !== writable) fail('Backup session record is invalid.')
+  const member: TeamMember = { leadId, index: team.index, role, brief }
+  if (typeof team.base === 'string') member.base = team.base
+  return member
+}
+
 function parseSession(data: string): Session {
   const s = rec(JSON.parse(data) as unknown)
   if (typeof s.id !== 'string' || typeof s.projectId !== 'string' || typeof s.title !== 'string' || typeof s.model !== 'string' || typeof s.externalId !== 'string' || typeof s.updated !== 'number' || typeof s.writable !== 'boolean' || typeof s.location !== 'string' || !Array.isArray(s.context)) fail('Backup session record is invalid.')
@@ -154,10 +224,22 @@ function parseSession(data: string): Session {
     })
   }
   const session: Session = { changedFiles, id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
+  if (s.usage !== undefined) {
+    const {scope, inputTokens, outputTokens, costUsd} = rec(s.usage)
+    if ((scope !== 'turn' && scope !== 'thread') ||
+        typeof inputTokens !== 'number' || !Number.isSafeInteger(inputTokens) || inputTokens < 0 ||
+        typeof outputTokens !== 'number' || !Number.isSafeInteger(outputTokens) || outputTokens < 0 ||
+        (costUsd !== undefined && (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd <= 0))) {
+      fail('Backup usage data is invalid.')
+    }
+    session.usage = {scope, inputTokens, outputTokens, ...(costUsd === undefined ? {} : {costUsd})}
+  }
   const pinned = optionalFlag(s.pinned)
   const archived = optionalFlag(s.archived)
   if (pinned !== undefined) session.pinned = pinned
   if (archived !== undefined) session.archived = archived
+  const team = parseTeam(s.team, s.id, s.writable)
+  if (team) session.team = team
   return session
 }
 
@@ -268,9 +350,16 @@ export function restoreProfile(backup: string, target: string): void {
       for (const row of db.prepare('SELECT data FROM sessions').all()) {
         const raw = rec(JSON.parse(rowText(row)) as unknown)
         const session = parseSession(rowText(row))
+        if (session.team?.base) {
+          const sourceWorktree = join(manifest.sourceFolder, 'worktrees', session.id)
+          if (!isAbsolute(session.location) || resolve(session.location) !== resolve(sourceWorktree)) {
+            fail('Backup session record is invalid.')
+          }
+        }
         const location = isAbsolute(session.location) ? remap(session.location, manifest.sourceFolder, dest) : session.location
         const filesChanged = JSON.stringify(session.changedFiles ?? null) !== JSON.stringify(raw.changedFiles ?? null)
-        if (location !== session.location || filesChanged) {
+        const teamChanged = JSON.stringify(session.team ?? null) !== JSON.stringify(raw.team ?? null)
+        if (location !== session.location || filesChanged || teamChanged || session.usage) {
           db.prepare('UPDATE sessions SET data=? WHERE id=?').run(JSON.stringify({ ...session, location }), session.id)
         }
       }

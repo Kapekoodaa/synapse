@@ -1,4 +1,4 @@
-# Synapse 0.1.0-alpha.5
+# Synapse 0.1.0-alpha.6
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -7,12 +7,12 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 This private build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.5-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.6-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.5-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.6-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -20,11 +20,11 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 
 ## Install on Linux x86_64
 
-The private archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
+Build the Linux archive on a Linux host using the instructions below. The private archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.5-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.5-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.6-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.6-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 
@@ -42,11 +42,23 @@ New profiles open **New session** in **Atlas**, a sample project with engineerin
 
 With multiple projects, use the project name above the prompt to change repositories. Each project keeps its own unsent request in the current tab. Choosing a project in the sidebar returns to its last open conversation when available. Follow-ups keep separate drafts in the current tab. Switching providers, reopening a new-session draft or reloading it resets the write request. Closing the tab can discard the draft. Markdown drafts use the separate recovery process below. Navigation and reconnects never submit a message.
 
+### Run a team
+
+1. Open a local project and select **New session → Team**. Pick one installed provider for the run. Edit the roles and assignments for two to four workers. Each receives the shared prompt, the selected notes and its own assignment.
+2. Keep edits off for investigation. For implementation, enable **Allow edits in a separate worktree** only for the workers that need it. Git and a committed project root are required for writes. Readers and the lead see your original checkout, including local edits. Each writer starts from the same commit, in its own detached worktree. Workers run in parallel and cannot review one another’s pending edits through their own checkout.
+3. **Run team** starts up to five provider turns, including a lead that combines the completed answers. The lead receives bounded, filtered answers and reported source paths. It does not see the workers’ patches in its checkout. Usage labels show the latest turn or the entire thread as reported by the provider. Any cost shown is a provider estimate.
+4. Open a worker from the roster to read its conversation or respond to a Codex approval. Select its role to switch to another worker. **Stop worker** interrupts just that worker. **Stop team** interrupts the group. If only some workers succeed, the lead can still summarize their answers. A follow-up continues one conversation. **Reuse team** opens the original prompt, assignments and note selection with edits off. It uses the current versions of available notes. Review the shared preview before sending.
+5. For a writer, select **Review changes**. Inspect the complete patch before confirming **Apply to project**. Synapse checks the reviewed version, base commit and destination paths again. Supported text edits and new source files land unstaged using the project’s Git line endings. Finish active sessions first. Resolve conflicts, deletions, renames, incomplete previews, custom file conversions and other unsupported changes manually in Git.
+
+Worktrees separate Git changes. The provider’s file and process permissions still apply. Grok workers with edits enabled receive file edit and write rules relative to their worktree. They get no automatic shell approval from Synapse. Use trusted projects and providers.
+
+Synapse retains worktrees under the profile’s `worktrees` folder, including after applying a patch. **Copy path** gives the full location. Keep a separate copy of any work you need. Profile backups include the conversations and exclude worktree contents. Removing a worktree in Git prevents future review and follow-up in it.
+
 ### Review code and local changes
 
 **Project files** reads eligible text files from the local Git index. Stage a file to make its current version available there. A file's unstaged edits and untracked files are excluded. The code map follows relative JavaScript and TypeScript imports. Dashed links are possible test or source matches based on names. Select up to 120 lines and 8,000 characters for one excerpt. Check the text for secrets before using it.
 
-An inline diff is the record an agent returned for a turn. **Local changes** shows what Git sees now, including edits made outside Synapse. The review does not modify the working tree. A tool can edit files without reporting them, so the session's reported files may be incomplete. For SSH projects the Changes view refers to the local repository.
+An inline diff is the record an agent returned for a turn. **Local changes** shows what Git sees now, including edits made outside Synapse. In a separate worker checkout the link reads **Worktree** and opens that worker’s files. Opening a review leaves files unchanged. A tool can edit files without reporting them, so the session's reported files may be incomplete. For SSH projects the Changes view refers to the local repository.
 
 ### Keyboard shortcuts
 
@@ -71,7 +83,7 @@ Use the pencil in the editor to rename a note or move it to a subfolder. Save an
 
 Open **Sessions** in the project you want to monitor. Each active session has a card with its latest text and permission state. Select a card for the conversation and approval controls. Use the session menu to rename, pin or archive finished conversations. Choose **Archived** to restore one with its links intact. Reconnecting restores live previews without resending the user prompt.
 
-The live grid shows sessions launched in Synapse. External terminals and the development team console run separately.
+The live grid shows sessions launched in Synapse, including team members. External terminals and the development team console run separately.
 
 ## Connect a saved conversation
 
@@ -159,6 +171,17 @@ pnpm package:windows
 
 On a Linux x86_64 build machine, `bash scripts/check.sh --package` also runs the Rust tests, builds the archive and checks a copied archive in an isolated home. For a release, open the installed desktop with a disposable profile, save a note, close it and confirm the backend exits. Relaunch the same profile and check that the note is still present.
 
-For browser development run `pnpm build`, then `pnpm dev`, and open the one-time address in the terminal. Use `SYNAPSE_PORT` to choose the local port. Run `pnpm start` to serve an existing production build. Use the archive for the complete desktop runtime. Tests use disposable profiles and stub providers. Live CLI checks are separate and use provider allowances.
+For browser development run `pnpm build`, then `pnpm dev`, and open the one-time address in the terminal. Use `SYNAPSE_PORT` to choose the local port. Run `pnpm start` to serve an existing production build. Use the archive for the complete desktop runtime.
+
+### Optional live checks
+
+The regular tests use disposable profiles and stub providers. After `pnpm build`, use one of the following commands to test an installed CLI. Each command creates a separate temporary project and Synapse profile. It uses your actual provider account, can consume quota and can leave conversations in provider history.
+
+```sh
+pnpm check:provider grok
+pnpm check:provider grok --team
+```
+
+Replace `grok` with `codex` or `opencode`. For OpenCode, you can insert a `provider/model` after `opencode`. The default check verifies two-turn recall across a server restart. The team check uses three read-only conversations and checks that the lead received both workers’ sample values. Both checks verify the test project’s contents and print only the outcome.
 
 This private alpha targets Windows x64 and Linux x86_64. macOS has no verified build. See the archive's THIRD_PARTY_NOTICES.md and runtime/LICENSE.node for dependency notices.

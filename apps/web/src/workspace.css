@@ -370,7 +370,7 @@ button:focus-visible, .btn:focus-visible, .icon:focus-visible, summary:focus-vis
 .history-item time { min-width:62px; color:var(--muted); font-size:12px; text-align:right }
 .history-item .history-provider { font-size:12px; min-width:90px }
 .history-item .session-state { min-width:82px }
-@media(max-height:760px) {
+@media(max-height:860px) {
   .sidebar { gap:5px }
   .sidebar .rail-caption { margin-top:13px }
   .sidebar .nav-item,.recent-open { height:31px }

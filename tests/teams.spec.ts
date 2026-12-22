@@ -1,0 +1,630 @@
+import AxeBuilder from '@axe-core/playwright'
+import {expect, test, type Page} from '@playwright/test'
+import {execFileSync, spawn, type ChildProcess} from 'node:child_process'
+import {mkdir, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {isAbsolute, join, resolve} from 'node:path'
+import {sanitizedGitEnv} from '../apps/server/src/gitEnv'
+import {initialWorkers} from '../packages/shared/src/team'
+import type {Project, Session, Snapshot} from '../packages/shared/src/model'
+import {codexServerEnv, protocolLog, removeTree, stopChild, writeCodexStub} from './codex-fixture'
+
+interface ClientMsg {
+  method?: string
+  params?: {threadId?: string; sandbox?: string; cwd?: string}
+}
+
+const PROJECT = 'Team Fixture'
+const HOLD = 'TEAM-HOLD Coordinate the isolated fixture.'
+const HANG = 'TEAM-HANG Hold both workers until stop.'
+const IMPL = 'IMPLEMENTATION-READY'
+const VERIFY = 'VERIFICATION-READY'
+const LEAD = 'LEAD-SUMMARY-READY'
+const [implementation, verification] = initialWorkers()
+
+const STUB = `'use strict'
+const {createInterface}=require('node:readline')
+const {existsSync,writeFileSync}=require('node:fs')
+const {join}=require('node:path')
+const controlDir=process.env.CODEX_STUB_CONTROL
+const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
+${protocolLog}
+let thread=''
+let holdTimer
+const stopHold=()=>{if(holdTimer){clearInterval(holdTimer);holdTimer=undefined}}
+const finish=(text)=>{
+  send({method:'item/agentMessage/delta',params:{itemId:'team',delta:text}})
+  send({method:'item/completed',params:{item:{id:'team',type:'agentMessage',text}}})
+  send({method:'turn/completed',params:{turn:{status:'completed'}}})
+}
+const workerRole=text=>{
+  if(text.includes('You are a team worker with role Implementation'))return 'implementation'
+  if(text.includes('You are a team worker with role Verification'))return 'verification'
+  return ''
+}
+const workerAnswer=role=>role==='implementation'?${JSON.stringify(IMPL)}:${JSON.stringify(VERIFY)}
+createInterface({input:process.stdin}).on('line',line=>{
+  const m=JSON.parse(line);log(m)
+  if(m.method==='initialize')send({id:m.id||1})
+  else if(m.method==='thread/start'||m.method==='thread/resume'){
+    thread='thr-'+process.pid+'-'+Date.now()
+    send({id:m.id||2,result:{thread:{id:(m.params||{}).threadId||thread}}})
+  }else if(m.method==='turn/start'){
+    const text=(((m.params||{}).input||[])[0]||{}).text||''
+    send({id:m.id||3,result:{turn:{id:'turn-1'}}})
+    if(text.includes('You are the team lead')){
+      finish(${JSON.stringify(LEAD)})
+      return
+    }
+    const role=workerRole(text)
+    if(!role){
+      finish('STUB-SINGLE')
+      return
+    }
+    if(role==='implementation' && text.includes('TEAM-WRITE')) {
+      if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
+      writeFileSync(join(process.cwd(),'worker result.ts'),'export const answer = 42\\n')
+      send({method:'turn/diff/updated',params:{diff:'diff --git a/worker result.ts b/worker result.ts\\nnew file mode 100644\\n--- /dev/null\\n+++ b/worker result.ts\\n@@ -0,0 +1 @@\\n+export const answer = 42\\n'}})
+    }
+    if(controlDir)writeFileSync(join(controlDir,'ready-'+role),'1')
+    if(text.includes('TEAM-HANG'))return
+    const advancePath=controlDir?join(controlDir,'advance-'+role):''
+    holdTimer=setInterval(()=>{
+      if(!advancePath||!existsSync(advancePath))return
+      stopHold()
+      finish(workerAnswer(role))
+    },20)
+  }else if(m.method==='turn/interrupt'){
+    stopHold()
+    send({method:'turn/completed',params:{turn:{status:'interrupted'}}})
+  }
+})
+process.stdin.once('end',stopHold)
+process.on('exit',stopHold)
+`
+
+let server: ChildProcess | undefined
+let fixtureHome = ''
+let projectRoot = ''
+let projectTemp = ''
+let vaultRoot = ''
+let stubDir = ''
+let stubPath = ''
+let logPath = ''
+let controlDir = ''
+let appUrl = ''
+let origin = ''
+let token = ''
+let projectId = ''
+
+function readAppUrl(child: ChildProcess): Promise<string> {
+  const stdout = child.stdout
+  if (!stdout) return Promise.reject(new Error('server stdout is not piped'))
+  return new Promise((resolveUrl, reject) => {
+    let buffer = '', settled = false
+    const finish = (error?: Error, url?: string): void => {
+      if (settled) return
+      settled = true
+      stdout.off('data', onData)
+      if (error) reject(error)
+      else if (url) resolveUrl(url)
+    }
+    const onData = (chunk: Buffer | string): void => {
+      buffer += chunk.toString()
+      const end = buffer.indexOf('\n')
+      if (end < 0) return
+      const line = buffer.slice(0, end).trim()
+      if (!/^https?:\/\//.test(line) || !line.includes('#token=')) finish(new Error('server did not print an authenticated URL'))
+      else finish(undefined, line)
+    }
+    stdout.on('data', onData)
+    child.once('error', error => finish(error))
+    child.once('exit', code => finish(new Error('server exited before printing a URL (' + String(code) + ')')))
+  })
+}
+
+function samePath(left: string, right: string): boolean {
+  const a = resolve(left)
+  const b = resolve(right)
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+}
+
+async function api<T>(path: string, body?: object): Promise<T> {
+  const res = await fetch(origin + path, {
+    method: body ? 'POST' : 'GET',
+    headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(path + ' failed with ' + res.status)
+  return await res.json() as T
+}
+
+async function workspace(): Promise<Snapshot> {
+  return await api<Snapshot>('/api/workspace')
+}
+
+async function projectSessions(): Promise<Session[]> {
+  const snap = await workspace()
+  return snap.sessions.filter(session => session.projectId === projectId)
+}
+
+async function stopSession(id: string): Promise<void> {
+  await api('/api/sessions/' + id + '/stop', {}).catch(() => undefined)
+}
+
+async function stopLiveSessions(): Promise<void> {
+  const snap = await workspace()
+  await Promise.all(snap.sessions.filter(session => session.status === 'running' || session.status === 'waiting').map(session => stopSession(session.id)))
+  await expect.poll(async () => {
+    const next = await workspace()
+    return next.sessions.filter(session => session.status === 'running' || session.status === 'waiting').length
+  }).toBe(0)
+}
+
+async function resetControlDir(): Promise<void> {
+  if (!controlDir) return
+  await removeTree(controlDir)
+  await mkdir(controlDir, {recursive: true})
+}
+
+async function waitForControlFile(name: string): Promise<void> {
+  const path = join(controlDir, name)
+  await expect.poll(async () => {
+    try {
+      return (await readFile(path, 'utf8')).trim().length > 0
+    } catch {
+      return false
+    }
+  }).toBe(true)
+}
+
+async function advanceWorkers(): Promise<void> {
+  await writeFile(join(controlDir, 'advance-implementation'), '1')
+  await writeFile(join(controlDir, 'advance-verification'), '1')
+}
+
+async function readLog(): Promise<ClientMsg[]> {
+  const raw = await readFile(logPath, 'utf8').catch(() => '')
+  return raw.split('\n').filter(Boolean).map(line => JSON.parse(line) as ClientMsg)
+}
+
+function turnStarts(log: ClientMsg[]): number {
+  return log.filter(message => message.method === 'turn/start').length
+}
+
+async function isolateCodex(page: Page): Promise<void> {
+  await page.route('**/api/workspace', async route => {
+    const response = await route.fetch()
+    const data = await response.json() as Snapshot
+    await route.fulfill({response, json: {...data, providers: {codex: true, grok: false, opencode: false}}})
+  })
+  await page.route('**/api/teams', async route => {
+    const body = route.request().postDataJSON() as {provider?: string}
+    if (body.provider !== 'codex') {
+      await route.abort()
+      return
+    }
+    await route.continue()
+  })
+  await page.route('**/api/sessions', async route => {
+    if (route.request().method() !== 'POST') {
+      await route.continue()
+      return
+    }
+    const body = route.request().postDataJSON() as {provider?: string}
+    if (body.provider !== 'codex') {
+      await route.abort()
+      return
+    }
+    await route.continue()
+  })
+}
+
+async function ensureSidebar(page: Page): Promise<void> {
+  const open = page.getByRole('button', {name: 'Open sidebar'})
+  if (await open.isVisible()) await open.click()
+}
+
+async function openWorkspace(page: Page): Promise<string[]> {
+  const errors: string[] = []
+  page.on('pageerror', error => {errors.push(error.message)})
+  await isolateCodex(page)
+  await page.goto(appUrl)
+  await expect(page.locator('.topbar-crumb')).toBeVisible()
+  await expect(page.getByText('Loading workspace…')).toHaveCount(0)
+  await ensureSidebar(page)
+  await expect(page.getByLabel('Project', {exact: true})).toBeEnabled()
+  await page.getByLabel('Project', {exact: true}).selectOption(projectId)
+  await expect(page.locator('.topbar-crumb')).toContainText(PROJECT)
+  return errors
+}
+
+async function openNewSession(page: Page): Promise<void> {
+  await ensureSidebar(page)
+  await page.getByRole('button', {name: 'New session', exact: true}).click()
+  await expect(page.getByLabel('Prompt', {exact: true})).toBeVisible()
+  await expect(page.locator('.topbar-crumb')).toContainText('New session')
+}
+
+async function enableTeam(page: Page): Promise<void> {
+  const team = page.getByRole('button', {name: 'Team', exact: true})
+  await expect(team).toBeVisible()
+  await team.click()
+  await expect(team).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('group', {name: /Workers/})).toBeVisible()
+  await expect(page.getByLabel('Role for worker 1')).toHaveValue(implementation.role)
+  await expect(page.getByLabel('Role for worker 2')).toHaveValue(verification.role)
+  await expect(page.getByLabel('Assignment for worker 1')).toHaveValue(implementation.brief)
+  await expect(page.getByLabel('Assignment for worker 2')).toHaveValue(verification.brief)
+  await expect(page.getByLabel('Allow edits in a separate worktree for worker 1')).not.toBeChecked()
+  await expect(page.getByLabel('Allow edits in a separate worktree for worker 2')).not.toBeChecked()
+  await expect(page.getByRole('button', {name: /^Permissions/})).toHaveCount(0)
+  await expect(page.getByRole('button', {name: 'Run team', exact: true})).toBeVisible()
+  await expect(page.getByLabel('Prompt', {exact: true})).toHaveAttribute('placeholder', 'What should the team work on?')
+}
+
+async function launchTeam(page: Page, prompt: string): Promise<void> {
+  await page.getByLabel('Prompt', {exact: true}).fill(prompt)
+  await page.getByRole('button', {name: 'Run team', exact: true}).click()
+  await expect(page.locator('.session-pane')).toBeVisible()
+  await expect(page.getByRole('region', {name: 'Team'})).toBeVisible()
+}
+
+function teamPanel(page: Page) {
+  return page.getByRole('region', {name: 'Team'})
+}
+
+function memberButton(page: Page, role: string, status: string) {
+  return teamPanel(page).getByRole('button', {name: role + ' ' + status})
+}
+
+async function expectWorkersRunning(page: Page): Promise<void> {
+  await waitForControlFile('ready-implementation')
+  await waitForControlFile('ready-verification')
+  await expect(memberButton(page, 'Implementation', 'running')).toBeVisible()
+  await expect(memberButton(page, 'Verification', 'running')).toBeVisible()
+  await expect(teamPanel(page).getByRole('status')).toContainText('0/2 workers done')
+  await expect(page.getByRole('button', {name: 'Stop Implementation'})).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Stop Verification'})).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Stop team'})).toBeVisible()
+}
+
+async function auditTeam(page: Page) {
+  const result = await new AxeBuilder({page}).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice']).analyze()
+  expect(result.violations.map(v => ({
+    rule: v.id, impact: v.impact, targets: v.nodes.map(n => n.target),
+  }))).toEqual([])
+}
+
+test.use({viewport: {width: 1536, height: 864}})
+
+test.beforeAll(async () => {
+  fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-teams-ui-'))
+  projectTemp = await mkdtemp(join(tmpdir(), 'synapse-teams-project-'))
+  vaultRoot = await mkdtemp(join(tmpdir(), 'synapse-teams-vault-'))
+  stubDir = await mkdtemp(join(tmpdir(), 'synapse-codex-stub-'))
+  projectRoot = projectTemp
+  await writeFile(join(projectRoot, 'README.md'), 'Synthetic team fixture.\n')
+  stubPath = await writeCodexStub(stubDir, STUB)
+  if (!isAbsolute(stubPath) || !isAbsolute(fixtureHome) || !isAbsolute(projectTemp)) {
+    throw new Error('fixture paths must be absolute')
+  }
+  logPath = resolve(join(stubDir, 'in.jsonl'))
+  controlDir = resolve(join(stubDir, 'control'))
+  await writeFile(logPath, '')
+  await mkdir(controlDir, {recursive: true})
+  server = spawn(process.execPath, ['dist/server.mjs'], {
+    cwd: process.cwd(),
+    env: codexServerEnv({home: fixtureHome, stub: stubPath, logPath, extra: {CODEX_STUB_CONTROL: controlDir}}),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  server.stderr?.resume()
+  appUrl = await readAppUrl(server)
+  const parsed = new URL(appUrl)
+  origin = parsed.origin
+  token = parsed.hash.replace(/^#token=/, '')
+  const created = await api<Project>('/api/projects', {
+    name: PROJECT,
+    description: '',
+    root: projectTemp,
+    vault: vaultRoot,
+    remote: '',
+    remotePath: '',
+  })
+  projectId = created.id
+  projectRoot = await realpath(created.root)
+})
+
+test.afterAll(async () => {
+  const child = server
+  if (child && child.exitCode === null && appUrl) await stopLiveSessions().catch(() => undefined)
+  server = undefined
+  await stopChild(child)
+  await removeTree(fixtureHome)
+  await removeTree(projectTemp)
+  await removeTree(vaultRoot)
+  await removeTree(stubDir)
+  fixtureHome = ''
+  projectRoot = ''
+  projectTemp = ''
+  vaultRoot = ''
+  stubDir = ''
+  stubPath = ''
+  controlDir = ''
+})
+
+test.beforeEach(async () => {
+  await stopLiveSessions()
+  await resetControlDir()
+})
+
+test('starts a default team from New session, runs both workers, and returns from a worker to the lead summary', async ({page}) => {
+  const errors = await openWorkspace(page)
+  await openNewSession(page)
+  await expect(page.getByRole('button', {name: 'Agent · Codex'})).toBeVisible()
+  await enableTeam(page)
+  await auditTeam(page)
+  const before = await readLog()
+  const prior = new Set((await projectSessions()).map(session => session.id))
+  await launchTeam(page, HOLD)
+  await expectWorkersRunning(page)
+  expect(turnStarts(await readLog()) - turnStarts(before)).toBe(2)
+  const started = (await readLog()).slice(before.length)
+  expect(started.filter(message => message.method === 'thread/start').every(message => message.params?.sandbox === 'read-only')).toBe(true)
+  expect(started.filter(message => message.method === 'thread/start').every(message => samePath(message.params?.cwd ?? '', projectRoot))).toBe(true)
+  await expect(page.getByRole('status').filter({hasText: 'Waiting for workers'})).toBeVisible()
+  await auditTeam(page)
+  await advanceWorkers()
+  await expect(page.locator('.session-state')).toHaveText('complete')
+  await expect(page.getByRole('log', {name: 'Session activity'})).toContainText(LEAD)
+  await expect(page.getByRole('log', {name: 'Session activity'})).toContainText('2 of 2 workers returned answers')
+  await expect(teamPanel(page).getByRole('status')).toContainText('2/2 workers done')
+  await expect(page.locator('.session-provider')).toContainText('Codex · Lead')
+  await expect(memberButton(page, 'Implementation', 'complete')).toBeVisible()
+  await expect(memberButton(page, 'Verification', 'complete')).toBeVisible()
+  await memberButton(page, 'Implementation', 'complete').click()
+  await expect(page.getByRole('region', {name: 'Team member'})).toBeVisible()
+  await expect(page.locator('.session-title')).toContainText('Implementation')
+  await auditTeam(page)
+  await expect(page.getByRole('log', {name: 'Session activity'})).toContainText(IMPL)
+  await expect(page.getByRole('log', {name: 'Session activity'})).not.toContainText(VERIFY)
+  await expect(page.getByRole('log', {name: 'Session activity'})).not.toContainText(LEAD)
+  await page.getByRole('button', {name: 'Implementation · Switch worker'}).click()
+  await page.getByRole('region', {name: 'Team member'}).getByRole('button', {name: 'Verification complete'}).click()
+  await expect(page.locator('.session-title')).toContainText('Verification')
+  await expect(page.getByRole('log', {name: 'Session activity'})).toContainText(VERIFY)
+  await page.getByRole('button', {name: 'Back to lead'}).click()
+  await expect(page.getByRole('region', {name: 'Team'})).toBeVisible()
+  await expect(page.getByRole('log', {name: 'Session activity'})).toContainText(LEAD)
+  await expect(page.getByRole('button', {name: 'Stop team'})).toHaveCount(0)
+  const after = await readLog()
+  expect(turnStarts(after) - turnStarts(before)).toBe(3)
+  const members = (await projectSessions()).filter(session => !prior.has(session.id))
+  expect(members).toHaveLength(3)
+  expect(members.filter(session => session.team?.index === 0)).toHaveLength(1)
+  expect(members.map(session => session.team?.role).sort()).toEqual(['Implementation', 'Lead', 'Verification'])
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('reuses the original team notes without including a later lead-only attachment', async ({page}) => {
+  for (const name of ['Team plan', 'Lead only']) {
+    await api('/api/notes', {projectId, kind:'note', path:name + '.md', body:'# ' + name})
+  }
+  await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  await page.getByRole('button', {name:'Context notes (0)'}).click()
+  await page.getByRole('checkbox', {name:/Team plan/}).check()
+  await page.getByRole('button', {name:'Close context'}).click()
+  await launchTeam(page, HOLD)
+  await advanceWorkers()
+  await expect(page.getByRole('log')).toContainText(LEAD)
+  await page.locator('.context-selector').click()
+  await page.getByRole('checkbox', {name:'Team plan'}).uncheck()
+  await page.getByRole('checkbox', {name:'Lead only'}).check()
+  await page.getByLabel('Follow up', {exact:true}).fill('Consider this separately.')
+  await page.getByRole('button', {name:'Send follow-up'}).click()
+  await expect(page.getByRole('log')).toContainText('STUB-SINGLE')
+  await page.reload()
+  await page.getByRole('button', {name:'Reuse team'}).click()
+  const dialog = page.getByRole('dialog', {name:'Reuse team'})
+  await expect(dialog.getByLabel('Prompt', {exact:true})).toHaveValue(HOLD)
+  await expect(dialog.getByRole('list', {name:'Selected context'})).toHaveText('Team plan')
+  await dialog.getByRole('button', {name:'Shared prompt preview'}).click()
+  await expect(page.locator('.run-form-preview')).toContainText('Team plan.md')
+  await expect(page.locator('.run-form-preview')).not.toContainText('Lead only.md')
+})
+
+test('stops one worker from the lead roster and can still stop the rest of the team', async ({page}) => {
+  const errors = await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  await launchTeam(page, HANG)
+  await expectWorkersRunning(page)
+  await page.getByRole('button', {name: 'Stop Implementation'}).click()
+  await expect(memberButton(page, 'Implementation', 'stopped')).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Stop Implementation'})).toHaveCount(0)
+  await expect(memberButton(page, 'Verification', 'running')).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Stop Verification'})).toBeVisible()
+  await expect(page.locator('.session-state')).toHaveText('running')
+  await expect(page.getByRole('button', {name: 'Stop team'})).toBeVisible()
+  await page.getByRole('button', {name: 'Stop team'}).click()
+  await expect(page.getByRole('button', {name: 'Stop team'})).toHaveCount(0)
+  await expect.poll(async () => (await readLog()).some(message => message.method === 'turn/interrupt')).toBe(true)
+  await expect(page.locator('.session-state')).toHaveText('stopped')
+  await expect(memberButton(page, 'Implementation', 'stopped')).toBeVisible()
+  await expect(memberButton(page, 'Verification', 'stopped')).toBeVisible()
+  await expect(page.getByLabel('Follow up', {exact:true})).toHaveCount(0)
+  await page.getByRole('button', {name: 'Reuse team'}).click()
+  const retry = page.getByRole('dialog', {name:'Reuse team'})
+  await expect(retry.getByLabel('Prompt', {exact:true})).toHaveValue(HANG)
+  await expect(retry.getByLabel('Role for worker 1')).toHaveValue(implementation.role)
+  await expect(retry.getByLabel('Role for worker 2')).toHaveValue(verification.role)
+  await expect(retry.getByRole('button', {name:'Run team'})).toBeEnabled()
+  await auditTeam(page)
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('recovers custom assignments after a checkout setup failure without granting edits', async ({page}) => {
+  await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  await page.getByLabel('Role for worker 1').fill('Frontend')
+  await page.getByLabel('Assignment for worker 1').fill('Check keyboard navigation.')
+  await page.getByLabel('Allow edits in a separate worktree for worker 1').check()
+  const before = turnStarts(await readLog())
+  await launchTeam(page, 'TEAM-RETRY Check the project launcher.')
+  await expect(page.locator('.session-state')).toHaveText('error')
+  await expect(page.getByText('No workers started', {exact:true}).first()).toBeAttached()
+  await page.reload()
+  await page.getByRole('button', {name:'Reuse team'}).click()
+  const dialog = page.getByRole('dialog', {name:'Reuse team'})
+  await expect(dialog.getByLabel('Prompt', {exact:true})).toHaveValue('TEAM-RETRY Check the project launcher.')
+  await expect(dialog.getByLabel('Role for worker 1')).toHaveValue('Frontend')
+  await expect(dialog.getByLabel('Assignment for worker 1')).toHaveValue('Check keyboard navigation.')
+  await expect(dialog.getByLabel('Allow edits in a separate worktree for worker 1')).not.toBeChecked()
+  expect(turnStarts(await readLog())).toBe(before)
+})
+
+test('prevents a duplicate team launch while the first request is still starting', async ({page}) => {
+  const errors = await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  const prior = new Set((await projectSessions()).map(session => session.id))
+  let teamPosts = 0
+  let release: (() => void) | undefined
+  const held = new Promise<void>(resolveHold => {release = resolveHold})
+  await page.route('**/api/teams', async route => {
+    teamPosts += 1
+    await held
+    await route.continue()
+  })
+  await page.getByLabel('Prompt', {exact: true}).fill(HANG)
+  await page.getByRole('button', {name: 'Run team', exact: true}).click()
+  try {
+    const starting = page.getByRole('button', {name: 'Starting…'})
+    await expect(starting).toBeVisible()
+    await expect(starting).toBeDisabled()
+    await expect(page.getByLabel('Prompt', {exact: true})).toBeDisabled()
+    await expect(page.getByRole('button', {name: 'Team', exact: true})).toBeDisabled()
+    expect(teamPosts).toBe(1)
+    release?.()
+    await expect(page.locator('.session-pane')).toBeVisible()
+    await expectWorkersRunning(page)
+    expect(teamPosts).toBe(1)
+    expect((await projectSessions()).filter(session => !prior.has(session.id))).toHaveLength(3)
+    await page.getByRole('button', {name: 'Stop team'}).click()
+    await expect(page.locator('.session-state')).toHaveText('stopped')
+  } finally {
+    release?.()
+  }
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('keeps team assignments but never restores a write grant', async ({page}) => {
+  await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  const add = page.getByRole('button', {name: 'Add worker'})
+  await add.focus()
+  await page.keyboard.press('Enter')
+  const role = page.getByLabel('Role for worker 3')
+  await expect(role).toBeFocused()
+  await role.fill('Docs')
+  await page.getByLabel('Assignment for worker 3').fill('Review examples.')
+  const write = page.getByLabel('Allow edits in a separate worktree for worker 3')
+  await write.check()
+  await page.getByLabel('Prompt', {exact:true}).fill('Document the behavior.')
+  await page.reload()
+  await expect(role).toHaveValue('Docs')
+  await expect(write).not.toBeChecked()
+  await expect(page.getByLabel('Assignment for worker 3')).toHaveValue('Review examples.')
+  await page.getByRole('button', {name: 'Remove Docs'}).click()
+  await expect(page.getByLabel('Role for worker 2')).toBeFocused()
+  await page.getByRole('button', {name: 'Discard draft'}).click()
+  await expect(page.getByRole('button', {name: 'Team',exact:true})).toHaveAttribute('aria-pressed','false')
+})
+
+test('applies a reviewed worker patch only after explicit confirmation', async ({page}) => {
+  test.setTimeout(60_000)
+  const git = (...args: string[]) => execFileSync('git', [
+    '-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'),
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args,
+  ], {cwd:projectRoot, env:sanitizedGitEnv(), windowsHide:true, encoding:'utf8'})
+  git('init','-q')
+  git('add','README.md')
+  git('commit','-qm','Initial fixture')
+  const file = join(projectRoot, 'worker result.ts')
+  await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  await page.getByLabel('Allow edits in a separate worktree for worker 1').check()
+  await launchTeam(page, 'TEAM-WRITE Create a file for review.')
+  await advanceWorkers()
+  await expect(page.locator('.session-state')).toHaveText('complete', {timeout:30000})
+  const review = teamPanel(page).getByRole('button', {name:'Review changes from Implementation'})
+  const modal = page.getByRole('dialog', {name:/Worktree/})
+  await memberButton(page, 'Implementation', 'complete').click()
+  await page.locator('.turn-diff').getByRole('button', {name:'Worktree', exact:true}).click()
+  await expect(modal).toContainText('worker result.ts', {timeout:15000})
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', {name:'Back to lead'}).click()
+  await review.click()
+  await expect(modal.getByText('worker result.ts',{exact:true})).toBeVisible({timeout:15000})
+  await expect(modal).toContainText('export const answer = 42')
+  await auditTeam(page)
+  await modal.getByRole('button',{name:'Apply 1 file',exact:true}).click()
+  await expect(modal.getByRole('button',{name:'Cancel'})).toBeFocused()
+  await modal.getByRole('button',{name:'Cancel'}).click()
+  await expect(modal.getByRole('button',{name:'Apply 1 file',exact:true})).toBeFocused()
+  await expect(readFile(file)).rejects.toMatchObject({code:'ENOENT'})
+  await modal.getByRole('button',{name:'Apply 1 file',exact:true}).click()
+  await modal.getByRole('button',{name:'Apply to project'}).click()
+  await expect(modal).toContainText('Applied 1 file', {timeout:15000})
+  expect((await readFile(file,'utf8')).trim()).toBe('export const answer = 42')
+  expect(git('diff','--cached','--name-only')).toBe('')
+  await page.keyboard.press('Escape')
+  await expect(modal).toHaveCount(0)
+  await review.click()
+  await expect(modal).toContainText('already present', {timeout:15000})
+  await expect(modal.getByRole('button',{name:'Apply 1 file',exact:true})).toHaveCount(0)
+  await modal.getByRole('button',{name:'Review project'}).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.changes-files')).toContainText('worker result.ts')
+})
+
+test('keeps team setup, roster, and worker navigation usable at compact widths', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844})
+  const errors = await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  await expect(page.getByRole('button', {name: 'Team', exact: true})).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Run team', exact: true})).toBeInViewport({ratio:1})
+  await page.getByLabel('Role for worker 1').scrollIntoViewIfNeeded()
+  await expect(page.getByLabel('Role for worker 1')).toBeVisible()
+  await page.getByLabel('Role for worker 2').scrollIntoViewIfNeeded()
+  await expect(page.getByLabel('Role for worker 2')).toBeVisible()
+  await page.getByRole('button', {name: 'Run team', exact: true}).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', {name: 'Run team', exact: true})).toBeVisible()
+  await launchTeam(page, HANG)
+  await expectWorkersRunning(page)
+  await expect(teamPanel(page)).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Stop team'})).toBeVisible()
+  await memberButton(page, 'Verification', 'running').click()
+  await expect(page.getByRole('button',{name:'Stop worker',exact:true})).toBeVisible()
+  await expect(page.getByRole('region', {name: 'Team member'})).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Back to lead'})).toBeVisible()
+  await page.getByRole('button', {name: 'Back to lead'}).click()
+  await expect(page.getByRole('region', {name: 'Team'})).toBeVisible()
+  await page.setViewportSize({width: 320, height: 640})
+  await expect(page.getByRole('button', {name: 'Stop team'})).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Stop Implementation'})).toBeVisible()
+  await page.getByRole('button', {name: 'Stop team'}).click()
+  await expect(page.locator('.session-state')).toHaveText('stopped')
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})

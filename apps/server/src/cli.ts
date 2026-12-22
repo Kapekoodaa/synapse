@@ -1,12 +1,14 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { stopProviderProcess } from './providerProcess'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
+import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { text: string; seen: boolean; ids: Map<string, string>; session: string }
+type State = { text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -113,6 +115,8 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
   if (type === 'result') {
     const result = str(obj.result)
     identify(job,state,str(obj.session_id))
+    const usage = grokTurnUsage(obj, state.session)
+    if (usage) job.hooks.usage?.(usage)
     if (obj.is_error === true) job.hooks.event('error', result || 'Grok reported an error')
     else if (result && !state.seen) takeText(job, state, result)
     return
@@ -134,68 +138,22 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
   if (!part) return
   const partType = str(part.type)
   if (partType === 'reasoning' || partType === 'thinking') return
+  if (type === 'step_finish' || partType === 'step-finish') {
+    const usage = openCodeTurnUsage(state.openUsage, obj, part, state.session)
+    if (usage) job.hooks.usage?.(usage)
+    return
+  }
   if (partType === 'text' || type === 'text') takeText(job, state, str(part.text), str(part.id))
-  else if (partType === 'tool_use' || type === 'tool_use') job.hooks.event('tool', str(part.text) || str(part.tool) || 'tool')
-}
-
-function cliStopped(child: ChildProcess): boolean {
-  return child.exitCode !== null || child.signalCode !== null
-}
-
-function stopGroup(child: ChildProcess): void {
-  const pid = child.pid
-  const kill = (sig: NodeJS.Signals): void => {
-    try {
-      if (pid) process.kill(-pid, sig)
-      else child.kill(sig)
-    } catch {
-      try { child.kill(sig) } catch { /* already exited */ }
-    }
-  }
-  kill('SIGTERM')
-  const timer = setTimeout(() => kill('SIGKILL'), 2000)
-  child.once('exit', () => clearTimeout(timer))
-}
-
-function stopDirect(child: ChildProcess): void {
-  try { child.kill() } catch { /* already exited */ }
-  const timer = setTimeout(() => {
-    try { child.kill() } catch { /* already exited */ }
-  }, 2000)
-  child.once('exit', () => clearTimeout(timer))
-}
-
-function stopCli(child: ChildProcess): void {
-  if (process.platform === 'win32') stopDirect(child)
-  else stopGroup(child)
-}
-
-function waitForCli(child: ChildProcess, ms: number): Promise<void> {
-  if (cliStopped(child)) return Promise.resolve()
-  return new Promise(resolve => {
-    const timer = setTimeout(resolve, ms)
-    const done = (): void => {
-      clearTimeout(timer)
-      resolve()
-    }
-    child.once('close', done)
-    child.once('exit', done)
-    child.once('error', done)
-  })
-}
-
-async function ensureStopped(child: ChildProcess): Promise<void> {
-  if (cliStopped(child)) return
-  stopCli(child)
-  await waitForCli(child, 5000)
-  if (!cliStopped(child)) {
-    try { child.kill() } catch { /* already exited */ }
-    await waitForCli(child, 1000)
-  }
+  else if (partType === 'tool_use' || type === 'tool_use') job.hooks.event('tool', str(part.tool) || str(part.name) || 'tool')
 }
 
 function grokArgs(job: Job): string[] {
   const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', job.session.writable ? 'default' : 'plan']
+  // Headless Grok can't prompt for an edit. Only grant file edits relative to
+  // a verified, opted-in worker checkout. Never auto-approve shell commands.
+  if (job.session.writable && job.session.team?.base && job.session.team.index > 0) {
+    args.push('--allow', 'Edit(./**)', '--allow', 'Write(./**)')
+  }
   if (job.session.externalId) args.push('--resume', job.session.externalId)
   args.push('-p')
   return args
@@ -232,6 +190,7 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
     ? openCodeCommand(job.project, openArgs(job))
     : {file: resolveCli('grok'), args: grokArgs(job)}
   if (!file) throw new Error('Grok Build is not available')
+  job.signal.throwIfAborted()
   const child = spawn(file, args, {
     cwd: job.project.root,
     detached: process.platform !== 'win32',
@@ -243,54 +202,51 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
   const stdout = child.stdout
   const stderr = child.stderr
   if (!stdin || !stdout || !stderr) {
-    await ensureStopped(child)
+    await stopProviderProcess(child)
     throw new Error('Failed to open CLI pipes')
   }
-  const state: State = { text: '', seen: false, ids: new Map(), session: '' }
+  const state: State = { text: '', seen: false, ids: new Map(), session: '', openUsage: emptyOpenCodeUsage() }
   let err = ''
   stderr.on('data', (chunk: Buffer | string) => {
     if (err.length < 8000) err += String(chunk).slice(0, 8000 - err.length)
   })
   const rl = createInterface({ input: stdout, crlfDelay: Infinity })
   let protocolError: Error|undefined
-  rl.on('line', (line) => {
-    if(protocolError || job.signal.aborted)return
-    const trimmed = line.trim()
-    if (!trimmed) return
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (!rec(parsed)) return
-      if (provider === 'grok') grokLine(job, state, parsed)
-      else openLine(job, state, parsed)
-    } catch(error) {
-      if(error instanceof SyntaxError) return
-      protocolError=error instanceof Error?error:new Error('Provider response failed')
-      stopCli(child)
-    }
-  })
+  let stopping: Promise<void> | undefined
   const code = await new Promise<number | null>((resolve) => {
-    let settled = false
     const finish = (exit: number | null): void => {
-      if (settled) return
-      settled = true
+      job.signal.removeEventListener('abort', stop)
       resolve(exit)
     }
-    const onAbort = (): void => {
-      stopCli(child)
-      void waitForCli(child, 5000).then(() => finish(null))
+    const stop = (): void => {
+      stopping ??= stopProviderProcess(child)
+      void stopping.then(() => finish(null))
     }
-    job.signal.addEventListener('abort', onAbort, { once: true })
-    if (job.signal.aborted) onAbort()
-    child.once('error', () => finish(null))
-    child.once('close', (exit) => {
-      job.signal.removeEventListener('abort', onAbort)
-      finish(exit)
+    rl.on('line', (line) => {
+      if (protocolError || job.signal.aborted) return
+      const trimmed = line.trim()
+      if (!trimmed) return
+      try {
+        const parsed: unknown = JSON.parse(trimmed)
+        if (!rec(parsed)) return
+        if (provider === 'grok') grokLine(job, state, parsed)
+        else openLine(job, state, parsed)
+      } catch (error) {
+        if (error instanceof SyntaxError) return
+        protocolError = error instanceof Error ? error : new Error('Provider response failed')
+        stop()
+      }
     })
+    child.once('error', stop)
+    child.once('close', finish)
+    job.signal.addEventListener('abort', stop, {once: true})
     stdin.on('error', () => undefined)
-    stdin.end(job.prompt)
+    if (job.signal.aborted) stop()
+    else stdin.end(job.prompt)
   })
   rl.close()
-  await ensureStopped(child)
+  // The provider may close before its tools. Do not release the session early.
+  await stopping
   if (job.signal.aborted) {
     job.hooks.event('info', 'Stopped')
     return

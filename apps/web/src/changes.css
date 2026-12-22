@@ -524,3 +524,31 @@
     transition: none;
   }
 }
+
+.dialog.large:has(.worker-changes) {
+  display:flex;
+  flex-direction:column;
+  height:min(86dvh,780px);
+  overflow:hidden;
+}
+.dialog:has(.worker-changes) .dialog-head h2 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.dialog .worker-changes { padding:0; background:transparent; overflow:auto }
+.worker-changes .changes-head h2 { font-size:var(--type-control); font-weight:550 }
+.worker-changes .changes-body { min-height:min(310px,45dvh) }
+.worker-patch {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  padding-top:10px;
+  border-top:1px solid var(--line);
+  font-size:var(--type-control);
+}
+.worker-patch .error { width:100% }
+.worker-patch > span { flex:1 1 200px; display:flex; align-items:center; gap:6px; overflow-wrap:anywhere; text-wrap:pretty; line-height:1.5 }
+.worker-patch .primary { margin-left:auto }
+@container (max-width:560px) {
+  .worker-changes .changes-body { min-height:380px }
+  .worker-patch .btn { flex:1 1 auto }
+  .worker-patch > span { flex-basis:100% }
+}

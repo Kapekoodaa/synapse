@@ -5,10 +5,10 @@ import {diffChunks} from './diffChunks'
 import {Counts, DiffView} from './DiffView'
 import './turnDiff.css'
 
-type Props = {text:string; onFile?:(path:string)=>void; copy:ReactNode}
+type Props = {text:string; onFile?:(path:string)=>void; worktree:boolean; copy:ReactNode}
 
 // Keep the provider's recorded diff separate from the current checkout.
-export const TurnDiff = memo(function TurnDiff({text,onFile,copy}:Props){
+export const TurnDiff = memo(function TurnDiff({text,onFile,worktree,copy}:Props){
   const [picked,setPicked]=useState('')
   const [raw,setRaw]=useState(false)
   const files=useMemo(()=>text.startsWith('diff --git ')?diffChunks(text):null,[text])
@@ -37,8 +37,9 @@ export const TurnDiff = memo(function TurnDiff({text,onFile,copy}:Props){
       <DiffView key={selected} diff={shown} label={'Recorded diff for '+selected} compact/>}
     <footer className="row">
       <FileDiff size={14}/><span title={selected}><bdi dir="ltr">{selected}</bdi></span>
-      {onFile&&<button type="button" className="btn ghost sm" title="Review the current local Git changes for this path"
-        onClick={()=>onFile(selected)}>Local changes<ArrowUpRight size={14}/></button>}
+      {onFile&&<button type="button" className="btn ghost sm"
+        title={worktree ? "Review this path in the worker’s worktree" : "Review the current local Git changes for this path"}
+        onClick={()=>onFile(selected)}>{worktree ? 'Worktree' : 'Local changes'}<ArrowUpRight size={14} aria-hidden/></button>}
     </footer>
   </section>
 })

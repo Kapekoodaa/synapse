@@ -247,3 +247,24 @@
   .compose-option,.run-form-send,.composer-popover,.run-form-chip { border:1px solid ButtonBorder }
   .run-form .run-form-send:disabled { color:GrayText }
 }
+
+.composer-foot .team-option { flex:none }
+.composer-foot .team-option[aria-pressed=true] {
+  background:var(--control-face);
+  color:var(--text);
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+.composer-foot .team-option[aria-pressed=true] svg { color:var(--accent) }
+.composer-foot .location-option { min-width:0 }
+@container compose (max-width:630px) {
+  .composer-foot:has(.team-option) .run-form-hint { display:none }
+}
+@container compose (max-width:390px) {
+  .composer-foot:has(.team-option) .compose-option.location-option { max-width:calc(100% - 150px) }
+  .composer-foot:has(.team-option) .location-option :is(.compose-branch,svg:nth-of-type(2)) { display:none }
+  .composer-foot:has(.run-form-count) .team-option span { display:none }
+}
+@container compose (max-width:300px) {
+  .composer-foot:has(.team-option) .preview-option span { display:none }
+  .composer-foot:has(.run-form-count) .location-option span { display:none }
+}

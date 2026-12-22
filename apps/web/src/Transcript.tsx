@@ -33,6 +33,7 @@ function ToolUpdates({entries}: {entries: Entry[]}) {
 
 interface Actions {
   provider: Provider
+  worktree: boolean
   onCopy: (id:string, text:string)=>void
   onMemory: (body:string)=>void
   onFile?: (path:string)=>void
@@ -48,7 +49,7 @@ interface EntryProps extends Actions {
 }
 
 const Message = memo(function Message({
-  entry, provider, latest, pending, busy, copied, onCopy, onMemory, onFile, onDecision,
+  entry, provider, worktree, latest, pending, busy, copied, onCopy, onMemory, onFile, onDecision,
 }: EntryProps) {
   const agent = entry.type === 'agent'
   const role = agent ? names[provider] : pending ? 'Approval needed' : labels[entry.type]
@@ -60,7 +61,7 @@ const Message = memo(function Message({
   </button>
   if (entry.type === 'diff' && latest) {
     return <article data-message={entry.id} className="session-entry diff">
-      <TurnDiff text={entry.text} onFile={onFile} copy={copy}/>
+      <TurnDiff text={entry.text} onFile={onFile} worktree={worktree} copy={copy}/>
     </article>
   }
   return (
