@@ -6,8 +6,8 @@ import { active } from '../../../packages/shared/src/model'
 import type { Entry, Hooks, Job, Note, Provider, Session, Signal, SavedThread, LinkProvider } from '../../../packages/shared/src/model'
 
 import { attach, MAX_INPUT, type Reference } from '../../../packages/shared/src/context'
-import { relative,isAbsolute } from 'node:path'
 import { redact } from './redact'
+import { relativeChangedPath } from './sessionPaths'
 const TIMEOUT = 45 * 60 * 1000
 const STREAM_FLUSH_MS = 200
 
@@ -184,8 +184,8 @@ export class Runs {
       const hooks: Hooks = {
         changed: path => {
           if (!this.owned(session.id, abort)) return
-          const local=relative(project.root,isAbsolute(path)?path:project.root+'/'+path)
-          if (!local || local==='..' || local.startsWith('../') || local.includes('\0'))return
+          const local=relativeChangedPath(project.root,path)
+          if (!local)return
           const current=this.session(session.id)
           const paths=current.changedFiles??[]
           if(paths.length>=300 || paths.includes(local))return

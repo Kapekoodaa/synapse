@@ -6,4 +6,6 @@ import './app.css'
 import './detail.css'
 import './graph.css'
 import App from './App'
+import './workspace.css'
+import './motion.css'
 createRoot(document.getElementById('root')!).render(<App/>)

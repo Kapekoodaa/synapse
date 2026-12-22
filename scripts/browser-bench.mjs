@@ -123,7 +123,7 @@ async function searchTarget(page) {
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: 'Quick find' })
   await dialog.waitFor({ state: 'visible' })
-  await dialog.getByPlaceholder('Search notes, tasks, memory, sessions…').fill(TARGET)
+  await dialog.getByRole('combobox', { name: 'Quick find' }).fill(TARGET)
   await dialog.locator('.palette-item').filter({ hasText: TARGET }).first().click()
   await page.locator('.note-pane').waitFor({ state: 'visible' })
   const title = await page.locator('.note-title').innerText()
@@ -149,8 +149,9 @@ try {
   const boot = performance.now()
   home = await mkdtemp(join(tmpdir(), 'synapse-bench-'))
   vaultRoot = await mkdtemp(join(tmpdir(), 'synapse-vault-'))
-  server = spawn('node', ['dist/server.mjs'], {
+  server = spawn(process.execPath, ['dist/server.mjs'], {
     cwd: process.cwd(),
+    windowsHide: true,
     env: { ...process.env, SYNAPSE_HOME: home, SYNAPSE_PORT: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -165,6 +166,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1536, height: 864 } })
   page.setDefaultTimeout(TIMEOUT)
   await page.goto(appUrl)
+  await page.getByRole('button', {name:'Project map', exact:true}).click()
   await waitGraph(page)
   console.log(`startup ${(performance.now() - boot).toFixed(0)}ms`)
 
@@ -181,8 +183,7 @@ try {
       } catch {
         await select.selectOption({ label: name })
       }
-      await waitGraph(page)
-      await page.getByRole('button', { name: 'Universe' }).click()
+      await page.getByRole('button', { name: 'Project map', exact: true }).click()
       await waitGraph(page)
       await page.locator('.graph').getByRole('button', { name: 'Fit' }).click()
       const count = (await page.locator('.graph-count').innerText()).trim()

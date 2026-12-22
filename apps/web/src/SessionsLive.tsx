@@ -41,7 +41,9 @@ export function SessionsLive({ sessions, streams, onOpen }: SessionsLiveProps) {
                 onClick={() => onOpen(session.id)}
               >
                 <span className="run-grid-top">
-                  <ProviderIcon provider={session.provider} size={16} />
+                  <span className="run-grid-icon" aria-hidden="true">
+                    <ProviderIcon provider={session.provider} size={18} />
+                  </span>
                   <span className="run-grid-title">{session.title}</span>
                 </span>
                 <span className="run-grid-meta">

@@ -36,7 +36,16 @@ it('exercises the local workspace server', async () => {
     live = await serve(folder, '', 0)
     expect((await call('/api/workspace', undefined, '')).status).toBe(401)
     expect((await call('/api/workspace', undefined, live.token, 'http://evil.test')).status).toBe(403)
+    expect((await call('/api/providers/refresh', {}, '')).status).toBe(401)
+    expect((await call('/api/providers/refresh', {path:secret})).status).toBe(400)
+    const detected = await call('/api/providers/refresh', {})
+    expect(detected.status).toBe(200)
+    expect(detected.data).toEqual({codex:expect.any(Boolean), grok:expect.any(Boolean), opencode:expect.any(Boolean)})
+    expect((await workspace()).providers).toEqual(detected.data)
     expect((await call('/api/projects', { name: '' })).status).toBe(400)
+    for (const remotePath of ['relative', '/srv/\0demo', '/srv/demo\nextra', '/srv/demo\rextra']) {
+      expect((await call('/api/projects', {name:'Remote', remote:'user@host', remotePath})).status).toBe(400)
+    }
     const created = await call('/api/projects', { name: 'Demo', root, vault })
     expect(created.status).toBe(200)
     const project = created.data as Project

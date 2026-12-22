@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Project, Provider, Session, Status } from '../../../packages/shared/src/model'
+import { portableChangedPath } from './sessionPaths'
 import type { Store } from './store'
 
 import { MAX_FILE, MAX_TOTAL, MAX_FILES } from './files'
@@ -35,7 +36,15 @@ function safe(path: string): string {
   if (path.split('/').some((part) => part.length === 0 || part === '.' || part === '..')) fail(`Invalid path: ${path}`)
   return path
 }
+function nativeAbsolute(path: string): boolean {
+  if (!path || path.includes('\0') || !isAbsolute(path)) return false
+  if (process.platform === 'win32') {
+    return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\') || path.startsWith('//')
+  }
+  return path.startsWith('/')
+}
 function under(path: string, folder: string): boolean {
+  if (!nativeAbsolute(path) || !nativeAbsolute(folder)) return false
   const resolved = resolve(path)
   const root = resolve(folder)
   return resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep)
@@ -122,6 +131,12 @@ function parseProject(data: string): Project {
   return { id: p.id, name: p.name, root: p.root, vault: p.vault, description: p.description, remote: p.remote, remotePath: p.remotePath }
 }
 
+function optionalFlag(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') fail('Backup session record is invalid.')
+  return value
+}
+
 function parseSession(data: string): Session {
   const s = rec(JSON.parse(data) as unknown)
   if (typeof s.id !== 'string' || typeof s.projectId !== 'string' || typeof s.title !== 'string' || typeof s.model !== 'string' || typeof s.externalId !== 'string' || typeof s.updated !== 'number' || typeof s.writable !== 'boolean' || typeof s.location !== 'string' || !Array.isArray(s.context)) fail('Backup session record is invalid.')
@@ -132,13 +147,18 @@ function parseSession(data: string): Session {
   if (s.changedFiles !== undefined) {
     if (!Array.isArray(s.changedFiles) || s.changedFiles.length > 300) fail('Backup file history is invalid.')
     changedFiles = s.changedFiles.map((file: unknown) => {
-      if (typeof file !== 'string' || !file || file.includes('\0') || file.startsWith('/') || file.split('/').includes('..')) {
-        fail('Backup file history is invalid.')
-      }
-      return file
+      if (typeof file !== 'string') fail('Backup file history is invalid.')
+      const portable = portableChangedPath(file)
+      if (!portable) fail('Backup file history is invalid.')
+      return portable
     })
   }
-  return { changedFiles, id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
+  const session: Session = { changedFiles, id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
+  const pinned = optionalFlag(s.pinned)
+  const archived = optionalFlag(s.archived)
+  if (pinned !== undefined) session.pinned = pinned
+  if (archived !== undefined) session.archived = archived
+  return session
 }
 
 function rowText(row: unknown): string {
@@ -246,9 +266,13 @@ export function restoreProfile(backup: string, target: string): void {
         db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify({ ...project, root: liveRoot, vault: liveVault }), project.id)
       }
       for (const row of db.prepare('SELECT data FROM sessions').all()) {
+        const raw = rec(JSON.parse(rowText(row)) as unknown)
         const session = parseSession(rowText(row))
-        const location = session.location.startsWith('/') ? remap(session.location, manifest.sourceFolder, dest) : session.location
-        if (location !== session.location) db.prepare('UPDATE sessions SET data=? WHERE id=?').run(JSON.stringify({ ...session, location }), session.id)
+        const location = isAbsolute(session.location) ? remap(session.location, manifest.sourceFolder, dest) : session.location
+        const filesChanged = JSON.stringify(session.changedFiles ?? null) !== JSON.stringify(raw.changedFiles ?? null)
+        if (location !== session.location || filesChanged) {
+          db.prepare('UPDATE sessions SET data=? WHERE id=?').run(JSON.stringify({ ...session, location }), session.id)
+        }
       }
     } finally {
       db.close()

@@ -1,6 +1,7 @@
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { removeTree } from './codex-fixture'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { serve } from '../apps/server/src/server'
@@ -90,8 +91,8 @@ describe('partial stream replay', () => {
 
   beforeEach(async () => {
     folder = await mkdtemp(join(tmpdir(), 'synapse-replay-'))
-    root = join(folder, 'project')
-    vault = join(root, 'vault')
+    root = resolve(folder, 'project')
+    vault = resolve(root, 'vault')
     await mkdir(vault, { recursive: true })
     live = await serve(folder, '', 0)
   })
@@ -109,7 +110,7 @@ describe('partial stream replay', () => {
     const current = live
     live = undefined
     if (current) await withTimeout(current.close(), CLOSE_MS, 'server close timed out')
-    if (folder) await rm(folder, { recursive: true, force: true })
+    if (folder) await removeTree(folder)
   })
 
   function server(): Live {

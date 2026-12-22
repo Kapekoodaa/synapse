@@ -1,0 +1,273 @@
+.file-map {
+  --map-line: color-mix(in srgb, var(--line) 72%, transparent);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  container: source-map / inline-size;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.file-map-stage button svg,
+.file-map-head svg {
+  stroke-width: 1.75;
+}
+
+.file-map-head {
+  padding: 4px 10px;
+  min-height: 32px;
+  color: var(--muted);
+}
+
+.file-map-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #4a4d52 transparent;
+  background-color: var(--panel);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 28%, transparent) 0.7px, transparent 1.05px);
+  background-size: 18px 18px;
+  background-position: center;
+}
+
+.file-map-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.file-map-scroll::-webkit-scrollbar-thumb {
+  background: #4a4d52;
+  border-radius: var(--radius);
+}
+
+.file-map-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.file-map-stage {
+  position: relative;
+  flex: none;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.file-map-links {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.file-map-curve {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 72%, transparent);
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.file-map-curve.test,
+.file-map-curve.source {
+  stroke: var(--muted);
+  stroke-dasharray: 0.045 0.035;
+}
+
+.file-map-curve.hot {
+  stroke: var(--accent);
+  stroke-width: 1.7;
+}
+
+.file-map-stage .code-hub,
+.file-map-stage .code-neighbor {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--map-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  font-size: 12.5px;
+}
+
+.file-map-stage .code-hub {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.file-map-stage .code-hub svg { color: var(--accent); }
+.file-map-stage .code-neighbor.import svg { color: #9ec9d8; }
+.file-map-stage .code-neighbor.test svg { color: #e7c68d; }
+.file-map-stage .code-neighbor.source svg { color: #c5d7a8; }
+
+.file-map-stage .code-neighbor:hover {
+  border-color: var(--map-line);
+  background: var(--selected);
+}
+
+.file-map-stage .code-hub:hover {
+  border-color: color-mix(in srgb, var(--accent) 62%, var(--line));
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+}
+
+.file-map-stage button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.file-map-stage button > span { min-width: 0; flex: 1; }
+.file-map-stage small span { display: inline; }
+
+.file-map-stage b,
+.file-map-stage small {
+  display: block;
+  overflow: hidden;
+}
+
+.file-map-stage b {
+  font-weight: 560;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.file-map-stage small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 450;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.file-map-path {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.file-map-foot {
+  padding: 8px 12px 12px;
+}
+
+.file-map p,
+.file-map-foot p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.file-map-empty {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.file-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 4px !important;
+  font-size: 11px;
+}
+
+.file-map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.file-map-legend i {
+  display: inline-block;
+  width: 18px;
+  height: 0;
+  border-top: 1.5px solid var(--accent);
+}
+
+.file-map-legend i.heuristic {
+  border-top-style: dashed;
+  border-top-color: var(--muted);
+}
+
+.file-map-head .icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .file-map-curve.import {
+    animation: file-map-grow 0.42s ease both;
+  }
+  .file-map-curve.test,
+  .file-map-curve.source {
+    animation: file-map-fade 0.42s ease both;
+  }
+  .file-map-stage .code-hub,
+  .file-map-stage .code-neighbor {
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+  }
+}
+
+@keyframes file-map-grow {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes file-map-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (forced-colors: active) {
+  .file-map-scroll { background: Canvas; }
+  .file-map-stage .code-hub,
+  .file-map-stage .code-neighbor {
+    border-color: ButtonBorder;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .file-map-stage .code-hub { outline: 1px solid Highlight; }
+  .file-map-curve { stroke: CanvasText; }
+  .file-map-stage button:focus-visible,
+  .file-map-head .icon:focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .file-map-legend i { border-top-color: CanvasText; }
+}
+
+@container source-map (max-width: 599px) {
+  .file-map-stage.orbit .code-neighbor .dir { display: none; }
+}
+
+@container source-map (max-width: 539px) {
+  .file-map-stage.stack .code-hub,
+  .file-map-stage.stack .code-neighbor {
+    padding: 8px 10px;
+  }
+  .file-map-foot { padding: 8px 10px 12px; }
+}
+
+@container source-map (max-width: 360px) {
+  .file-map-foot { padding-inline: 10px; padding-bottom: 12px; }
+  .file-map-legend { gap: 6px 10px; }
+}

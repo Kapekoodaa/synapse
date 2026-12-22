@@ -1,145 +1,359 @@
-import {useEffect,useMemo,useState} from 'react'
-import {FolderGit2,GitBranch,RefreshCw} from 'lucide-react'
-import type {Project,Session} from '../../../packages/shared/src/model'
-import type {GitInfo} from '../../server/src/git'
-import {api,ApiError} from './api'
+import {useEffect, useMemo, useRef, useState, type KeyboardEvent} from 'react'
+import {ChevronDown, ChevronLeft, ChevronRight, FileCode2, FolderGit2, GitBranch, RefreshCw} from 'lucide-react'
+import type {Project, Session} from '../../../packages/shared/src/model'
+import type {GitFile, GitInfo} from '../../server/src/git'
+import {api, ApiError} from './api'
+import {
+  canInspectTrackedFile,
+  changeStats,
+  fileBaseName,
+  fileDirName,
+  fileStatusLabel,
+  isUntrackedStatus,
+  type ChangeCount,
+} from './changeStats'
+import {diffChunks} from './diffChunks'
+import {Counts, DiffView} from './DiffView'
 
-function tone(line:string){
-  if(line.startsWith('+')&&!line.startsWith('+++'))return 'rgba(63,185,80,.16)'
-  if(line.startsWith('-')&&!line.startsWith('---'))return 'rgba(248,81,73,.16)'
+function observedFiles(session: Session) {
+  return session.changedFiles ?? []
 }
-function quotedEnd(text:string,start:number){
-  for(let i=start+1;i<text.length;i++){if(text[i]==='\\'){i++;continue}if(text[i]==='"')return i}
-  return -1
-}
-function decodeQuoted(raw:string){
-  if(raw.length<2||raw[0]!=='"'||raw[raw.length-1]!=='"')return null
-  const bytes:number[]=[]
-  for(let i=1;i<raw.length-1;i++){
-    if(raw[i]!=='\\'){bytes.push(raw.charCodeAt(i));continue}
-    const n=raw[++i]
-    if(!n)return null
-    if(n>='0'&&n<='7'){
-      let oct=n
-      if(raw[i+1]>='0'&&raw[i+1]<='7')oct+=raw[++i]
-      if(raw[i+1]>='0'&&raw[i+1]<='7')oct+=raw[++i]
-      bytes.push(parseInt(oct,8));continue
-    }
-    const map:Record<string,number>={n:10,t:9,r:13,'"':34,'\\':92,a:7,b:8,f:12,v:11}
-    if(map[n]===undefined)return null
-    bytes.push(map[n])
-  }
-  try{return new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(bytes))}catch{return null}
-}
-function sidePath(value:string){return value.startsWith('a/')||value.startsWith('b/')?value.slice(2):value}
-function headerPath(line:string){
-  if(!line.startsWith('diff --git '))return null
-  const rest=line.slice(11)
-  if(rest[0]==='"'){
-    const endA=quotedEnd(rest,0)
-    if(endA<0)return null
-    const after=rest.slice(endA+1).trimStart()
-    if(after[0]!=='"')return null
-    const endB=quotedEnd(after,0)
-    if(endB<0||after.slice(endB+1).trim())return null
-    const b=decodeQuoted(after.slice(0,endB+1))
-    return b?sidePath(b):null
-  }
-  if(!rest.startsWith('a/'))return null
-  let idx=rest.indexOf(' b/')
-  while(idx!==-1){const a=rest.slice(2,idx),b=rest.slice(idx+3);if(a===b)return a;idx=rest.indexOf(' b/',idx+1)}
-  const last=rest.lastIndexOf(' b/')
-  return last>1?rest.slice(last+3):null
-}
-function chunks(diff:string){
-  if(!diff)return new Map<string,string>()
-  const map=new Map<string,string>()
-  let path:string|null=null
-  let buf:string[]=[]
-  const flush=()=>{if(path&&buf.length)map.set(path,buf.join('\n'));path=null;buf=[]}
-  for(const line of diff.split('\n')){
-    if(line.startsWith('diff --git ')){flush();path=headerPath(line);if(!path)return null;buf=[line]}
-    else if(path)buf.push(line)
-  }
-  flush()
-  return map
-}
-function currentPath(path:string){const at=path.indexOf(' -> ');return at===-1?path:path.slice(at+4)}
-function observedFiles(session:Session){return (session as Session&{changedFiles?:string[]}).changedFiles??[]}
 
-export function Changes({project,onError,focusPath,sessions}:{project:Project;onError:(message:string)=>void;focusPath?:string;sessions?:Session[]}){
-  const [git,setGit]=useState<GitInfo|null>(null)
-  const [ready,setReady]=useState(false)
-  const [loading,setLoading]=useState(true)
-  const [error,setError]=useState('')
-  const [tick,setTick]=useState(0)
-  const [picked,setPicked]=useState(focusPath??'')
+function fileDomId(scope: string, index: number) {
+  return `changes-${scope}-${index}`
+}
 
-  useEffect(()=>{setPicked(focusPath??'')},[focusPath])
-  useEffect(()=>{
-    let live=true
-    setLoading(true);setError('')
-    api<{git:GitInfo|null}>('git/'+project.id).then(data=>{
-      if(!live)return
-      setGit(data.git);setReady(true);setLoading(false)
-    }).catch(err=>{
-      if(!live)return
-      const message=err instanceof ApiError?err.message:'Failed to load git status'
-      setError(message);onError(message);setLoading(false)
+export function Changes({
+  project,
+  onError,
+  focusPath,
+  sessions,
+  onInspectFile,
+}: {
+  project: Project
+  onError: (message: string) => void
+  focusPath?: string
+  sessions?: Session[]
+  onInspectFile?: (path: string) => void
+}) {
+  const [git, setGit] = useState<GitInfo | null>(null)
+  const [ready, setReady] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [tick, setTick] = useState(0)
+  const [picked, setPicked] = useState(focusPath ?? '')
+  const filesRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => { setPicked(focusPath ?? '') }, [focusPath])
+  useEffect(() => {
+    let live = true
+    setLoading(true)
+    setError('')
+    api<{git: GitInfo | null}>('git/' + project.id).then(data => {
+      if (!live) return
+      setGit(data.git)
+      setReady(true)
+      setLoading(false)
+    }).catch(err => {
+      if (!live) return
+      const message = err instanceof ApiError ? err.message : 'Failed to load git status'
+      setGit(null)
+      setError(message)
+      onError(message)
+      setLoading(false)
     })
-    return()=>{live=false}
-  },[project.id,tick])
+    return () => { live = false }
+  }, [project.id, tick, onError])
 
-  const parsed=useMemo(()=>git?chunks(git.diff):null,[git])
-  const selected=picked?currentPath(picked):''
-  const observed=useMemo(()=>{
-    const map=new Map<string,string[]>()
-    for(const session of sessions??[]){
-      if(session.projectId!==project.id)continue
-      for(const path of observedFiles(session)){
-        const titles=map.get(path)??[]
-        if(!titles.includes(session.title))titles.push(session.title)
-        map.set(path,titles)
+  const parsed = useMemo(() => git ? diffChunks(git.diff) : null, [git])
+  const selected = picked
+  const reports = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const session of sessions ?? []) {
+      if (session.projectId !== project.id) continue
+      for (const path of observedFiles(session)) {
+        const titles = map.get(path) ?? []
+        if (!titles.includes(session.title)) titles.push(session.title)
+        map.set(path, titles)
       }
     }
-    return [...map.entries()]
-  },[sessions,project.id])
-  const untracked=!!git?.files.some(file=>currentPath(file.path)===selected&&file.status.includes('?'))
-  const piece=parsed&&selected?parsed.get(selected):undefined
-  const shown=piece??git?.diff??''
-  const pick=(path:string)=>setPicked(path)
+    return map
+  }, [sessions, project.id])
+  const observed = useMemo(() => {
+    const present = new Set(git?.files.map(file => file.path))
+    return [...reports].filter(([path])=>!present.has(path))
+  }, [reports, git])
+  const statsByPath = useMemo(() => {
+    const map = new Map<string, ChangeCount | null>()
+    if (!parsed) return map
+    for (const [path, chunk] of parsed) map.set(path, changeStats(chunk))
+    return map
+  }, [parsed])
+  const selectedFile = git?.files.find(file => file.path === selected)
+  const untracked = !!selectedFile && isUntrackedStatus(selectedFile.status)
+  const piece = parsed && selected ? parsed.get(selected) : undefined
+  const shown = piece ?? git?.diff ?? ''
+  const selectedStats = selected && piece ? statsByPath.get(selected) : (shown ? changeStats(shown) : null)
+  const navPaths = useMemo(() => {
+    const paths = git?.files.map(file => file.path) ?? []
+    for (const [path] of observed) paths.push(path)
+    return paths
+  }, [git, observed])
+  const inspectable = Boolean(onInspectFile && selected && canInspectTrackedFile(selected, selectedFile?.status))
 
-  return <section className="changes" style={{display:'flex',flexDirection:'column',flex:1,width:'100%',height:'100%',minHeight:0,gap:10}}>
-    <div className="row"><span className="eyebrow">Changes</span><span className="spacer"/><button className="icon" type="button" title="Refresh" disabled={loading} onClick={()=>setTick(n=>n+1)}><RefreshCw size={16}/></button></div>
-    <div className="row muted"><FolderGit2 size={14}/><span>{project.root}</span></div>
-    <p className="muted">Local git status and diff for this folder only. Untracked files are listed by name and are not read.</p>
-    {project.remote?<p className="muted">This project has a remote. Remote history and other checkouts are out of scope.</p>:null}
-    {loading?<p className="muted">Loading git status…</p>:null}
-    {error?<p className="error">{error}</p>:null}
-    {!loading&&!error&&ready&&!git?<div className="empty">This folder is not a Git repository, or Git is unavailable.</div>:null}
-    {!loading&&!error&&git?<>
-      <div className="row"><GitBranch size={14}/><strong>{git.branch}</strong></div>
-      {selected?<div className="row"><span>Selected {selected}</span><span className="spacer"/><button type="button" onClick={()=>setPicked('')}>Reset</button></div>:null}
-      {!git.files.length&&!git.diff&&!observed.length?<div className="empty">No local changes and no session file observations.</div>:<>
-        <div className="changes-files scroll" style={{maxHeight:160}}>
-          <div className="muted">Working tree</div>
-          {git.files.length?git.files.map(file=><button key={file.status+file.path} type="button" className="row" style={{width:'100%',textAlign:'left',background:selected===currentPath(file.path)?'var(--panel)':undefined}} onClick={()=>pick(file.path)}>
-            <code>{file.status}</code><span>{file.path}</span>{file.status.includes('?')?<span className="muted">untracked</span>:null}
-          </button>):<p className="muted">No preexisting working-tree changes.</p>}
-          {sessions?<><div className="muted">Session observations</div>
-            {observed.length?observed.map(([path,titles])=><button key={path} type="button" className="row" style={{width:'100%',textAlign:'left',background:selected===currentPath(path)?'var(--panel)':undefined}} onClick={()=>pick(path)}>
-              <span>{path}</span><span className="muted">{titles.join(', ')}</span>
-            </button>):<p className="muted">No files recorded on sessions for this project.</p>}
-          </>:null}
-        </div>
-        {untracked?<p className="muted">Untracked path {selected}. Names are listed above; file contents are not read and are not included in the diff.</p>:null}
-        {selected&&!untracked&&parsed===null?<p className="muted">Could not split the diff by path, including quoted Unicode names. Showing all local changes.</p>:null}
-        {selected&&!untracked&&parsed&&!piece?<p className="muted">No path-specific diff for {selected}. Showing all local changes.</p>:null}
-        {!untracked&&shown?<div className="changes-diff scroll" style={{flex:1,minHeight:0,fontFamily:'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',fontSize:12,lineHeight:1.45,border:'1px solid var(--line)',borderRadius:8,background:'var(--panel)'}}>
-          {shown.split('\n').map((line,i)=><div key={i} className="changes-line" style={{whiteSpace:'pre',padding:'0 10px',background:tone(line)}}>{line||' '}</div>)}
-        </div>:!untracked?<p className="muted">No tracked-file diff. Untracked files are listed above and are not included in the diff.</p>:null}
-        {git.truncated?<p className="muted">Git output was truncated.</p>:null}
-      </>}
-    </>:null}
-  </section>
+  const pathDetail = [
+    selected && fileDirName(selected),
+    selectedFile && fileStatusLabel(selectedFile.status),
+    selectedFile?.from && 'from ' + selectedFile.from,
+  ].filter(Boolean).join(' · ')
+  const pick = (path: string) => setPicked(path)
+  const refresh = () => setTick(n => n + 1)
+  const showAll = () => setPicked('')
+  const move = (delta: number, current = selected) => {
+    if (!navPaths.length) return
+    const selectedIndex = current ? navPaths.indexOf(current) : -1
+    const next = selectedIndex < 0
+      ? (delta > 0 ? 0 : navPaths.length - 1)
+      : (selectedIndex + delta + navPaths.length) % navPaths.length
+    const path = navPaths[next]
+    if (!path) return
+    setPicked(path)
+    const restoreFocus = Boolean(filesRef.current?.contains(document.activeElement))
+    window.requestAnimationFrame(() => {
+      const fileIndex = git?.files.findIndex(file => file.path === path) ?? -1
+      const observeIndex = observed.findIndex(([item]) => item === path)
+      const id = fileIndex >= 0 ? fileDomId('file', fileIndex) : observeIndex >= 0 ? fileDomId('observe', observeIndex) : ''
+      const node = id ? document.getElementById(id) : null
+      if (restoreFocus) node?.focus()
+      node?.scrollIntoView({block: 'nearest'})
+    })
+  }
+
+  useEffect(() => {
+    if (!selected) return
+    const fileIndex = git?.files.findIndex(file => file.path === selected) ?? -1
+    const observeIndex = observed.findIndex(([path]) => path === selected)
+    const id = fileIndex >= 0 ? fileDomId('file', fileIndex) : observeIndex >= 0 ? fileDomId('observe', observeIndex) : ''
+    document.getElementById(id)?.scrollIntoView({block: 'nearest'})
+  }, [selected, git, observed])
+
+  function onFileKey(event: KeyboardEvent<HTMLButtonElement>, path: string) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      if (event.key === 'Home') {
+        const first = navPaths[0]
+        if (first) {
+          setPicked(first)
+          document.getElementById(fileDomId(git?.files[0]?.path === first ? 'file' : 'observe', 0))?.focus()
+        }
+        return
+      }
+      if (event.key === 'End') {
+        const last = navPaths[navPaths.length - 1]
+        if (!last) return
+        setPicked(last)
+        const fileIndex = git?.files.findIndex(file => file.path === last) ?? -1
+        const observeIndex = observed.findIndex(([item]) => item === last)
+        const id = fileIndex >= 0 ? fileDomId('file', fileIndex) : fileDomId('observe', Math.max(observeIndex, 0))
+        document.getElementById(id)?.focus()
+        return
+      }
+      move(event.key === 'ArrowDown' ? 1 : -1, path)
+      return
+    }
+    if (event.key === 'Enter' || event.key === ' ') pick(path)
+  }
+
+  function onPaneKey(event: KeyboardEvent<HTMLElement>) {
+    if (event.key === 'Escape' && selected && !document.querySelector('[role="dialog"],[aria-modal="true"]')) {
+      event.preventDefault()
+      showAll()
+    }
+  }
+
+  const firstLoad = loading && !ready
+
+  return (
+    <section className="changes" aria-labelledby="changes-title" onKeyDown={onPaneKey}>
+      <div className="changes-head">
+        <h2 id="changes-title">Changes</h2>
+        {git ? (
+          <span className="changes-branch" title={git.branch}>
+            <GitBranch size={14} aria-hidden="true" />
+            <strong>{git.branch}</strong>
+          </span>
+        ) : null}
+        <span className="spacer" />
+        {selected ? (
+          <button className="changes-show-all" type="button" title="Reset" onClick={showAll}>Show all</button>
+        ) : null}
+        <button
+          className="changes-refresh"
+          type="button"
+          title="Refresh"
+          aria-label="Refresh"
+          disabled={loading}
+          onClick={refresh}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+          <span>Refresh</span>
+        </button>
+      </div>
+      <details className="changes-root">
+        <summary title={project.root}>
+          <FolderGit2 size={14} aria-hidden="true" />
+          <span>{project.name}</span>
+          <span>{git ? 'Local repository' : 'Local folder'}</span>
+          <ChevronDown size={13} aria-hidden="true" />
+        </summary>
+        <code>{project.root}</code>
+        <p>Untracked files are listed by name only. File preview reads the Git index and excludes unstaged edits.</p>
+        {project.remote && <p>Remote changes and other checkouts are excluded.</p>}
+      </details>
+      {firstLoad ? <p className="changes-status" role="status">Loading git status…</p> : null}
+      {loading && ready ? <p className="changes-status" role="status">Refreshing git status…</p> : null}
+      {error ? <p className="changes-error error" role="alert">{error}</p> : null}
+      {error ? (
+        <button className="changes-action" type="button" onClick={refresh}>Retry</button>
+      ) : null}
+      {!loading && !error && ready && !git ? <div className="changes-empty empty">This folder is not a Git repository, or Git is unavailable.</div> : null}
+      {git && !error && !firstLoad ? (
+        !git.files.length && !git.diff && !observed.length ? (
+          <div className="changes-empty empty">Working tree clean.</div>
+        ) : (
+          <>
+            <div className="changes-body">
+              <div className="changes-files scroll" ref={filesRef} role="region" aria-label="Changed files">
+                <h3 className="changes-group">Working tree <span>{git.files.length}</span></h3>
+                {git.files.length ? git.files.map((file, index) => (
+                  <FileButton
+                    key={file.status + '\0' + file.path + '\0' + (file.from ?? '')}
+                    id={fileDomId('file', index)}
+                    file={file}
+                    reportedBy={reports.get(file.path)}
+                    selected={selected === file.path}
+                    stats={isUntrackedStatus(file.status) ? null : statsByPath.get(file.path)}
+                    onPick={pick}
+                    onKeyDown={onFileKey}
+                  />
+                )) : <p className="changes-note">Working tree clean.</p>}
+                {observed.length > 0 ? (
+                  <>
+                    <h3 className="changes-group">Other files from sessions <span>{observed.length}</span></h3>
+                    {observed.map(([path, titles], index) => (
+                      <button
+                        key={path}
+                        id={fileDomId('observe', index)}
+                        type="button"
+                        className="changes-observe row"
+                        aria-pressed={selected === path}
+                        title={path}
+                        onClick={() => pick(path)}
+                        onKeyDown={event => onFileKey(event, path)}
+                      >
+                        <span className="changes-observe-text">
+                          <span className="changes-observe-path">{fileBaseName(path)}</span>
+                          <span className="changes-observe-sessions muted">{[fileDirName(path),titles.join(', ')].filter(Boolean).join(' · ')}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                ) : null}
+              </div>
+              <div className="changes-review">
+                <div className="changes-toolbar">
+                  <div className="changes-path">
+                    {selected ? (
+                      <>
+                        <strong title={selected}>{fileBaseName(selected)}</strong>
+                        {pathDetail && <span className="changes-path-detail muted" title={pathDetail}>{pathDetail}</span>}
+                      </>
+                    ) : (
+                      <strong>All local changes</strong>
+                    )}
+                    <Counts stats={untracked ? null : selectedStats} />
+                  </div>
+                  <div className="changes-nav">
+                    <button type="button" onClick={() => move(-1)} disabled={!navPaths.length} title="Previous file" aria-label="Previous file">
+                      <ChevronLeft size={14} aria-hidden="true" />
+                      <span>Previous</span>
+                    </button>
+                    <button type="button" onClick={() => move(1)} disabled={!navPaths.length} title="Next file" aria-label="Next file">
+                      <span>Next</span>
+                      <ChevronRight size={14} aria-hidden="true" />
+                    </button>
+                    {inspectable && onInspectFile ? (
+                      <button
+                        className="changes-action"
+                        type="button"
+                        title="Preview index copy. Unstaged edits are excluded."
+                        aria-label="Preview index copy"
+                        onClick={() => onInspectFile(selected)}
+                      >
+                        <FileCode2 size={14} aria-hidden="true"/>
+                        <span>Preview index copy</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                {untracked ? <p className="changes-banner">Only the name of this untracked file is available. Stage it in Git to review its contents.</p> : null}
+                {selected && !untracked && parsed === null ? <p className="changes-banner">Could not split the diff by path, including quoted Unicode names. Showing all local changes.</p> : null}
+                {selected && !untracked && parsed && !piece ? <p className="changes-banner">No path-specific diff for {selected}. Showing all local changes.</p> : null}
+                {!untracked && shown ? (
+                  <DiffView key={selected} diff={shown} compact={!!piece} label={selected && piece ? `Diff for ${selected}` : 'All local changes'} />
+                ) : !untracked ? (
+                  <p className="changes-note">No tracked changes to display. Untracked files are listed by name only.</p>
+                ) : null}
+                {git.truncated ? <p className="changes-banner" role="status">Git output was truncated.</p> : null}
+              </div>
+            </div>
+          </>
+        )
+      ) : null}
+    </section>
+  )
+}
+
+function FileButton({
+  id,
+  file,
+  reportedBy,
+  selected,
+  stats,
+  onPick,
+  onKeyDown,
+}: {
+  id: string
+  file: GitFile
+  reportedBy?: string[]
+  selected: boolean
+  stats: ChangeCount | null | undefined
+  onPick: (path: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>, path: string) => void
+}) {
+  const untracked = isUntrackedStatus(file.status)
+  const dir = fileDirName(file.path)
+  return (
+    <button
+      id={id}
+      type="button"
+      className="changes-file row"
+      aria-pressed={selected}
+      title={[file.path, file.from && 'From '+file.from, reportedBy?.join(', ')].filter(Boolean).join('\n')}
+      onClick={() => onPick(file.path)}
+      onKeyDown={event => onKeyDown(event, file.path)}
+    >
+      <code aria-hidden="true">{file.status}</code>
+      <span className="changes-file-text">
+        <span className="changes-file-name">{fileBaseName(file.path)}</span>
+        <span className="changes-file-sub muted">
+          {fileStatusLabel(file.status)}
+          {file.from ? ` · from ${file.from}` : ''}
+          {dir && ' · '+dir}
+          {reportedBy?.length ? ' · '+reportedBy.join(', ') : ''}
+        </span>
+      </span>
+      {!untracked && <Counts stats={stats} />}
+    </button>
+  )
 }

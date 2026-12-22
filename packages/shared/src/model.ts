@@ -18,6 +18,12 @@ export interface Project {
   remote: string
   remotePath: string
 }
+export function isSshHost(value:string):boolean {
+  return /^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$/.test(value)
+}
+export function isRemotePath(value:string):boolean {
+  return value.startsWith('/') && !/[\0\r\n]/.test(value)
+}
 export interface Note {
   id: string
   projectId: string
@@ -43,6 +49,8 @@ export interface Session {
   updated: number
   writable: boolean
   location: string
+  pinned?: boolean
+  archived?: boolean
 }
 export interface Entry {
   id: number
@@ -66,6 +74,9 @@ export interface Draft {
   done:boolean
   revision:string
 }
+export function matchesNote(draft:Draft, note:Note):boolean {
+  return draft.body===note.body && draft.kind===note.kind && draft.done===!!note.done
+}
 export interface DraftRecord {
   version:string
   draft:Draft | null
@@ -79,7 +90,10 @@ export interface Snapshot {
   positions: Record<string,Point>
   warnings: string[]
   providers: Record<Provider, boolean>
+  canPickDirectory?: boolean
 }
+// A cached client may reuse its exact note list across position and session updates.
+export type WorkspaceResponse = Omit<Snapshot, 'notes'> & { notesVersion: string; notes?: Note[] }
 export type Signal = { type: 'update' } | { type: 'event'; entry: Entry } | { type: 'stream'; sessionId:string; text:string }
 export const providers: Provider[] = ['codex','grok','opencode']
 export const names = {codex:'Codex',grok:'Grok Build',opencode:'OpenCode'}

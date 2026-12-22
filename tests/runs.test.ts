@@ -201,14 +201,14 @@ it('refuses a second, conflicting provider session identifier',async()=>{
 it('blocks changed or renamed references before sending a new turn', async () => {
   const note = store.create(store.project(projectId), 'brief.md', 'First', 'note')
   const expected = [{path: note.path, revision: note.revision}]
-  store.update(note.id, note.revision, 'Updated', 'note', false)
+  await store.update(note.id, note.revision, 'Updated', 'note', false)
   expect(() => runs.start(projectId, 'codex', 'Task', [note.id], false, '', expected)).toThrow('selected note changed')
   expect(codex).not.toHaveBeenCalled()
   codex.mockImplementationOnce(async job => job.hooks.identify('thread'))
   const session = runs.start(projectId, 'codex', 'Task', [], false, '', [])
   await waitForStatus(session.id, 'complete')
   const updated = store.note(note.id)
-  store.rename(note.id, updated.revision, 'renamed.md')
+  await store.rename(note.id, updated.revision, 'renamed.md')
   expect(() => runs.turn(session.id, 'Next', [note.id], [updated])).toThrow('selected note changed')
   expect(codex).toHaveBeenCalledOnce()
   expect(current(session.id)?.status).toBe('complete')

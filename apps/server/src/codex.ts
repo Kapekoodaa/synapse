@@ -1,6 +1,6 @@
-import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import type { Job } from '../../../packages/shared/src/model'
+import { spawnCodexAppServer, stopCodexProcess, watchCodexClose } from './codexCommand'
 
 interface Message {
   id?:number|string
@@ -17,25 +17,28 @@ interface Message {
 // Run a separate app-server per active turn. Closing the process never deletes the provider's thread.
 export async function runCodex({hooks,session,project,signal,prompt}:Job){
   signal.throwIfAborted()
-  const child=spawn(process.env.SYNAPSE_CODEX || 'codex',['app-server'],{
-    cwd:project.root,stdio:['pipe','pipe','pipe']
-  })
-  let stderr=''
+  const child=spawnCodexAppServer(project.root,['pipe','pipe','pipe'])
+  const closed=watchCodexClose(child)
+  const stdin=child.stdin
+  const stdout=child.stdout
+  const stderr=child.stderr
+  let stderrText=''
   let interruptDeadline:ReturnType<typeof setTimeout>|undefined
-  const exited=new Promise<void>(resolve=>child.once('exit',()=>resolve()))
   let complete=false
   let turnId=''
   let threadId=session.externalId
   let retries=0
-  const resume=()=>send({id:2,method:"thread/resume",params:{threadId,cwd:project.root,approvalPolicy:"on-request",sandbox:session.writable?"workspace-write":"read-only"}})
-  child.stderr.on('data',data=>{stderr=(stderr+data).slice(-600)})
-  const lines=createInterface({input:child.stdout})
   let failure:Error|undefined
-  const fail=(e:Error)=>{failure=e;lines.close()}
-  child.once('error',fail)
-  child.stdin.on('error',fail)
+  const lines=stdout?createInterface({input:stdout}):undefined
+  const fail=(e:Error)=>{failure=e;lines?.close()}
+  child.on('error',error=>fail(error instanceof Error?error:new Error('Codex failed to start')))
+  stdin?.on('error',error=>fail(error instanceof Error?error:new Error('Codex stdin failed')))
+  stdout?.on('error',error=>fail(error instanceof Error?error:new Error('Codex stdout failed')))
+  stderr?.on('error',()=>{})
+  stderr?.on('data',data=>{stderrText=(stderrText+data).slice(-600)})
+  const resume=()=>send({id:2,method:"thread/resume",params:{threadId,cwd:project.root,approvalPolicy:"on-request",sandbox:session.writable?"workspace-write":"read-only"}})
   function send(message:object){
-    if(child.stdin.writable)child.stdin.write(JSON.stringify(message)+'\n')
+    if(stdin?.writable)stdin.write(JSON.stringify(message)+'\n')
   }
   const startup=setTimeout(()=>fail(new Error('Codex did not start in time. Check codex login status.')),45000)
   const cancel=()=>{
@@ -45,8 +48,9 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
   }
   signal.addEventListener('abort',cancel,{once:true})
   const partial=new Map<string,string>()
-  send({id:1,method:'initialize',params:{clientInfo:{name:'synapse',title:'Synapse',version:'0.1.0'}}})
   try{
+    if(!stdin||!stdout||!stderr||!lines)throw new Error('Codex disconnected before the response finished')
+    send({id:1,method:'initialize',params:{clientInfo:{name:'synapse',title:'Synapse',version:'0.1.0'}}})
     for await(const line of lines){
       const m:Message=JSON.parse(line)
       if(signal.aborted){
@@ -83,8 +87,12 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
       if(m.id!==undefined){
         if(m.method==='item/commandExecution/requestApproval'||m.method==='item/fileChange/requestApproval'){
           const description=[args.reason,args.command].filter(Boolean).join('\n')||'Allow this operation on project files?'
-          const allowed=await Promise.race([hooks.permission(description),exited.then(()=>{throw new Error('Codex exited while waiting for permission.')})])
-          send({id:m.id,result:{decision:allowed?'accept':'decline'}})
+          const outcome=await Promise.race([
+            hooks.permission(description).then(allowed=>({kind:'permission' as const,allowed})),
+            closed.then(()=>({kind:'exited' as const})),
+          ])
+          if(outcome.kind==='exited')throw new Error('Codex exited while waiting for permission.')
+          send({id:m.id,result:{decision:outcome.allowed?'accept':'decline'}})
         }else{
           hooks.event('info','Unsupported provider request declined: '+m.method)
           send({id:m.id,error:{code:-32601,message:'Unsupported request'}})
@@ -121,19 +129,12 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job){
       }
     }
     if(signal.aborted)throw new Error('Stopped')
-    if(!complete)throw failure||new Error(stderr.trim()||'Codex disconnected before the response finished')
+    if(!complete)throw failure||new Error(stderrText.trim()||'Codex disconnected before the response finished')
   }finally{
     clearTimeout(startup)
     clearTimeout(interruptDeadline)
     signal.removeEventListener('abort',cancel)
-    lines.close()
-    child.stdin.end()
-    if(child.pid && child.exitCode===null && child.signalCode===null){
-      await new Promise<void>(resolve=>{
-        const kill=setTimeout(()=>child.kill('SIGTERM'),500)
-        const deadline=setTimeout(()=>{child.kill('SIGKILL');resolve()},3000)
-        child.once('exit',()=>{clearTimeout(kill);clearTimeout(deadline);resolve()})
-      })
-    }
+    lines?.close()
+    await stopCodexProcess(child,500)
   }
 }

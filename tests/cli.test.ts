@@ -1,0 +1,420 @@
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Hooks, Job, Project, Session } from '../packages/shared/src/model'
+
+type SpawnCall = { file: string; args: string[]; cwd: string; detached: boolean; shell: boolean; windowsHide: boolean }
+type Script = { stdout?: string; stderr?: string; code: number | null; hang?: boolean }
+type FakeChild = { pid?: number; exitCode: number | null; signalCode: NodeJS.Signals | null; killed: boolean; killCalls: number }
+
+const spawnState = vi.hoisted(() => ({
+  calls: [] as SpawnCall[],
+  scripts: [] as Script[],
+  children: [] as FakeChild[],
+  pid: undefined as number | undefined,
+}))
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const { EventEmitter } = await import('node:events')
+  const { PassThrough } = await import('node:stream')
+  type ChildProcess = import('node:child_process').ChildProcess
+
+  function fakeChild(script: Script): ChildProcess {
+    const child = new EventEmitter() as ChildProcess
+    const stdin = new PassThrough()
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    let closed = false
+    const finish = (code: number | null, signal: NodeJS.Signals | null = null): void => {
+      if (closed) return
+      closed = true
+      Object.assign(child, {exitCode: code, signalCode: signal})
+      if (!stdout.writableEnded) stdout.end()
+      if (!stderr.writableEnded) stderr.end()
+      setImmediate(() => {
+        child.emit('exit', code, signal)
+        child.emit('close', code, signal)
+      })
+    }
+    Object.assign(child, {
+      stdin,
+      stdout,
+      stderr,
+      pid: spawnState.pid,
+      exitCode: null,
+      signalCode: null,
+      killed: false,
+      connected: false,
+      killCalls: 0,
+      kill: (signal?: NodeJS.Signals) => {
+        Object.assign(child, {killed: true, killCalls: (child as unknown as FakeChild).killCalls + 1})
+        finish(script.hang ? null : script.code, signal ?? 'SIGTERM')
+        return true
+      },
+    })
+    spawnState.children.push(child as unknown as FakeChild)
+    stdin.once('finish', () => {
+      if (script.hang) return
+      if (script.stderr) stderr.write(script.stderr)
+      stderr.end()
+      stdout.end(script.stdout ?? '')
+      stdout.once('end', () => finish(script.code))
+    })
+    return child
+  }
+
+  return {
+    ...actual,
+    spawn: (file: string, args: readonly string[] = [], options: { cwd?: string; detached?: boolean; shell?: boolean; windowsHide?: boolean } = {}) => {
+      spawnState.calls.push({
+        file,
+        args: [...args],
+        cwd: options.cwd ?? '',
+        detached: options.detached === true,
+        shell: options.shell === true,
+        windowsHide: options.windowsHide === true,
+      })
+      const script = spawnState.scripts.shift() ?? { code: 1, stderr: 'missing synthetic script' }
+      return fakeChild(script)
+    },
+  }
+})
+
+const { available, openCodeCommand, resolveCli, runCli } = await import('../apps/server/src/cli')
+
+let dir = ''
+let bin = ''
+let empty = ''
+let previousPath = ''
+let previousHome = ''
+let previousProfile = ''
+
+const grokFresh = (writable: boolean): string[] => [
+  '--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json',
+  '--no-subagents', '--no-memory', '--permission-mode', writable ? 'default' : 'plan', '-p',
+]
+
+function project(over: Partial<Project> = {}): Project {
+  return { id: 'p1', name: 'P', root: dir, vault: dir, description: '', remote: '', remotePath: '', ...over }
+}
+
+function session(over: Partial<Session> = {}): Session {
+  return {
+    id: 's1', projectId: 'p1', title: 'T', provider: 'grok', model: 'grok-4.7', externalId: '',
+    status: 'running', context: [], updated: 0, writable: true, location: dir, ...over,
+  }
+}
+
+function hooks() {
+  const messages: string[] = []
+  const events: { type: string; text: string }[] = []
+  const ids: string[] = []
+  const h: Hooks = {
+    message: text => { messages.push(text) },
+    stream: () => undefined,
+    event: (type, text) => { events.push({ type, text }) },
+    identify: id => { ids.push(id) },
+    permission: async () => false,
+  }
+  return { h, messages, events, ids }
+}
+
+function job(over: Partial<Job> & Pick<Job, 'hooks'>): Job {
+  return { session: session(), project: project(), prompt: 'hello', signal: new AbortController().signal, ...over }
+}
+
+function cliFile(name: string): string {
+  return process.platform === 'win32' && !name.toLowerCase().endsWith('.exe') ? name + '.exe' : name
+}
+
+async function placeCli(name: string, directory = bin): Promise<string> {
+  const path = join(directory, cliFile(name))
+  await writeFile(path, 'synthetic-cli\n')
+  await chmod(path, 0o755)
+  return path
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'synapse-cli-'))
+  bin = join(dir, 'bin')
+  empty = join(dir, 'empty')
+  await mkdir(bin)
+  await mkdir(empty)
+  previousPath = process.env.PATH ?? ''
+  previousHome = process.env.HOME ?? ''
+  previousProfile = process.env.USERPROFILE ?? ''
+  process.env.PATH = empty + delimiter + bin
+  process.env.HOME = dir
+  process.env.USERPROFILE = dir
+  spawnState.calls.length = 0
+  spawnState.scripts.length = 0
+  spawnState.children.length = 0
+  spawnState.pid = undefined
+  await placeCli('grok')
+  await placeCli('ssh')
+  await placeCli('opencode')
+})
+
+afterEach(async () => {
+  process.env.PATH = previousPath
+  process.env.HOME = previousHome
+  process.env.USERPROFILE = previousProfile
+  spawnState.calls.length = 0
+  spawnState.scripts.length = 0
+  spawnState.children.length = 0
+  spawnState.pid = undefined
+  if (dir) await rm(dir, { recursive: true, force: true })
+  dir = ''
+})
+
+describe('CLI resolution', () => {
+  it('splits PATH with the platform delimiter and finds a later directory', async () => {
+    const probe = 'synapseprobe'
+    const placed = await placeCli(probe)
+    expect(delimiter).toBe(process.platform === 'win32' ? ';' : ':')
+    expect(resolveCli(probe)).toBe(placed)
+    expect(available(probe)).toBe(true)
+  })
+
+  it('finds a native tool in a PATH directory that contains spaces', async () => {
+    const spaced = join(dir, 'Program Files', 'Grok Tools')
+    await mkdir(spaced, { recursive: true })
+    const placed = await placeCli('grok', spaced)
+    process.env.PATH = empty + delimiter + `"${spaced}"`
+    expect(resolveCli('grok')).toBe(placed)
+    expect(available('grok')).toBe(true)
+  })
+
+  it('finds Grok in the user .grok/bin directory when PATH does not include it', async () => {
+    const grokBin = join(dir, '.grok', 'bin')
+    await mkdir(grokBin, { recursive: true })
+    const placed = await placeCli('grok', grokBin)
+    process.env.PATH = empty
+    expect(resolveCli('grok')).toBe(placed)
+  })
+
+  it('ignores command scripts and resolves a Windows native executable when present', async () => {
+    await writeFile(join(bin, 'grok.cmd'), '@echo off\r\n')
+    await writeFile(join(bin, 'grok.bat'), '@echo off\r\n')
+    await writeFile(join(bin, 'grok.ps1'), 'Write-Output grok\r\n')
+    expect(resolveCli(join(bin, 'grok.cmd'))).toBeUndefined()
+    expect(resolveCli(join(bin, 'grok.bat'))).toBeUndefined()
+    expect(resolveCli(join(bin, 'grok.ps1'))).toBeUndefined()
+    if (process.platform === 'win32') {
+      expect(resolveCli('grok')).toBe(join(bin, 'grok.exe'))
+      await rm(join(bin, 'grok.exe'))
+      await writeFile(join(bin, 'grok'), 'synthetic-cli\n')
+      expect(resolveCli('grok')).toBeUndefined()
+    }
+  })
+
+  it('treats an absolute SYNAPSE_CODEX .cjs path as available', async () => {
+    const stub = join(dir, 'codex-stub.cjs')
+    await writeFile(stub, 'module.exports = {}\n')
+    // Node reads a module directly. Linux fixtures do not need execute permission.
+    await chmod(stub, 0o600)
+    expect(available(stub)).toBe(true)
+    expect(resolveCli(stub)).toBe(stub)
+    expect(available(join(dir, 'missing-codex.cjs'))).toBe(false)
+  })
+})
+
+describe('remote OpenCode paths', () => {
+  it('accepts a POSIX absolute remote path', () => {
+    const command = openCodeCommand(project({ remote: 'kape@example.invalid', remotePath: '/srv/alpha' }), ['run'])
+    expect(command.file).toBe(resolveCli('ssh'))
+    expect(command.args.at(-1)).toContain("cd '/srv/alpha'")
+  })
+
+  it('rejects non-POSIX remote paths', () => {
+    const remote = { remote: 'kape@example.invalid' }
+    expect(() => openCodeCommand(project({ ...remote, remotePath: 'srv/alpha' }), ['run'])).toThrow('Remote path must be absolute')
+    expect(() => openCodeCommand(project({ ...remote, remotePath: 'C:\\srv\\alpha' }), ['run'])).toThrow('Remote path must be absolute')
+    expect(() => openCodeCommand(project({ ...remote, remotePath: '\\srv\\alpha' }), ['run'])).toThrow('Remote path must be absolute')
+    expect(() => openCodeCommand(project({ ...remote, remotePath: '/srv/alpha\0hidden' }), ['run'])).toThrow('Remote path must be absolute')
+    expect(() => openCodeCommand(project({ ...remote, remotePath: '/srv/alpha\nextra' }), ['run'])).toThrow('Remote path must be absolute')
+    expect(() => openCodeCommand(project({ remote:'user@server/path', remotePath:'/srv/alpha' }), ['run'])).toThrow('Remote must be user@host')
+  })
+})
+
+describe('SSH disconnect', () => {
+  const remoteProject = (): Project => project({ remote: 'kape@example.invalid', remotePath: '/srv/alpha' })
+
+  it('keeps the saved session ID and asks to resume after a disconnect', async () => {
+    spawnState.scripts.push({
+      stdout: JSON.stringify({ sessionID: 'ses_remote1', type: 'text', part: { id: 'p1', type: 'text', text: 'partial' } }) + '\n',
+      stderr: 'Connection reset by peer',
+      code: 255,
+    })
+    const { h, events, ids } = hooks()
+    const result = await runCli(job({
+      hooks: h,
+      session: session({ provider: 'opencode', writable: false, location: 'kape@example.invalid:/srv/alpha' }),
+      project: remoteProject(),
+    }))
+    expect(result).toBe('disconnected')
+    expect(ids).toEqual(['ses_remote1'])
+    expect(spawnState.calls).toHaveLength(1)
+    expect(spawnState.calls[0]?.file).toBe(resolveCli('ssh'))
+    expect(events.some(event => event.type === 'error' && event.text.includes('Connection reset by peer'))).toBe(true)
+    expect(events.some(event => event.text.includes('before sending another message'))).toBe(true)
+    expect(events.some(event => event.text.includes('Nothing will be retried automatically.'))).toBe(true)
+    expect(events.some(event => event.text.includes('before linking'))).toBe(false)
+  })
+
+  it('asks to check remote work before linking when no session ID arrived', async () => {
+    spawnState.scripts.push({ stdout: '', stderr: 'Connection timed out', code: 255 })
+    const { h, events, ids } = hooks()
+    const result = await runCli(job({
+      hooks: h,
+      session: session({ provider: 'opencode', writable: false, location: 'kape@example.invalid:/srv/alpha' }),
+      project: remoteProject(),
+    }))
+    expect(result).toBe('disconnected')
+    expect(ids).toEqual([])
+    expect(spawnState.calls).toHaveLength(1)
+    expect(events.some(event => event.type === 'error' && event.text.includes('Connection timed out'))).toBe(true)
+    expect(events.some(event => event.text.includes('Check the connection and remote work before linking.'))).toBe(true)
+    expect(events.some(event => event.text.includes('Nothing will be retried automatically.'))).toBe(true)
+    expect(events.some(event => event.text.includes('before sending another message'))).toBe(false)
+  })
+})
+
+describe('Grok argv and session identity', () => {
+  it('starts a fresh writable Grok turn with grok-4.7 xhigh', async () => {
+    spawnState.scripts.push({
+      stdout: [
+        JSON.stringify({ type: 'system', session_id: 'grok-fresh' }),
+        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hello' }] } }),
+      ].join('\n') + '\n',
+      code: 0,
+    })
+    const { h, ids, messages } = hooks()
+    await runCli(job({ hooks: h, session: session({ writable: true }) }))
+    expect(spawnState.calls).toHaveLength(1)
+    expect(spawnState.calls[0]?.args).toEqual(grokFresh(true))
+    expect(spawnState.calls[0]?.args.includes('--resume')).toBe(false)
+    expect(spawnState.calls[0]?.cwd).toBe(dir)
+    expect(spawnState.calls[0]?.detached).toBe(process.platform !== 'win32')
+    expect(spawnState.calls[0]?.shell).toBe(false)
+    expect(spawnState.calls[0]?.windowsHide).toBe(true)
+    expect(spawnState.calls[0]?.file).toBe(resolveCli('grok'))
+    expect(ids).toEqual(['grok-fresh'])
+    expect(messages).toEqual(['Hello'])
+  })
+
+  it('starts a fresh read-only Grok turn in plan mode', async () => {
+    spawnState.scripts.push({
+      stdout: JSON.stringify({ type: 'system', session_id: 'grok-plan' }) + '\n',
+      code: 0,
+    })
+    const { h } = hooks()
+    await runCli(job({ hooks: h, session: session({ writable: false }) }))
+    expect(spawnState.calls[0]?.args).toEqual(grokFresh(false))
+  })
+
+  it('resumes Grok with --resume and preserves permissions', async () => {
+    spawnState.scripts.push({
+      stdout: [
+        JSON.stringify({ type: 'system', session_id: 'grok-keep' }),
+        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Again' }] } }),
+      ].join('\n') + '\n',
+      code: 0,
+    })
+    const { h, ids, messages } = hooks()
+    await runCli(job({ hooks: h, session: session({ externalId: 'grok-keep', writable: true }) }))
+    expect(spawnState.calls[0]?.args).toEqual([
+      '--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json',
+      '--no-subagents', '--no-memory', '--permission-mode', 'default', '--resume', 'grok-keep', '-p',
+    ])
+    expect(ids).toEqual(['grok-keep'])
+    expect(messages).toEqual(['Again'])
+  })
+
+  it('resumes a read-only Grok session in plan mode', async () => {
+    spawnState.scripts.push({
+      stdout: JSON.stringify({ type: 'result', session_id: 'grok-plan', result: 'Done' }) + '\n',
+      code: 0,
+    })
+    const { h, ids } = hooks()
+    await runCli(job({ hooks: h, session: session({ externalId: 'grok-plan', writable: false }) }))
+    expect(spawnState.calls[0]?.args).toEqual([
+      '--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json',
+      '--no-subagents', '--no-memory', '--permission-mode', 'plan', '--resume', 'grok-plan', '-p',
+    ])
+    expect(ids).toEqual(['grok-plan'])
+  })
+
+  it('rejects a mismatched Grok session ID on resume', async () => {
+    spawnState.scripts.push({
+      stdout: JSON.stringify({ type: 'system', session_id: 'grok-other' }) + '\n',
+      code: 0,
+    })
+    const { h, events, ids } = hooks()
+    await runCli(job({ hooks: h, session: session({ externalId: 'grok-keep', writable: true }) }))
+    expect(ids).toEqual([])
+    expect(events.some(event => event.type === 'error' && event.text === 'The provider returned an unexpected session ID.')).toBe(true)
+    expect(spawnState.calls).toHaveLength(1)
+  })
+})
+
+describe('OpenCode spawn', () => {
+  it('starts a local OpenCode turn with a hidden native executable', async () => {
+    spawnState.scripts.push({
+      stdout: JSON.stringify({ sessionID: 'ses_local1', type: 'text', part: { id: 'p1', type: 'text', text: 'Hi' } }) + '\n',
+      code: 0,
+    })
+    const { h, ids, messages } = hooks()
+    await runCli(job({ hooks: h, session: session({ provider: 'opencode', model: '', writable: true }) }))
+    expect(spawnState.calls).toHaveLength(1)
+    expect(spawnState.calls[0]?.file).toBe(resolveCli('opencode'))
+    expect(spawnState.calls[0]?.args).toEqual(['run', '--format', 'json', '--agent', 'build'])
+    expect(spawnState.calls[0]?.cwd).toBe(dir)
+    expect(spawnState.calls[0]?.detached).toBe(process.platform !== 'win32')
+    expect(spawnState.calls[0]?.shell).toBe(false)
+    expect(spawnState.calls[0]?.windowsHide).toBe(true)
+    expect(ids).toEqual(['ses_local1'])
+    expect(messages).toEqual(['Hi'])
+  })
+})
+
+describe('CLI stop', () => {
+  it('stops a hanging child without leaving it active', async () => {
+    spawnState.pid = 424242
+    spawnState.scripts.push({ hang: true, code: null })
+    const abort = new AbortController()
+    const groupKill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      const hanging = spawnState.children[0] as (FakeChild & { kill: () => boolean }) | undefined
+      hanging?.kill()
+      return true
+    })
+    try {
+      const { h, events } = hooks()
+      const pending = runCli(job({ hooks: h, signal: abort.signal }))
+      await vi.waitFor(() => {
+        expect(spawnState.calls).toHaveLength(1)
+        expect(spawnState.children).toHaveLength(1)
+      })
+      abort.abort()
+      await pending
+      const child = spawnState.children[0]
+      expect(events.some(event => event.type === 'info' && event.text === 'Stopped')).toBe(true)
+      expect(child?.killed).toBe(true)
+      expect(child?.exitCode !== null || child?.signalCode !== null).toBe(true)
+      expect(spawnState.calls[0]?.windowsHide).toBe(true)
+      expect(spawnState.calls[0]?.shell).toBe(false)
+      if (process.platform === 'win32') {
+        expect(groupKill).not.toHaveBeenCalled()
+        expect(spawnState.calls[0]?.detached).toBe(false)
+        expect(child?.killCalls).toBeGreaterThan(0)
+      } else {
+        expect(groupKill).toHaveBeenCalledWith(-424242, 'SIGTERM')
+        expect(spawnState.calls[0]?.detached).toBe(true)
+      }
+    } finally {
+      groupKill.mockRestore()
+    }
+  })
+})

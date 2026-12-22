@@ -1,67 +1,77 @@
 import type {Kind,Point} from '../../../packages/shared/src/model'
 
 export const starter:{title:string;kind:Kind;point:Point;body:string}[]=[
- {title:'Editorial direction',kind:'note',point:{x:-224,y:-116},body:`# Editorial direction
+ {title:'Change list',kind:'note',point:{x:-224,y:-116},body:`# Change list
 
-Atlas is a slow travel journal. Each issue follows one route through a city, with a map and stories from people who live there.
+Atlas is a small Git changes viewer. It lists the working tree and shows one unified diff for the selected path.
 
-For the first issue, follow the shoreline in [[Helsinki]]. Use the [[Voice guide]] when editing interviews. Confirm the [[Issue outline]] before commissioning photography.`},
- {title:'Helsinki',kind:'note',point:{x:-448,y:-116},body:`# Helsinki
+Start with [[Git parser]]. Keep [[Rename rule]] when a path moves. Confirm [[Status codes]] before adding more file states.`},
+ {title:'Git parser',kind:'note',point:{x:-448,y:-116},body:`# Git parser
 
-Start at the old market hall just as the first ferry leaves. Walk east toward Katajanokka. Look for small signs of the working port.
+Read \`git status --porcelain=v1 -z\`. Each record is two status letters, a space, then the path. Rename and copy records are followed by the source path.
 
-- Ferry crossings
-- The morning market
-- Ice along the quay
+~~~text
+R  src/view.ts\\0src/pane.ts\\0
+ M src/diff.ts\\0
+?? notes/todo.md\\0
+~~~
 
-Next step: [[Plan the walk]].`},
- {title:'Plan the walk',kind:'task',point:{x:-448,y:0},body:`# Plan the walk
+\`path\` is the destination. \`from\` is the source. Next step: [[Test renames]].`},
+ {title:'Test renames',kind:'task',point:{x:-448,y:0},body:`# Test renames
 
-- [ ] Check the first ferry time
-- [ ] Mark quiet places for interviews
-- [ ] Plot a route under five kilometres`},
- {title:'Voice guide',kind:'memory',point:{x:-448,y:-232},body:`# Voice guide
+- [ ] Rename \`src/pane.ts\` to \`src/view.ts\` and confirm the list shows \`src/pane.ts → src/view.ts\`
+- [ ] Stage the rename and confirm \`from\` stays the old path
+- [ ] Copy a file and confirm the source is not treated as deleted`},
+ {title:'Rename rule',kind:'memory',point:{x:-448,y:-232},body:`# Rename rule
 
-Write in the present tense. Use concrete details and local names. Let people speak in their own words. Open with a scene.`},
- {title:'Issue outline',kind:'note',point:{x:-224,y:-232},body:`# Issue outline
+Porcelain \`-z\` prints the destination, then the source. Diff headers print \`rename from\` then \`rename to\`. Show \`from → path\`. Never swap those fields to match the list order.`},
+ {title:'Status codes',kind:'note',point:{x:-224,y:-232},body:`# Status codes
 
-1. A walk before breakfast
-2. Three conversations
-3. The view from the water
-4. A fold-out map`},
- {title:'Visual identity',kind:'note',point:{x:224,y:-116},body:`# Visual identity
+1. \` M\` unstaged edit
+2. \`M \` staged edit
+3. \`A \` added
+4. \`D \` deleted
+5. \`R \` renamed, with \`from\`
+6. \`??\` untracked`},
+ {title:'Diff pane',kind:'note',point:{x:224,y:-116},body:`# Diff pane
 
-A pocket-sized guide with generous margins and space for annotations. See [[Color palette]], [[Type studies]] and [[Cover concept]].`},
- {title:'Color palette',kind:'memory',point:{x:0,y:-232},body:`# Color palette
+Show one file at a time, with old and new line numbers. See [[Diff colors]], [[Hunk view]] and [[Empty diff]].`},
+ {title:'Diff colors',kind:'memory',point:{x:0,y:-232},body:`# Diff colors
 
-Use warm paper and black ink with a single spot color. The first volume borrows its blue from the harbor before sunrise.`},
- {title:'Type studies',kind:'note',point:{x:224,y:-232},body:`# Type studies
+Use a muted add green and delete red. Keep context lines in the body color. Do not rely on color alone: keep the \`+\` and \`-\` signs.`},
+ {title:'Hunk view',kind:'note',point:{x:224,y:-232},body:`# Hunk view
 
-Compare a sturdy serif for feature articles against a narrow sans for map labels. Print at actual size before choosing.`},
- {title:'Cover concept',kind:'task',point:{x:448,y:-116},body:`# Cover concept
+Keep the \`@@\` header, then the hunk body. Skip binary patches and show the path with a short note instead of the bytes.`},
+ {title:'Empty diff',kind:'task',point:{x:448,y:-116},body:`# Empty diff
 
-Make three sketches of the harbor using only the two inks from [[Color palette]]. Test legibility at thumbnail size.`},
- {title:'Field recordings',kind:'note',point:{x:-224,y:116},body:`# Field recordings
+Cover a clean tree, an untracked file with no patch, and a truncated diff. Use the signs from [[Diff colors]] in each case that still has hunks.`},
+ {title:'Changes API',kind:'note',point:{x:-224,y:116},body:`# Changes API
 
-Collect a short sound for every stop. Keep the unedited originals and log the location, time, and permission for each clip.
+\`GET /changes\` returns the branch, the file list and the combined diff. Cap the file list and mark the payload when Git output is cut.
 
-See [[Sound map]] and [[Interview prompts]].`},
- {title:'Sound map',kind:'note',point:{x:-448,y:116},body:`# Sound map
+See [[Status payload]] and [[Error cases]].`},
+ {title:'Status payload',kind:'note',point:{x:-448,y:116},body:`# Status payload
 
-A listening companion to the printed journal. Include the ferry bell, gulls at the pier and the first trams turning onto the square.`},
- {title:'Interview prompts',kind:'note',point:{x:-448,y:232},body:`# Interview prompts
+~~~json
+{"branch":"main","files":[{"path":"src/view.ts","status":"R ","from":"src/pane.ts"}],"truncated":false}
+~~~
 
-- What changes here in winter?
-- Which sounds tell you what time it is?
-- Where do you go when you have an hour to spare?`},
- {title:'Release plan',kind:'note',point:{x:224,y:116},body:`# Release plan
+\`from\` is present only for rename and copy.`},
+ {title:'Error cases',kind:'note',point:{x:-448,y:232},body:`# Error cases
 
-Reserve time for the [[Print proof]] and send advance copies to [[Bookshops]].`},
- {title:'Print proof',kind:'task',point:{x:448,y:116},body:`# Print proof
+- The folder is not a Git repository
+- \`HEAD\` is missing, so only index and work tree diffs exist
+- Status or diff output hits the size cap`},
+ {title:'Ship check',kind:'note',point:{x:224,y:116},body:`# Ship check
 
-Check the folded map, trim size and contrast of the captions in daylight.`},
- {title:'Bookshops',kind:'note',point:{x:448,y:232},body:`# Bookshops
+Run the [[Manual pass]] and record anything that stays in [[Known limits]].`},
+ {title:'Manual pass',kind:'task',point:{x:448,y:116},body:`# Manual pass
 
-Start with independent bookshops near the route. Offer a listening copy and a map for the window.`}
+- [ ] Open a dirty tree and select a renamed file
+- [ ] Confirm the diff matches \`git diff HEAD -- src/view.ts\`
+- [ ] Refresh after an edit made outside the viewer`},
+ {title:'Known limits',kind:'note',point:{x:448,y:232},body:`# Known limits
+
+No staging, commit or discard. Combined diff only. Rename detection follows Git. Untracked files appear in the list without a patch.`}
 ]
 export const agentLayout = {codex:{x:0,y:232},grok:{x:-224,y:232},opencode:{x:224,y:232}}

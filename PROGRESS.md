@@ -85,3 +85,87 @@ loaded in about two seconds on the development laptop. Some pan and zoom frames 
 on other machines remain open.
 
 The final candidate passed 105 unit tests, 28 browser tests, archive integrity and installer checks, and an isolated native close and relaunch.
+
+## Windows and Linux alpha 3
+
+Synapse now targets Windows x64 alongside Linux x86_64. The Windows ZIP includes
+Synapse.exe, the Node runtime, the web client and dependency notices. Extract it as
+a unit. New Windows profiles use local application data. Existing profiles retain
+their locations. The manual check workflow covers Windows and Linux.
+
+The current fixes cover project creation, stale task edits, multi-window drafts,
+reviewed wiki link updates, Git rename direction, modal dismissal and exact title
+search. Note saves update a single search row. Position and session changes can
+reuse cached note bodies. A backup waits for pending draft writes.
+
+Windows 11 x64 passed type checking, 238 Vitest cases, the production build,
+39 Playwright workflows and three Rust tests. The packaged WebView2 desktop saved
+a nested Unicode note with Ctrl+S, closed its backend and reopened the same text.
+Use pnpm package:windows to build and exercise the portable ZIP. Provider tests
+used fixtures. Recheck live providers and the Linux package on their target
+systems before distributing a new release. No automated publishing is enabled.
+
+## Windows and Linux alpha 4
+
+New profiles open the session composer with an explicit Atlas sample and a direct
+path to add a project. Desktop builds can select or drop a local project folder
+and a separate Markdown vault. Browser clients still accept paths. Existing
+profiles keep their saved view. An empty session list can show new runs from
+another window while preserving an active draft.
+
+The workspace now supports conversation search, pinning and archiving, handoff
+drafts, selected Git index excerpts, recorded diffs beside local changes, and
+linked Markdown previews. The focused project map shows direct connections.
+The code map resolves relative JavaScript and TypeScript imports and marks test
+matches as suggestions. Replacing a busy note retries the individual write
+with fresh path and revision checks, including during linked-note rollback.
+
+Windows x64 passed type checking, the production build, 464 unit tests,
+69 Playwright tests and nine Rust tests. Automated accessibility scans covered
+40 desktop and compact states. A separate local benchmark with 10,000 synthetic
+notes took 439 ms to switch to the map after indexing and 108 ms to search.
+These timings describe this machine and fixture.
+
+The portable ZIP passed checksum, authentication and restart checks. In an
+isolated WebView2 profile the packaged desktop opened a Git folder through
+the Windows chooser, read the branch and staged source, reviewed a diff, saved
+a nested Unicode note and reopened it after restart. Each exit closed its backend.
+Agent tests used fixtures. No live model calls or publishing were part of the
+release check. The Linux shell scripts and locked dependency graph were checked
+here. Build and exercise the Linux desktop and its GTK chooser on Linux before
+distribution.
+
+## Windows and Linux alpha 5
+
+The session composer now puts the project, agent, access and selected context
+together. New profiles can open a repository directly from the Atlas sample.
+The sidebar groups recent conversations, project tools and the Markdown library.
+The focused map keeps the current session at its center. Git review uses a
+neutral selected row and a single rounded frame for each diff. Project files
+shares that treatment across search, code and the dependency map. Provider
+glyphs are adapted from T3 Code, with its MIT notice in both package formats.
+
+An immediate edit survives a workspace refresh, preview and Ctrl+S. Ordinary
+saves check the draft and revision again after a busy file clears. Renames
+wait outside SQLite with no changes left on disk. A blocked later write can
+move to the front of the queue once, after a complete rollback. Every new
+attempt checks the original review and all drafts. An incomplete rollback
+stops the operation and preserves independent edits. A plain Windows move can
+retry after confirming the old file is intact and the new path is absent.
+
+On Windows x64, type checking, the production build, 475 Vitest cases in
+51 files, nine Rust tests and all 78 Playwright cases in each of Chromium and
+WebKit passed. Automated accessibility scans reported no violations in 80
+desktop and compact states. A separate WebKit test exercised 132 first edits
+and immediate previews or saves. A Windows handle test covered transient
+locks, prolonged locks, changed drafts and outside edits. Another test verified
+80 consecutive moves and 240 linked note rewrites.
+
+The unsigned portable ZIP passed checksum, authentication, save and restart
+checks. In a separate WebView2 profile the extracted app opened a test Git
+repository with the Windows picker, displayed staged source, reviewed changes,
+opened both maps and reopened a nested Unicode note after restart. Each of three
+exits closed its backend. The local walkthrough compares eight screens from
+alpha 4 and alpha 5. Agent sessions in these checks used fixtures. Live provider
+turns and the native Linux build and chooser still need verification on their
+target systems. Nothing was published.

@@ -1,8 +1,8 @@
 {
   "productName": "Synapse",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.5",
   "identifier": "dev.kapekoodaa.synapse",
   "build": { "frontendDist": "placeholder" },
   "app": { "windows": [], "withGlobalTauri": false },
-  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/icon.ico"] }
 }

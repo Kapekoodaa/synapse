@@ -1,0 +1,94 @@
+.turn-diff {
+  background:var(--panel);
+  border:1px solid var(--line);
+  overflow:hidden;
+  border-radius:var(--panel-radius);
+  min-width:0;
+}
+.turn-diff-head,.turn-diff footer {
+  min-height:40px;
+  gap:8px;
+  padding:0 6px;
+  background:var(--panel);
+}
+.turn-diff-head {border-bottom:1px solid var(--line)}
+.turn-diff-paths {
+  padding-block:6px;
+  flex:1;
+  min-width:0;
+  overflow:auto hidden;
+  gap:4px;
+  scrollbar-width:thin;
+  scroll-padding-inline:12px;
+  overscroll-behavior-inline:contain;
+}
+/* Fade only the edges with more files behind them. A non-overflowing strip has no timeline. */
+@supports (animation-timeline: scroll(self inline)) {
+  @media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+    .turn-diff-paths {
+      mask-size:calc(100% + 14px) 100%;
+      mask-repeat:no-repeat;
+      animation:file-edges linear both;
+      animation-timeline:scroll(self inline);
+    }
+    .turn-diff-paths:focus-within { animation:none }
+  }
+}
+@keyframes file-edges {
+  from,to { mask-image:linear-gradient(90deg,transparent,#000 14px,#000 calc(100% - 14px),transparent) }
+  from { mask-position:100% 0 }
+  to { mask-position:0 0 }
+}
+.turn-diff-path {
+  display:flex;
+  min-height:29px;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+  max-width:min(215px,88%);
+  flex:none;
+  padding:4px 9px;
+  color:var(--muted);
+  font-size:12.5px;
+  font-weight:500;
+  background:none;
+  border:0;
+  border-radius:calc(var(--panel-radius) - 6px);
+}
+.turn-diff-path svg,.turn-diff footer svg,.turn-diff .icon {flex:none}
+.turn-diff-path span,.turn-diff footer>span {
+  white-space:nowrap;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.turn-diff-path:hover {background:var(--hover);color:var(--text)}
+.turn-diff-path[aria-pressed=true] {background:var(--selected); color:var(--text); font-weight:550}
+.turn-diff-path[aria-pressed=true] svg {color:#b0c9df}
+.turn-diff .changes-diff,.turn-diff .session-diff {
+  max-height:clamp(170px,35dvh,360px);
+  margin:0;
+  line-height:1.75;
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.turn-diff .session-diff {border:0; border-radius:0; padding:10px 12px; background:#151619}
+.turn-diff :focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+.turn-diff footer {border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.turn-diff footer>span {font-family:var(--mono);flex:1;direction:rtl;text-align:left}
+.turn-diff footer>svg {margin-left:4px}
+.turn-diff footer button {flex:none}
+.session-entry.diff:has(.turn-diff) {padding:0;border:0;background:transparent}
+@container transcript (max-width:530px) {
+  .turn-diff-head,.turn-diff footer {gap:4px;padding:0 6px}
+  .turn-diff-path {padding:4px 6px}
+  .turn-diff .changes-diff {font-size:11.5px}
+  .turn-diff .changes-counts {font-size:11px}
+}
+@container transcript (max-width:380px) {
+  .turn-diff footer {font-size:11.5px}
+  .turn-diff footer .btn {padding:0 5px;gap:4px;font-size:12px}
+}
+@media (forced-colors:active) {
+  .turn-diff-path[aria-pressed=true] {outline:1px solid Highlight;outline-offset:-1px}
+}

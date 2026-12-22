@@ -1,0 +1,707 @@
+.note-pane {
+  container: note / inline-size;
+  --note-preview-bg: var(--bg);
+  --note-preview-panel: var(--panel);
+  --note-preview-line: var(--line);
+  --note-preview-lime: var(--accent);
+  --note-preview-text: var(--text);
+  --note-preview-muted: var(--muted);
+  --note-preview-missing: var(--danger, #f0a0a6);
+  --note-preview-ambiguous: #e6c27a;
+}
+
+.note-pane .note-head {
+  gap: 6px 10px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border-bottom-color: var(--line);
+  min-width: 0;
+}
+
+.note-pane .note-head-id,
+.note-pane .note-head-bar,
+.note-pane .note-rename,
+.note-pane .note-head .note-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.note-pane .note-head-id {
+  flex: 1 1 12rem;
+}
+
+.note-pane .note-file-actions {
+  flex: none;
+  gap: 3px;
+}
+
+.note-pane .note-head-id > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.note-pane .note-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.note-pane .note-path {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--text);
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.note-pane .note-head .eyebrow:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+.note-pane .note-head .eyebrow {
+  flex: 0 1 auto;
+  margin: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  text-transform: none;
+  color: var(--muted);
+  background: var(--control-face);
+  overflow-wrap: anywhere;
+}
+
+.note-pane.is-dirty .note-head .eyebrow {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+
+.note-pane.is-saving .note-head .eyebrow {
+  color: var(--text);
+}
+
+.note-pane.is-error .note-head .eyebrow {
+  color: var(--danger, #f0a0a6);
+  border-color: color-mix(in srgb, var(--danger, #f0a0a6) 40%, var(--line));
+  background: color-mix(in srgb, var(--danger, #f0a0a6) 10%, var(--panel));
+}
+
+.note-pane .note-rename {
+  flex: 1 1 16rem;
+}
+
+.note-pane .note-head select,
+.note-pane .note-head input {
+  height: 28px;
+  min-width: 0;
+  font-size: var(--type-caption);
+  background-color: var(--bg);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.note-pane .note-head select {
+  flex: 0 0 auto;
+  min-width: 5.5rem;
+  padding: 0 26px 0 8px;
+}
+
+.note-pane .note-head input {
+  flex: 1 1 10rem;
+  padding: 0 8px;
+}
+
+.note-pane .note-head-bar {
+  flex: none;
+  justify-content: flex-end;
+}
+
+.note-pane .note-head .note-toolbar {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+
+.note-pane .note-head .note-mode .btn {
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  font-size: var(--type-caption);
+}
+
+.note-pane .note-head .btn.sm {
+  height: 28px;
+  min-height: 28px;
+  border-radius: 6px;
+}
+
+.note-pane .note-toolbar > .btn.sm:not(.primary) {
+  background: transparent;
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.note-pane .note-toolbar > .btn.sm:not(:disabled,.primary):hover,
+.note-pane .note-mode .btn:not([aria-pressed="true"]):hover {
+  background: var(--control-face);
+}
+
+.note-pane .note-head .icon {
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+}
+
+.note-pane .note-head svg,
+.note-pane .note-links svg {
+  stroke-width: 1.75;
+}
+
+.note-pane .note-head :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.note-pane .note-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+}
+
+.note-pane .note-mode .btn {
+  min-width: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.note-pane .note-mode .btn[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 550;
+}
+
+.note-pane .note-mode .btn:focus-visible,
+.note-pane .note-preview-wiki:focus-visible,
+.note-pane .note-preview-copy:focus-visible,
+.note-pane .note-preview-pre:focus-visible,
+.note-pane .note-links-toggle:focus-visible,
+.note-pane .note-links-body:focus-visible,
+.note-pane .note-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.note-pane .note-editor {
+  padding: 0;
+}
+
+.note-pane .note-stage {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.note-pane .note-edit-surface,
+.note-pane .note-edit-surface > div {
+  height: 100%;
+  min-height: 0;
+}
+
+.note-pane .note-edit-surface .cm-editor {
+  background: var(--bg);
+}
+
+.note-pane .note-edit-surface .cm-scroller {
+  padding: 14px 16px 20px;
+}
+
+.note-pane .note-edit-surface.is-parked {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.note-pane .note-preview {
+  --note-md-line: color-mix(in srgb, var(--line) 78%, transparent);
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px 24px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Geist Variable", Geist, ui-sans-serif, system-ui, sans-serif;
+  outline: none;
+}
+
+.note-pane .note-preview-empty {
+  padding: 28px 8px;
+  color: var(--muted);
+}
+
+.note-pane .note-preview-body {
+  min-width: 0;
+  max-width: 72ch;
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.note-pane .note-preview-body > :first-child { margin-top: 0; }
+.note-pane .note-preview-body > :last-child { margin-bottom: 0; }
+
+.note-pane .note-preview-p,
+.note-pane .note-preview-quote,
+.note-pane .note-preview-list {
+  margin: 0 0 0.8em;
+}
+
+.note-pane .note-preview-p {
+  white-space: normal;
+  text-wrap: pretty;
+}
+
+.note-pane .note-preview-h {
+  margin: 1.2em 0 0.4em;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.note-pane .note-preview-h1 { font-size: 1.4em; }
+.note-pane .note-preview-h2 { font-size: 1.22em; }
+.note-pane .note-preview-h3 { font-size: 1.1em; }
+.note-pane .note-preview-h4,
+.note-pane .note-preview-h5,
+.note-pane .note-preview-h6 { font-size: 1.02em; }
+
+.note-pane .note-preview-list {
+  padding-left: 1.3em;
+  text-wrap: pretty;
+}
+
+.note-pane .note-preview-list.is-tasks {
+  padding-left: 0.2em;
+  list-style: none;
+}
+
+.note-pane .note-preview-list li + li { margin-top: 0.28em; }
+
+.note-pane .note-preview-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.note-pane .note-preview-task input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0.28em 0 0;
+  accent-color: var(--accent);
+}
+
+.note-pane .note-preview-quote {
+  padding: 0.12em 0 0.12em 0.85em;
+  border-left: 2px solid var(--note-md-line);
+  color: var(--muted);
+  white-space: pre-wrap;
+  text-wrap: pretty;
+}
+
+.note-pane .note-preview-rule {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--note-md-line);
+}
+
+.note-pane .note-preview-inline {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  padding: 0.08em 0.35em;
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--surface);
+  color: var(--text);
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+
+.note-pane .note-preview-code {
+  --note-preview-inset: 4px;
+  position: relative;
+  margin: 0 0 0.9em;
+  min-width: 0;
+  max-width: 100%;
+  background: var(--panel);
+  border: 1px solid var(--note-md-line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.note-pane .note-preview-code-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: var(--note-preview-inset) var(--note-preview-inset) var(--note-preview-inset) 10px;
+  border-bottom: 1px solid var(--note-md-line);
+  background: var(--surface);
+}
+
+.note-pane .note-preview-lang {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: var(--type-caption);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.note-pane .note-preview-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--radius) - var(--note-preview-inset));
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 500;
+  user-select: none;
+}
+
+.note-pane .note-preview-copy:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.note-pane .note-preview-copy:active {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.note-pane .note-preview-copy .icon-swap[data-swapped="true"] {
+  color: var(--ok);
+}
+
+.note-pane .note-preview-pre {
+  margin: 0;
+  max-width: 100%;
+  max-height: 28rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: var(--type-caption);
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  tab-size: 2;
+  user-select: text;
+}
+
+.note-pane .note-preview-pre code {
+  font: inherit;
+  color: var(--text);
+  white-space: inherit;
+}
+
+.note-pane .note-preview-body ::selection,
+.note-pane .note-preview-pre ::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--text);
+}
+
+.note-pane .note-preview-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.note-pane .note-preview-wiki {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.note-pane .note-preview-wiki.is-missing {
+  color: var(--danger, #f0a0a6);
+}
+
+.note-pane .note-preview-wiki.is-ambiguous {
+  color: var(--note-preview-ambiguous);
+}
+
+.note-pane .note-preview-wiki-status {
+  margin-left: 0.35em;
+  font-size: 0.78em;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.note-pane .note-link-issue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.note-pane .note-missing.is-ambiguous {
+  color: var(--note-preview-ambiguous);
+}
+
+.note-pane .note-links {
+  background: var(--panel);
+  border-left-color: var(--line);
+}
+
+.note-pane .note-links-toggle {
+  display: none;
+  flex: none;
+}
+
+.note-pane .note-links-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+
+.note-links-body .note-link {
+  height: auto;
+  padding: 5px 8px;
+  white-space: normal;
+  line-height: 1.4;
+  flex: none;
+}
+
+.note-link-hint {
+  margin: 0;
+  padding: 4px 2px;
+  color: var(--muted);
+  font-size: var(--type-control);
+  line-height: 1.65;
+}
+
+.note-pane .note-conflict {
+  margin: 8px 10px 0;
+  padding: 10px 12px;
+  border-color: color-mix(in srgb, var(--danger, #f0a0a6) 35%, var(--line));
+  background: var(--panel);
+}
+
+@media (max-width: 980px) {
+  .note-pane .note-links {
+    gap: 8px;
+    padding: 10px 12px 12px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .note-pane .note-links-toggle {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+
+  .note-pane.links-collapsed {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .note-pane.links-collapsed .note-links-body {
+    display: none;
+  }
+
+  .note-pane .note-preview,
+  .note-pane .note-edit-surface .cm-scroller {
+    padding: 10px 10px 16px;
+  }
+}
+
+@container note (max-width: 820px) {
+  .note-pane .note-head-id { flex: 1 1 0; }
+  .note-pane .note-path { flex: 1 1 7rem; }
+  .note-pane .note-head-bar { order: 1; flex-basis: 100%; }
+  .note-pane .note-head .note-toolbar { justify-content: flex-start; }
+  .note-pane .note-save { margin-left: auto; }
+}
+
+@container note (max-width: 488px) {
+  .note-pane .note-head { padding: 6px 8px; }
+  .note-pane .note-head .note-toolbar { gap: 4px; }
+  .note-pane .note-head .note-toolbar .btn.sm { padding: 0 7px; }
+  .note-pane .note-head .note-mode .btn { padding: 0 6px; }
+  .note-pane .note-head .note-rename { flex: 1 1 0; }
+  .note-pane .note-rename input { flex-basis: 100%; }
+  .note-pane .note-toolbar .note-done span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+
+@container note (max-width: 396px) {
+  .note-pane .note-toolbar :is(.note-save,.note-run) span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .note-pane .note-head .note-toolbar .btn.sm { min-height: 31px; }
+  .note-pane .note-head .note-toolbar .note-mode .btn { min-height: 27px; }
+  .note-pane .note-head select { min-width: 0; height: 31px; }
+}
+
+@media (max-width: 320px) {
+  .note-pane .note-preview-code-bar {
+    padding-inline: 8px;
+  }
+
+  .note-pane .note-preview-pre {
+    padding: 8px 10px;
+  }
+
+  .note-pane .note-preview,
+  .note-pane .note-edit-surface .cm-scroller {
+    padding: 8px 8px 14px;
+  }
+}
+
+@media (forced-colors: active) {
+  .note-pane .note-head {
+    border-bottom-color: CanvasText;
+  }
+
+  .note-pane .note-head :focus-visible {
+    outline-color: Highlight;
+  }
+
+  .note-pane .note-head .eyebrow,
+  .note-pane .note-mode,
+  .note-pane .note-preview-code {
+    border-color: ButtonBorder;
+  }
+
+  .note-pane .note-preview-copy {
+    border: 1px solid ButtonBorder;
+  }
+
+  .note-pane .note-preview-inline {
+    border: 1px solid ButtonBorder;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .note-pane .note-preview-code-bar {
+    border-bottom-color: ButtonBorder;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .note-pane .note-preview-lang,
+  .note-pane .note-preview-copy { color: ButtonText; }
+
+  .note-pane .note-preview-pre {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .note-pane .note-mode .btn[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .note-pane .note-preview-wiki {
+    color: LinkText;
+  }
+
+  .note-pane .note-mode .btn:focus-visible,
+  .note-pane .note-preview-wiki:focus-visible,
+  .note-pane .note-preview-copy:focus-visible,
+  .note-pane .note-preview-pre:focus-visible,
+  .note-pane .note-links-toggle:focus-visible,
+  .note-pane .note-preview:focus-visible {
+    outline-color: Highlight;
+  }
+
+  .note-pane .note-preview-quote,
+  .note-pane .note-preview-rule,
+  .note-pane .note-links {
+    border-color: CanvasText;
+  }
+
+  .note-pane .note-preview-body ::selection,
+  .note-pane .note-preview-pre ::selection {
+    background: Highlight;
+    color: HighlightText;
+  }
+}

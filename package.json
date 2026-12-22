@@ -1,6 +1,6 @@
 {
   "name": "synapse-workspace",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.5",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",
@@ -16,7 +16,8 @@
     "start": "node dist/server.mjs",
     "dev": "tsx apps/server/src/index.ts",
     "e2e": "playwright test",
-    "desktop": "cd apps/desktop && tauri build --no-bundle"
+    "desktop": "cd apps/desktop && tauri build --no-bundle -- --locked",
+    "package:windows": "pnpm build && node scripts/package-windows.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -33,6 +34,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@lezer/highlight": "^1.2.5",
     "@radix-ui/react-dialog": "^1.3.6",
+    "@radix-ui/react-popover": "^1.4.1",
     "chokidar": "^6.0.1",
     "fastify": "^5.12.10",
     "lucide-react": "^1.94.0",
@@ -42,6 +44,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^24.19.5",

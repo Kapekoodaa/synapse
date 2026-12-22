@@ -1,9 +1,12 @@
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { inspectGit } from "../apps/server/src/git";
+import { portableChangedPath, relativeChangedPath } from "../apps/server/src/sessionPaths";
+import { createDirectoryLink, createFileSymlink, dirSymlinksSupported, fileSymlinksSupported } from "./fixture-links";
 
 const temps: string[] = [];
 
@@ -90,8 +93,8 @@ describe("inspectGit changed files", () => {
 
     const info = await inspectGit(dir);
     const renamed = info?.files.find((file) => file.status.includes("R"));
-    expect(renamed?.path).toContain("old-name.txt");
-    expect(renamed?.path).toContain("new-name.txt");
+    expect(renamed?.from).toBe("old-name.txt");
+    expect(renamed?.path).toBe("new-name.txt");
     expect(info?.diff).toContain("new-name.txt");
   });
 
@@ -103,7 +106,75 @@ describe("inspectGit changed files", () => {
 
     const info = await inspectGit(dir);
     const renamed = info?.files.find((file) => file.status.includes("R"));
-    expect(renamed?.path).toContain("旧名.txt");
-    expect(renamed?.path).toContain("新名.txt");
+    expect(renamed?.from).toBe("旧名.txt");
+    expect(renamed?.path).toBe("新名.txt");
+  });
+});
+
+describe("portable session changed files", () => {
+  it("keeps nested portable paths and matches Git status separators", async () => {
+    const dir = await initRepo();
+    await mkdir(join(dir, "src", "nested"), { recursive: true });
+    await writeFile(join(dir, "src", "nested", "app.ts"), "export const n = 1\n");
+    const recorded = relativeChangedPath(dir, join(dir, "src", "nested", "app.ts"));
+    expect(recorded).toBe("src/nested/app.ts");
+    const info = await inspectGit(dir);
+    expect(info?.files.map((file) => file.path)).toContain("src/nested/app.ts");
+    expect(info?.files.some((file) => file.path === recorded)).toBe(true);
+  });
+
+  it("normalizes Windows nested separators and leaves valid Unix names intact", () => {
+    if (process.platform === "win32") {
+      expect(portableChangedPath("src\\nested\\app.ts")).toBe("src/nested/app.ts");
+      expect(portableChangedPath("src\\nested/app.ts")).toBe("src/nested/app.ts");
+    } else {
+      expect(portableChangedPath("foo\\bar.ts")).toBe("foo\\bar.ts");
+      expect(portableChangedPath("src/foo\\bar.ts")).toBe("src/foo\\bar.ts");
+    }
+    expect(portableChangedPath("src/nested/app.ts")).toBe("src/nested/app.ts");
+  });
+
+  it("rejects traversal, absolute outside paths, drive switches, and invalid entries", async () => {
+    const dir = await tempDir();
+    const outside = await tempDir();
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src", "app.ts"), "ok\n");
+    await writeFile(join(outside, "leak.ts"), "no\n");
+
+    expect(relativeChangedPath(dir, join(dir, "src", "app.ts"))).toBe("src/app.ts");
+    expect(relativeChangedPath(dir, "src/app.ts")).toBe("src/app.ts");
+    expect(relativeChangedPath(dir, join(outside, "leak.ts"))).toBeNull();
+    expect(relativeChangedPath(dir, "../leak.ts")).toBeNull();
+    expect(relativeChangedPath(dir, "src/../../leak.ts")).toBeNull();
+    expect(portableChangedPath("../leak.ts")).toBeNull();
+    expect(portableChangedPath("src/../../leak.ts")).toBeNull();
+    expect(portableChangedPath("")).toBeNull();
+    expect(portableChangedPath("src//app.ts")).toBeNull();
+    expect(portableChangedPath("/abs/app.ts")).toBeNull();
+
+    if (process.platform === "win32") {
+      expect(relativeChangedPath(dir, "..\\leak.ts")).toBeNull();
+      expect(portableChangedPath("..\\leak.ts")).toBeNull();
+      const root = resolve(dir);
+      const other = root.toUpperCase().startsWith("C:") ? "D:\\outside\\file.ts" : "C:\\outside\\file.ts";
+      expect(relativeChangedPath(dir, other)).toBeNull();
+      expect(portableChangedPath(other)).toBeNull();
+      expect(portableChangedPath("C:/outside/file.ts")).toBeNull();
+      expect(relativeChangedPath(dir, "C:outside\\file.ts")).toBeNull();
+    }
+  });
+
+  it("does not record changed files that traverse a symlink", async () => {
+    const dir = await tempDir();
+    const outside = await tempDir();
+    await writeFile(join(outside, "secret.ts"), "secret\n");
+    if (fileSymlinksSupported()) {
+      createFileSymlink(join(outside, "secret.ts"), join(dir, "alias.ts"));
+      expect(relativeChangedPath(dir, join(dir, "alias.ts"))).toBeNull();
+    } else if (dirSymlinksSupported() || process.platform === "win32") {
+      createDirectoryLink(outside, join(dir, "escape"));
+      writeFileSync(join(outside, "nested.ts"), "nested\n");
+      expect(relativeChangedPath(dir, join(dir, "escape", "nested.ts"))).toBeNull();
+    }
   });
 });

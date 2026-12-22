@@ -32,6 +32,12 @@ run build pnpm build
 run e2e pnpm e2e
 if ((pkg))
 then
+  run rust cargo test --locked --release --manifest-path apps/desktop/Cargo.toml
   run package bash scripts/package-linux.sh
+  version="$(node -p "require('./package.json').version")"
+  [[ -n "$version" ]] || { printf 'error: could not read version from package.json\n' >&2; exit 1; }
+  archive="release/synapse-${version}-linux-x64.tar.gz"
+  [[ -f "$archive" && -f "${archive}.sha256" ]] || { printf 'error: matching package archive missing\n' >&2; exit 1; }
+  run pkgtest bash scripts/test-package.sh "$archive"
 fi
 exit 0

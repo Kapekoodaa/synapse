@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { accessSync, constants } from 'node:fs'
+import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Job, Provider, Project } from '../../../packages/shared/src/model'
+import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
 
 type State = { text: string; seen: boolean; ids: Map<string, string>; session: string }
 
@@ -19,21 +20,46 @@ function quote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
+export function isNodeEntry(cli: string): boolean {
+  return isAbsolute(cli) && /\.cjs$/i.test(cli)
+}
+
+function usable(path: string, mode = constants.X_OK): boolean {
+  try {
+    accessSync(path, mode)
+    return statSync(path).isFile()
+  } catch { return false }
+}
+
+function nativeCli(path: string, mode = constants.X_OK): string | undefined {
+  if (process.platform === 'win32' && !/\.exe$/i.test(path)) {
+    const exe = path + '.exe'
+    return usable(exe, mode) ? exe : undefined
+  }
+  return usable(path, mode) ? path : undefined
+}
+
+function searchDir(entry: string): string | undefined {
+  let dir = entry.trim()
+  if (dir.length >= 2 && ((dir.startsWith('"') && dir.endsWith('"')) || (dir.startsWith("'") && dir.endsWith("'")))) {
+    dir = dir.slice(1, -1).trim()
+  }
+  return dir && isAbsolute(dir) ? dir : undefined
+}
+
 export function resolveCli(cli: string): string | undefined {
+  if (cli.includes('\0') || /\.(?:bat|cmd|ps1)$/i.test(cli)) return undefined
   if (isAbsolute(cli)) {
-    try { accessSync(cli,constants.X_OK);return cli } catch { return undefined }
+    if (isNodeEntry(cli)) return usable(cli, constants.R_OK) ? cli : undefined
+    return nativeCli(cli)
   }
   if (!/^[A-Za-z0-9._+-]+$/.test(cli)) return undefined
-  const dirs = [...(process.env.PATH ?? '').split(delimiter), join(homedir(), '.local/bin'), join(homedir(), '.opencode/bin')]
-  for (const dir of dirs) {
+  const extras = [join(homedir(), '.local/bin'), join(homedir(), '.opencode/bin'), join(homedir(), '.grok/bin')]
+  for (const entry of [...(process.env.PATH ?? '').split(delimiter), ...extras]) {
+    const dir = searchDir(entry)
     if (!dir) continue
-    const path = join(dir, cli)
-    try {
-      accessSync(path, constants.X_OK)
-      return path
-    } catch {
-      continue
-    }
+    const found = nativeCli(join(dir, cli))
+    if (found) return found
   }
   return undefined
 }
@@ -112,6 +138,10 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
   else if (partType === 'tool_use' || type === 'tool_use') job.hooks.event('tool', str(part.text) || str(part.tool) || 'tool')
 }
 
+function cliStopped(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
 function stopGroup(child: ChildProcess): void {
   const pid = child.pid
   const kill = (sig: NodeJS.Signals): void => {
@@ -125,6 +155,43 @@ function stopGroup(child: ChildProcess): void {
   kill('SIGTERM')
   const timer = setTimeout(() => kill('SIGKILL'), 2000)
   child.once('exit', () => clearTimeout(timer))
+}
+
+function stopDirect(child: ChildProcess): void {
+  try { child.kill() } catch { /* already exited */ }
+  const timer = setTimeout(() => {
+    try { child.kill() } catch { /* already exited */ }
+  }, 2000)
+  child.once('exit', () => clearTimeout(timer))
+}
+
+function stopCli(child: ChildProcess): void {
+  if (process.platform === 'win32') stopDirect(child)
+  else stopGroup(child)
+}
+
+function waitForCli(child: ChildProcess, ms: number): Promise<void> {
+  if (cliStopped(child)) return Promise.resolve()
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms)
+    const done = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    child.once('close', done)
+    child.once('exit', done)
+    child.once('error', done)
+  })
+}
+
+async function ensureStopped(child: ChildProcess): Promise<void> {
+  if (cliStopped(child)) return
+  stopCli(child)
+  await waitForCli(child, 5000)
+  if (!cliStopped(child)) {
+    try { child.kill() } catch { /* already exited */ }
+    await waitForCli(child, 1000)
+  }
 }
 
 function grokArgs(job: Job): string[] {
@@ -145,8 +212,8 @@ function openArgs(job: Job): string[] {
 export function openCodeCommand(project: Project, options: string[]): {file: string; args: string[]} {
   const remote = project.remote.trim()
   if (remote) {
-    if (!isAbsolute(project.remotePath) || project.remotePath.includes('\0')) throw new Error('Remote path must be absolute')
-    if (!/^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$/.test(remote)) throw new Error('Remote must be user@host')
+    if (!isRemotePath(project.remotePath)) throw new Error('Remote path must be absolute')
+    if (!isSshHost(remote)) throw new Error('Remote must be user@host')
     const ssh = resolveCli('ssh')
     if (!ssh) throw new Error('ssh is not available')
     const inner = ['opencode', ...options].map(quote).join(' ')
@@ -165,12 +232,18 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
     ? openCodeCommand(job.project, openArgs(job))
     : {file: resolveCli('grok'), args: grokArgs(job)}
   if (!file) throw new Error('Grok Build is not available')
-  const child = spawn(file, args, { cwd: job.project.root, detached: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = spawn(file, args, {
+    cwd: job.project.root,
+    detached: process.platform !== 'win32',
+    shell: false,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
   const stdin = child.stdin
   const stdout = child.stdout
   const stderr = child.stderr
   if (!stdin || !stdout || !stderr) {
-    stopGroup(child)
+    await ensureStopped(child)
     throw new Error('Failed to open CLI pipes')
   }
   const state: State = { text: '', seen: false, ids: new Map(), session: '' }
@@ -192,7 +265,7 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
     } catch(error) {
       if(error instanceof SyntaxError) return
       protocolError=error instanceof Error?error:new Error('Provider response failed')
-      stopGroup(child)
+      stopCli(child)
     }
   })
   const code = await new Promise<number | null>((resolve) => {
@@ -203,8 +276,8 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
       resolve(exit)
     }
     const onAbort = (): void => {
-      stopGroup(child)
-      setTimeout(() => finish(null), 5000)
+      stopCli(child)
+      void waitForCli(child, 5000).then(() => finish(null))
     }
     job.signal.addEventListener('abort', onAbort, { once: true })
     if (job.signal.aborted) onAbort()
@@ -217,7 +290,7 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
     stdin.end(job.prompt)
   })
   rl.close()
-  if (child.exitCode === null && child.signalCode === null) stopGroup(child)
+  await ensureStopped(child)
   if (job.signal.aborted) {
     job.hooks.event('info', 'Stopped')
     return
@@ -227,7 +300,11 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
   if (state.text && state.session) job.hooks.message(state.text)
   if (remote && (code === 255 || code === null)) {
     const reason = err.trim() || 'The SSH connection ended unexpectedly.'
-    job.hooks.event('error', reason.slice(0, 8000) + '\nCheck the connection and remote task before sending another message. Nothing will be retried automatically.')
+    const identified = Boolean(state.session || job.session.externalId)
+    const next = identified
+      ? 'Check the connection and remote task before sending another message. Nothing will be retried automatically.'
+      : 'Check the connection and remote work before linking. Nothing will be retried automatically.'
+    job.hooks.event('error', reason.slice(0, 8000) + '\n' + next)
     return 'disconnected'
   }
   if (code !== 0) job.hooks.event('error', (err.trim() || `CLI exited with code ${String(code)}`).slice(0, 8000))

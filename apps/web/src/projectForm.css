@@ -1,0 +1,164 @@
+.project-form {
+  gap: 15px;
+  min-width: 0;
+  color: var(--text);
+}
+.project-form .field {
+  gap: 4px;
+  min-width: 0;
+}
+.project-form .field > label {
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: -.01em;
+}
+.project-form input:not([type="checkbox"]),
+.project-form textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  background: var(--bg);
+  border: 1px solid #ffffff14;
+  border-radius: var(--radius);
+  color: var(--text);
+  box-shadow: none;
+}
+.project-form textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+.project-form input.project-path {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-x: auto;
+}
+.project-form input:not([type="checkbox"]):focus-visible,
+.project-form textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, transparent);
+  outline-offset: -2px;
+}
+.project-path-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+.project-path-row input {
+  flex: 1;
+  min-width: 0;
+}
+.project-form .project-browse {
+  flex: none;
+  max-width: 100%;
+  height: auto;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-color: #ffffff10;
+  background: var(--selected);
+  box-shadow: inset 0 1px #ffffff08;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.project-browse:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: #4a4d52;
+}
+.project-form .muted {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.project-optional {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.project-optional > legend {
+  margin-bottom: 10px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.project-optional > legend::after {
+  content: '';
+  height: 1px;
+  background: var(--line);
+  flex: 1;
+}
+.project-drop-status {
+  margin: 0;
+}
+.project-drop-status:empty { position: absolute; }
+.project-form .remote-toggle {
+  min-height: 28px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.project-form .remote-toggle input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+.project-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.project-locked p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.project-locked span {
+  color: var(--muted);
+  margin-right: 6px;
+}
+.project-form .error {
+  overflow-wrap: anywhere;
+}
+.project-actions {
+  margin-top: 2px;
+}
+@media (max-width: 360px) {
+  .project-path-row {
+    flex-wrap: wrap;
+  }
+  .project-browse {
+    flex: 1 1 100%;
+    white-space: normal;
+  }
+}
+@media (max-height: 600px) {
+  .project-form { gap: 8px; }
+  .project-form textarea { min-height: 48px; }
+  .project-optional { gap: 8px; }
+}
+@media (forced-colors: active) {
+  .project-form input:not([type="checkbox"]),
+  .project-form textarea,
+  .project-browse,
+  .project-folder,
+  .project-optional,
+  .project-locked { border-color: ButtonBorder; }
+  .project-form input:not([type="checkbox"]):focus-visible,
+  .project-form textarea:focus-visible,
+  .project-form .project-browse:focus-visible,
+  .project-form .remote-toggle input:focus-visible,
+  .project-form .btn.primary:focus-visible { outline: 2px solid Highlight; }
+}

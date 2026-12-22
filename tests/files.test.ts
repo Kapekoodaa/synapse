@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { Conflict, moveNote, readVault, trashNote, writeNote } from '../apps/server/src/files'
 import type { Project } from '../packages/shared/src/model'
+import { createDirectoryLink, createFileSymlink, fileSymlinksSupported } from './fixture-links'
 
 const temps: string[] = []
 afterEach(() => { for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -78,13 +79,21 @@ it('rejects traversal and symlink access and warns on a missing vault', () => {
   expect(() => trashNote(project, '../ok.md', rev)).toThrow()
   expect(existsSync(join(root, 'escape.md'))).toBe(false)
   writeFileSync(join(root, 'outside.md'), 'out')
-  symlinkSync(join(root, 'outside.md'), join(vault, 'link.md'))
   mkdirSync(join(root, 'extdir'))
   writeFileSync(join(root, 'extdir', 'x.md'), 'x')
-  symlinkSync(join(root, 'extdir'), join(vault, 'linked'))
+  if (fileSymlinksSupported()) {
+    createFileSymlink(join(root, 'outside.md'), join(vault, 'link.md'))
+  } else {
+    mkdirSync(join(root, 'outside-dir'))
+    writeFileSync(join(root, 'outside-dir', 'secret.md'), 'out')
+    createDirectoryLink(join(root, 'outside-dir'), join(vault, 'link.md'))
+  }
+  createDirectoryLink(join(root, 'extdir'), join(vault, 'linked'))
   expect(readVault(project).files.map((entry) => entry.path)).toEqual(['ok.md'])
   expect(() => writeNote(project, 'link.md', 'hack', null)).toThrow()
   expect(readFileSync(join(root, 'outside.md'), 'utf8')).toBe('out')
+  expect(readFileSync(join(root, 'extdir', 'x.md'), 'utf8')).toBe('x')
+  if (!fileSymlinksSupported()) expect(readFileSync(join(root, 'outside-dir', 'secret.md'), 'utf8')).toBe('out')
   rmSync(vault, { recursive: true, force: true })
   const missing = readVault(project)
   expect(missing.files).toEqual([])

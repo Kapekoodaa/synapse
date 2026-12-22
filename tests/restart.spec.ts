@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -29,7 +29,7 @@ function readAppUrl(child: ChildProcess): Promise<string> {
 }
 
 async function startServer(): Promise<void> {
-  server = spawn('node', ['dist/server.mjs'], {
+  server = spawn(process.execPath, ['dist/server.mjs'], {
     cwd: process.cwd(),
     env: { ...process.env, SYNAPSE_HOME: home, SYNAPSE_PORT: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -77,14 +77,30 @@ async function draftBody(id: string): Promise<string> {
   return (await api<{ draft: { body: string } | null }>('drafts/' + id)).draft?.body ?? ''
 }
 
+function jsonFragment(value: string): string {
+  return JSON.stringify(value).slice(1, -1)
+}
+
+function underDir(child: string, parent: string): boolean {
+  const norm = (value: string): string => {
+    const next = value.replace(/\\/g, '/').replace(/\/+$/, '')
+    return process.platform === 'win32' ? next.toLowerCase() : next
+  }
+  const root = norm(parent)
+  const path = norm(child)
+  return path === root || path.startsWith(root + '/')
+}
+
 test('survives restart with draft, prefs, conflict copy, and backup', async ({ page, browser }) => {
   home = await mkdtemp(join(tmpdir(), 'synapse-restart-'))
   let fresh: BrowserContext | undefined
   try {
     await startServer()
     expect(home.startsWith(tmpdir())).toBe(true)
+    const resolvedHome = await realpath(home)
     const workspace = JSON.stringify(await api<unknown>('workspace'))
-    expect(workspace.includes(home) && workspace.includes('Atlas')).toBe(true)
+    expect(workspace.includes(jsonFragment(resolvedHome))).toBe(true)
+    expect(workspace.includes('Atlas')).toBe(true)
 
     await openApp(page)
     const notePath = 'Restart-' + Date.now() + '.md'
@@ -152,7 +168,7 @@ test('survives restart with draft, prefs, conflict copy, and backup', async ({ p
     await next.getByRole('button', { name: 'Settings' }).click()
     await next.getByRole('button', { name: 'Create backup' }).click()
     const backup = await (await backupWait).json() as { path: string }
-    expect(backup.path.startsWith(home)).toBe(true)
+    expect(underDir(backup.path, resolvedHome)).toBe(true)
     const manifest = await readFile(backup.path.endsWith('.json') ? backup.path : join(backup.path, 'manifest.json'), 'utf8')
     expect(manifest.length).toBeGreaterThan(0)
     expect(JSON.parse(manifest) as unknown).toBeTruthy()

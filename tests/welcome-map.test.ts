@@ -212,33 +212,33 @@ describe('welcome map', () => {
     const byTitle = new Map(nodes.map((node) => [node.title, node.id]))
     const wiki = edges.filter((edge) => edge.kind === 'wiki').map((edge) => `${titleOf(nodes, edge.from)} -> ${titleOf(nodes, edge.to)}`).sort()
     expect(wiki).toEqual([
-      'Cover concept -> Color palette',
-      'Editorial direction -> Helsinki',
-      'Editorial direction -> Issue outline',
-      'Editorial direction -> Voice guide',
-      'Field recordings -> Interview prompts',
-      'Field recordings -> Sound map',
-      'Helsinki -> Plan the walk',
-      'Release plan -> Bookshops',
-      'Release plan -> Print proof',
-      'Visual identity -> Color palette',
-      'Visual identity -> Cover concept',
-      'Visual identity -> Type studies',
+      'Change list -> Git parser',
+      'Change list -> Rename rule',
+      'Change list -> Status codes',
+      'Changes API -> Error cases',
+      'Changes API -> Status payload',
+      'Diff pane -> Diff colors',
+      'Diff pane -> Empty diff',
+      'Diff pane -> Hunk view',
+      'Empty diff -> Diff colors',
+      'Git parser -> Test renames',
+      'Ship check -> Known limits',
+      'Ship check -> Manual pass',
     ])
 
     const contains = edges.filter((edge) => edge.kind === 'contains')
     expect(contains.every((edge) => edge.from === project.id)).toBe(true)
     expect(contains.map((edge) => titleOf(nodes, edge.to)).sort()).toEqual([
+      'Change list',
+      'Changes API',
       'Codex',
-      'Editorial direction',
-      'Field recordings',
+      'Diff pane',
       'Grok Build',
       'OpenCode',
-      'Release plan',
-      'Visual identity',
+      'Ship check',
     ])
     expect(edges).toHaveLength(19)
-    expect(byTitle.get('Editorial direction')).toBe('atlas-0')
+    expect(byTitle.get('Change list')).toBe('atlas-0')
   })
 
   it('keeps orthogonal routes out of card bodies while allowing shared traces', () => {
@@ -275,9 +275,9 @@ describe('welcome map', () => {
     expect(CARD_W).toBeGreaterThan(CARD_H)
     expect(CARD_W / CARD_H).toBeGreaterThan(2)
     const { nodes, edges } = welcomeGraph()
-    const cover = nodes.find((node) => node.title === 'Cover concept')
-    const color = nodes.find((node) => node.title === 'Color palette')
-    const visual = nodes.find((node) => node.title === 'Visual identity')
+    const cover = nodes.find((node) => node.title === 'Empty diff')
+    const color = nodes.find((node) => node.title === 'Diff colors')
+    const visual = nodes.find((node) => node.title === 'Diff pane')
     if (!cover || !color || !visual) throw new Error('press cluster is incomplete')
     expect(cover.point.y).toBe(visual.point.y)
     expect(color.point.y).not.toBe(cover.point.y)

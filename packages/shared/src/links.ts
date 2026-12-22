@@ -11,8 +11,10 @@ type Fence = {
 };
 
 export function parseLinks(text: string): ParsedLink[] {
+  if (!text.includes("[[") || !text.includes("]]")) return [];
   const links: ParsedLink[] = [];
   let index = 0;
+  let noLinkUntil = 0;
   let fence: Fence | null = null;
 
   while (index < text.length) {
@@ -44,12 +46,17 @@ export function parseLinks(text: string): ParsedLink[] {
     }
 
     if (
+      index >= noLinkUntil &&
       text.charCodeAt(index) === 91 &&
       text.charCodeAt(index + 1) === 91 &&
       !isEscaped(text, index)
     ) {
       const link = tryParseLink(text, index);
-      if (link !== null) {
+      if (typeof link === "number") {
+        // There is no closing delimiter on this line. Still process any code
+        // spans, but don't scan the rest of the line again for each opener.
+        noLinkUntil = link;
+      } else if (link !== null) {
         links.push(link);
         index = link.end;
         continue;
@@ -62,13 +69,13 @@ export function parseLinks(text: string): ParsedLink[] {
   return links;
 }
 
-function tryParseLink(text: string, start: number): ParsedLink | null {
+function tryParseLink(text: string, start: number): ParsedLink | number | null {
   let index = start + 2;
 
   while (index < text.length) {
     const code = text.charCodeAt(index);
     if (code === 10 || code === 13) {
-      return null;
+      return index;
     }
     if (code === 93 && text.charCodeAt(index + 1) === 93) {
       const inner = text.slice(start + 2, index);
@@ -84,7 +91,7 @@ function tryParseLink(text: string, start: number): ParsedLink | null {
     index += 1;
   }
 
-  return null;
+  return index;
 }
 
 function normalizeTarget(display: string): string {

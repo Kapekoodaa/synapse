@@ -1,14 +1,22 @@
 import type { Note, Point, Project, Session } from '../../../packages/shared/src/model'
 import { names, providers } from '../../../packages/shared/src/model'
 import { parseLinks } from '../../../packages/shared/src/links'
+import { indexNotes, lookupNote } from '../../../packages/shared/src/noteIndex'
 
 export type Vertex = { id: string; kind: 'project' | 'note' | 'memory' | 'task' | 'session' | 'agent' | 'file'; title: string; point: Point; projectId: string; filePath?: string }
 export type Edge = { from: string; to: string; kind: 'wiki' | 'contains' | 'context' | 'agent' | 'source' | 'changed' }
+export { indexNotes, lookupNote, resolveNote } from '../../../packages/shared/src/noteIndex'
+export type { NoteIndex } from '../../../packages/shared/src/noteIndex'
 
-type NoteIndex = {
-  byPath: Map<string, Note[]>
-  byBase: Map<string, Note[]>
-  byLocal: Map<string, Note[]>
+// Position and live-session updates reuse the same notes. Share parsed links
+// with the backlink list and let the cache go with the workspace snapshot.
+const parsedLinks = new WeakMap<Note, {body: string; links: ReturnType<typeof parseLinks>}>()
+export function noteLinks(note: Note) {
+  const cached = parsedLinks.get(note)
+  if (cached?.body === note.body) return cached.links
+  const links = parseLinks(note.body)
+  parsedLinks.set(note, {body:note.body, links})
+  return links
 }
 
 const CARD_W = 168
@@ -20,91 +28,6 @@ const CLEAR_Y = Math.max(116, CARD_H)
 const FILE_CAP = 300
 
 type Cell = { c: number; r: number }
-
-function pathKey(path: string): string {
-  let p = path.replace(/\\/g, '/').trim()
-  while (p.startsWith('./')) p = p.slice(2)
-  p = p.replace(/^\/+/, '')
-  if (p.toLowerCase().endsWith('.md')) p = p.slice(0, -3)
-  return p.toLowerCase()
-}
-
-function folderOf(path: string): string {
-  const key = pathKey(path)
-  const i = key.lastIndexOf('/')
-  return i === -1 ? '' : key.slice(0, i)
-}
-
-function baseOf(path: string): string {
-  const key = pathKey(path)
-  const i = key.lastIndexOf('/')
-  return i === -1 ? key : key.slice(i + 1)
-}
-
-function cleanTarget(target: string): string {
-  const pipe = target.indexOf('|')
-  const raw = pipe === -1 ? target : target.slice(0, pipe)
-  const hash = raw.indexOf('#')
-  return pathKey(hash === -1 ? raw : raw.slice(0, hash))
-}
-
-function joinPath(folder: string, rel: string): string {
-  const out: string[] = []
-  for (const part of `${folder}/${rel}`.split('/')) {
-    if (!part || part === '.') continue
-    if (part === '..') out.pop()
-    else out.push(part)
-  }
-  return out.join('/')
-}
-
-function pushNote(map: Map<string, Note[]>, key: string, note: Note): void {
-  const list = map.get(key)
-  if (list) list.push(note)
-  else map.set(key, [note])
-}
-
-export function indexNotes(notes: Note[]): NoteIndex {
-  const byPath = new Map<string, Note[]>()
-  const byBase = new Map<string, Note[]>()
-  const byLocal = new Map<string, Note[]>()
-  for (const note of notes) {
-    const path = pathKey(note.path)
-    const folder = folderOf(note.path)
-    const base = baseOf(note.path)
-    pushNote(byPath, path, note)
-    pushNote(byBase, base, note)
-    pushNote(byLocal, `${folder}\0${base}`, note)
-  }
-  return { byPath, byBase, byLocal }
-}
-
-function only(matches: Note[] | undefined): Note | undefined {
-  if (!matches || matches.length !== 1) return undefined
-  return matches[0]
-}
-
-export function lookupNote(index: NoteIndex, target: string, from?: Note): Note | undefined {
-  const key = cleanTarget(target)
-  if (!key) return undefined
-  if (key.includes('/')) {
-    const direct = index.byPath.get(key) ?? []
-    if (direct.length === 1) return direct[0]
-    if (direct.length > 1) return undefined
-    if (!from) return undefined
-    return only(index.byPath.get(joinPath(folderOf(from.path), key)))
-  }
-  if (from) {
-    const local = index.byLocal.get(`${folderOf(from.path)}\0${key}`) ?? []
-    if (local.length === 1) return local[0]
-    if (local.length > 1) return undefined
-  }
-  return only(index.byBase.get(key))
-}
-
-export function resolveNote(target: string, notes: Note[], from?: Note): Note | undefined {
-  return lookupNote(indexNotes(notes), target, from)
-}
 
 function cellKey(c: number, r: number): string {
   return `${c},${r}`
@@ -186,10 +109,10 @@ function nextFreeCell(
   start: Cell,
   taken: Set<string>,
   grid: Map<string, Point[]>,
-  cursor: { rad: number; index: number },
+  cursor: { rad: number; index: number; ring?: Cell[] },
 ): Cell {
   for (;;) {
-    const ring = ringCells(start.c, start.r, cursor.rad)
+    const ring = cursor.ring ??= ringCells(start.c, start.r, cursor.rad)
     while (cursor.index < ring.length) {
       const cell = ring[cursor.index]
       cursor.index += 1
@@ -197,6 +120,7 @@ function nextFreeCell(
     }
     cursor.rad += 1
     cursor.index = 0
+    cursor.ring = undefined
     if (cursor.rad > 100000) return { c: start.c + cursor.rad, r: start.r + cursor.rad }
   }
 }
@@ -435,7 +359,7 @@ export function network(project: Project, notes: Note[], sessions: Session[], po
   }
 
   for (const note of projectNotes) {
-    for (const link of parseLinks(note.body)) {
+    for (const link of noteLinks(note)) {
       const hit = lookupNote(noteIndex, link.target, note)
       if (hit) add(note.id, hit.id, 'wiki')
     }

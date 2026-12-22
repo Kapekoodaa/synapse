@@ -40,18 +40,18 @@ function session(id: string, extra: Partial<Session> = {}): Session {
 
 function atlasNotes(): Note[] {
   return [
-    note('ed', 'Editorial direction.md', 'See [[Helsinki]], [[Voice guide]] and [[Issue outline]].'),
-    note('he', 'Helsinki.md', 'Next step: [[Plan the walk]].'),
-    note('pw', 'Plan the walk.md', '', { kind: 'task' }),
-    note('vg', 'Voice guide.md', '', { kind: 'memory' }),
-    note('io', 'Issue outline.md'),
-    note('vi', 'Visual identity.md', 'See [[Color palette]], [[Type studies]] and [[Cover concept]].'),
-    note('cp', 'Color palette.md', '', { kind: 'memory' }),
-    note('ts', 'Type studies.md'),
-    note('cc', 'Cover concept.md', 'Inks from [[Color palette]].', { kind: 'task' }),
-    note('fr', 'Field recordings.md', 'See [[Sound map]] and [[Interview prompts]].'),
-    note('sm', 'Sound map.md'),
-    note('ip', 'Interview prompts.md'),
+    note('ed', 'Change list.md', 'See [[Git parser]], [[Rename rule]] and [[Status codes]].'),
+    note('he', 'Git parser.md', 'Next step: [[Test renames]].'),
+    note('pw', 'Test renames.md', '', { kind: 'task' }),
+    note('vg', 'Rename rule.md', '', { kind: 'memory' }),
+    note('io', 'Status codes.md'),
+    note('vi', 'Diff pane.md', 'See [[Diff colors]], [[Hunk view]] and [[Empty diff]].'),
+    note('cp', 'Diff colors.md', '', { kind: 'memory' }),
+    note('ts', 'Hunk view.md'),
+    note('cc', 'Empty diff.md', 'Signs from [[Diff colors]].', { kind: 'task' }),
+    note('fr', 'Changes API.md', 'See [[Status payload]] and [[Error cases]].'),
+    note('sm', 'Status payload.md'),
+    note('ip', 'Error cases.md'),
   ]
 }
 

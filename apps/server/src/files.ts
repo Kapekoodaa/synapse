@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Project } from '../../../packages/shared/src/model'
 
 export const MAX_FILE = 1024 * 1024
@@ -28,6 +29,10 @@ export class Conflict extends Error {
   }
 }
 
+export class BusyNoteMove extends Conflict {
+  constructor() { super('The note is in use. Close it in the other app and try again.') }
+}
+
 function errno(err: unknown): string | undefined {
   if (typeof err === 'object' && err !== null && 'code' in err) {
     const code = (err as { code: unknown }).code
@@ -36,7 +41,7 @@ function errno(err: unknown): string | undefined {
   return undefined
 }
 
-function sha(body: string): string {
+export function bodyHash(body: string): string {
   return createHash('sha256').update(body, 'utf8').digest('hex')
 }
 
@@ -82,6 +87,9 @@ function partsOf(path: string): string[] {
     throw new Error(`invalid path: ${path}`)
   }
   const parts = path.split('/')
+  if (process.platform === 'win32' && parts.some(part =>
+    /[<>:"|?*]|[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part)
+  )) throw new Error('Invalid Windows file name.')
   if (parts.some((part) => part.length === 0 || part === '.' || part === '..' || part === 'node_modules' || part.startsWith('.'))) {
     throw new Error(`invalid path: ${path}`)
   }
@@ -119,7 +127,32 @@ function readRegular(full: string): { body: string; revision: string; mode: numb
   if (st.size > MAX_FILE) throw new Conflict('This note is larger than 1 MiB.')
   const body = decode(readFileSync(full))
   if (body === null) throw new Error(`non-utf8 file: ${full}`)
-  return { body, revision: sha(body), mode: st.mode & 0o777 }
+  return { body, revision: bodyHash(body), mode: st.mode & 0o777 }
+}
+
+export function currentBodyHash(project: Project, path: string): string {
+  return readRegular(walkNote(project, path, false)).revision
+}
+
+// A Windows reader can briefly block replacement of a just-created file.
+export function isBusyReplacement(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('syscall' in error) || error.syscall !== 'rename') return false
+  const code = errno(error)
+  return code === 'EBUSY' || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'))
+}
+
+export const replacementDelays = [15, 40, 100, 250, 500, 1000] as const
+
+// Retry only a failed atomic rename, never a partial multi-file operation.
+// Re-enter the complete save so the editor revision and disk are checked again.
+export async function saveWithRetry<T>(save: () => T): Promise<T> {
+  for (const ms of replacementDelays) {
+    try { return save() } catch (error) {
+      if (!isBusyReplacement(error)) throw error
+      await delay(ms)
+    }
+  }
+  return save()
 }
 
 function atomicWrite(full: string, body: string, mode: number, expected: string | null): void {
@@ -164,7 +197,14 @@ function moveExclusive(from: string, to: string): void {
     if (errno(err) === 'EEXIST') throw new Conflict(`exists: ${to}`)
     throw err
   }
-  unlinkSync(from)
+  try { unlinkSync(from) } catch (error) {
+    // A failed unlink must not leave two live paths for the same note.
+    // Never remove a destination another writer has already replaced.
+    const source = lstatOrNull(from)
+    const linked = lstatOrNull(to)
+    if (source && linked && source.dev === linked.dev && source.ino === linked.ino) unlinkSync(to)
+    throw error
+  }
 }
 
 export function readVault(project: Project): {
@@ -236,7 +276,7 @@ export function readVault(project: Project): {
         warnings.push(`skipped (non-utf8): ${rel}`)
         continue
       }
-      files.push({ path: rel, body, revision: sha(body), updated: st.mtimeMs })
+      files.push({ path: rel, body, revision: bodyHash(body), updated: st.mtimeMs })
       total += buf.length
     }
   }
@@ -246,29 +286,84 @@ export function readVault(project: Project): {
   return { files, warnings }
 }
 
-export function writeNote(project: Project, path: string, body: string, expected: string | null): void {
+const retryDelays = [8, 24, 64] as const
+const pauseCell = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+
+type ReplacementBudget = { remainingMs: number }
+
+// Share the allowance across every file in a rename. Rollback gets its own
+// allowance even if a busy destination used up the forward write budget.
+export function replacementBudget(): ReplacementBudget {
+  return {remainingMs: retryDelays.reduce((sum, ms) => sum + ms, 0)}
+}
+
+export function writeNote(
+  project: Project, path: string, body: string, expected: string | null,
+  budget: ReplacementBudget | 'once' = replacementBudget(),
+): number {
   if (Buffer.byteLength(body) > MAX_FILE) throw new Error("Notes are limited to 1 MiB each.")
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return writeOnce(project, path, body, expected)
+    } catch (error) {
+      const gap = retryDelays[attempt]
+      if (budget === 'once' || gap === undefined || expected === null || !isBusyReplacement(error)) throw error
+      // Another request must not run inside a partially applied synchronous
+      // transaction. Give short Windows reader locks time to clear, then retry
+      // just this file with fresh path and revision checks and a new temp file.
+      if (process.platform === 'win32' && budget.remainingMs > 0) {
+        const ms = Math.min(gap, budget.remainingMs)
+        budget.remainingMs -= ms
+        Atomics.wait(pauseCell, 0, 0, ms)
+      }
+    }
+  }
+}
+
+function writeOnce(project: Project, path: string, body: string, expected: string | null): number {
   const full = walkNote(project, path, true)
   const st = lstatOrNull(full)
   if (expected === null) {
     if (st !== null) throw new Conflict(`exists: ${path}`)
     atomicWrite(full, body, 0o600, null)
-    return
+    return lstatSync(full).mtimeMs
   }
   if (st === null) throw new Conflict(`missing: ${path}`)
   const current = readRegular(full)
   if (current.revision !== expected) throw new Conflict(`stale: ${path}`)
+  // Task state and note type live in SQLite. An unchanged body still needs
+  // a disk conflict check, but must not replace the file or touch its mtime.
+  if (current.body === body) return st.mtimeMs
   atomicWrite(full, body, current.mode, expected)
+  return lstatSync(full).mtimeMs
+}
+
+export function checkMoveTarget(project: Project, newPath: string): string {
+  const to = walkNote(project, newPath, true)
+  if (lstatOrNull(to) !== null) throw new Conflict(`exists: ${newPath}`)
+  return to
 }
 
 export function moveNote(project: Project, path: string, newPath: string, expected: string): void {
   const from = walkNote(project, path, false)
   const current = readRegular(from)
   if (current.revision !== expected) throw new Conflict(`stale: ${path}`)
-  const to = walkNote(project, newPath, true)
-  if (from === to) return
-  if (lstatOrNull(to) !== null) throw new Conflict(`exists: ${newPath}`)
-  moveExclusive(from, to)
+  if (path === newPath) return
+  const to = checkMoveTarget(project, newPath)
+  try {
+    moveExclusive(from, to)
+  } catch (error) {
+    // Windows can deny deletion through an open reader even when making the
+    // hard link succeeded. Only signal a clean failure after verifying that
+    // the destination is absent and the original note is still intact.
+    if (process.platform === 'win32' && error && typeof error === 'object' && 'syscall' in error &&
+      (error.syscall === 'link' || error.syscall === 'unlink') &&
+      ['EBUSY', 'EPERM', 'EACCES'].includes(errno(error) ?? '') &&
+      lstatOrNull(to) === null && currentBodyHash(project, path) === expected) {
+      throw new BusyNoteMove()
+    }
+    throw error
+  }
 }
 
 export function trashNote(project: Project, path: string, expected: string): void {

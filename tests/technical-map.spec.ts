@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 type Box = { x: number; y: number; width: number; height: number }
 
@@ -12,8 +12,21 @@ const DESKTOPS = [
 ]
 const LONG_TITLE = 'Playwright-Long-Label-Shoreline-interview-notes-from-the-morning-ferry'
 
+const CODEX_STUB = `'use strict'
+const {createInterface}=require('node:readline')
+const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
+createInterface({input:process.stdin}).on('line',line=>{
+  try{
+    const m=JSON.parse(line)
+    if(m.method==='initialize')send({id:m.id||1,result:{}})
+    else if(m.id!=null)send({id:m.id,result:{}})
+  }catch{}
+})
+`
+
 let server: ChildProcess | undefined
 let fixtureHome = ''
+let stubDir = ''
 let appUrl = ''
 
 function readAppUrl(child: ChildProcess): Promise<string> {
@@ -33,7 +46,7 @@ function readAppUrl(child: ChildProcess): Promise<string> {
       buffer += chunk.toString()
       const end = buffer.indexOf('\n')
       if (end < 0) return
-      const line = buffer.slice(0, end).trim()
+      const line = buffer.slice(0, end).replace(/\r$/, '').trim()
       if (!/^https?:\/\//.test(line) || !line.includes('#token=')) {
         finish(new Error('server did not print an authenticated URL'))
         return
@@ -60,8 +73,8 @@ async function openWorkspace(page: Page): Promise<string[]> {
   await expect(page.getByText('Loading workspace…')).toHaveCount(0)
   await expect(page.locator('.topbar-crumb span').first()).toHaveText('Atlas')
   await expect(page.getByLabel('Project', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Universe', exact: true }).click()
-  await expectCrumb(page, 'Universe')
+  await page.getByRole('button', { name: 'Project map', exact: true }).click()
+  await expectCrumb(page, 'Project map')
   await expect(page.locator('.graph')).toBeVisible()
   await expect(page.locator('.graph-title-kicker')).toHaveText('Technical map')
   return errors
@@ -71,7 +84,8 @@ async function expectNoteOpen(page: Page, title: string): Promise<void> {
   await expect(page.locator('.note-pane')).toBeVisible()
   await expect(page.locator('.note-title')).toHaveText(title)
   await expect(page.locator('.graph')).toHaveCount(0)
-  await expectCrumb(page, title)
+  await expectCrumb(page, 'Notes')
+  await expect(page.locator('.note-path')).toContainText(title)
 }
 
 async function expectHealthy(page: Page, errors: string[]): Promise<void> {
@@ -89,7 +103,7 @@ function mapNode(page: Page, name: string) {
 
 async function fitMap(page: Page): Promise<void> {
   await page.locator('.graph').getByRole('button', { name: 'Fit', exact: true }).click()
-  await expect(mapNode(page, 'Note Helsinki')).toBeVisible()
+  await expect(mapNode(page, 'Note Git parser')).toBeVisible()
 }
 
 async function boxesOf(page: Page): Promise<Array<Box & { title: string }>> {
@@ -148,7 +162,7 @@ async function emptyGraphPoint(page: Page): Promise<{ x: number; y: number }> {
     const rect = graph.getBoundingClientRect()
     const blockers = [
       ...graph.querySelectorAll(
-        '.vertex, .graph-toolbar, .graph-zoom, .graph-actions, .graph-title, .graph-filter',
+        '.vertex, .graph-toolbar, .graph-zoom, .graph-actions, .graph-title, .graph-filter, .graph-dense-help',
       ),
     ]
     for (let y = 0.32; y <= 0.68; y += 0.04) {
@@ -167,12 +181,54 @@ async function emptyGraphPoint(page: Page): Promise<{ x: number; y: number }> {
   return point
 }
 
+async function removeTree(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      await rm(path, { recursive: true, force: true })
+      return
+    } catch (error) {
+      if (attempt === 7) throw error
+      await new Promise((resolveWait) => setTimeout(resolveWait, 40 * (attempt + 1)))
+    }
+  }
+}
+
+async function zoomToDense(page: Page): Promise<void> {
+  for (let step = 0; step < 20; step += 1) {
+    if ((await zoomPercent(page)) < 50) break
+    await page.locator('.graph').getByRole('button', { name: 'Zoom out', exact: true }).click()
+  }
+  await expect.poll(() => zoomPercent(page)).toBeLessThan(50)
+  await expect(page.locator('.graph')).toHaveClass(/dots/)
+}
+
+async function expectFocusInGraph(page: Page): Promise<void> {
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const active = document.activeElement
+        return Boolean(active && active.closest('.graph'))
+      }),
+    )
+    .toBe(true)
+}
+
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-map-'))
-  server = spawn('node', ['dist/server.mjs'], {
+  stubDir = await mkdtemp(join(tmpdir(), 'synapse-map-codex-'))
+  const stub = resolve(join(stubDir, 'codex.cjs'))
+  await writeFile(stub, CODEX_STUB)
+  const serverEntry = resolve(process.env.SYNAPSE_SERVER || join(process.cwd(), 'dist', 'server.mjs'))
+  server = spawn(process.execPath, [serverEntry], {
     cwd: process.cwd(),
-    env: { ...process.env, SYNAPSE_HOME: fixtureHome, SYNAPSE_PORT: '0' },
+    env: {
+      ...process.env,
+      SYNAPSE_HOME: fixtureHome,
+      SYNAPSE_PORT: '0',
+      SYNAPSE_CODEX: stub,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   })
   server.stderr?.resume()
   appUrl = await readAppUrl(server)
@@ -182,15 +238,27 @@ test.afterAll(async () => {
   const child = server
   server = undefined
   if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise<void>((resolve) => {
-      child.once('exit', () => resolve())
+    const exited = new Promise<void>((resolveExit) => {
+      child.once('exit', () => resolveExit())
     })
-    child.kill('SIGTERM')
+    if (process.platform === 'win32') child.kill()
+    else child.kill('SIGTERM')
+    const timedOut = await Promise.race([
+      exited.then(() => false),
+      new Promise<boolean>((resolveWait) => {
+        setTimeout(() => resolveWait(true), 8000)
+      }),
+    ])
+    if (timedOut && child.exitCode === null && child.signalCode === null) child.kill()
     await exited
   }
   if (fixtureHome) {
-    await rm(fixtureHome, { recursive: true, force: true })
+    await removeTree(fixtureHome)
     fixtureHome = ''
+  }
+  if (stubDir) {
+    await removeTree(stubDir)
+    stubDir = ''
   }
 })
 
@@ -198,7 +266,7 @@ test('fits compact rectangular nodes inside the graph at desktop sizes', async (
   const errors = await openWorkspace(page)
   for (const viewport of DESKTOPS) {
     await page.setViewportSize(viewport)
-    await page.getByRole('button', { name: 'Universe', exact: true }).click()
+    await page.getByRole('button', { name: 'Project map', exact: true }).click()
     await fitMap(page)
     await expect(mapNode(page, 'Project Atlas')).toBeVisible()
     await expectFittedNodes(page)
@@ -209,31 +277,31 @@ test('fits compact rectangular nodes inside the graph at desktop sizes', async (
 test('selects a map node on click and opens the note', async ({ page }) => {
   const errors = await openWorkspace(page)
   await fitMap(page)
-  const node = mapNode(page, 'Note Helsinki')
+  const node = mapNode(page, 'Note Git parser')
   await expect(node).toBeVisible()
   await expect(node).toHaveClass(/vertex/)
   await node.click()
   await expect(node).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Helsinki')
+  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Git parser')
   await node.dblclick()
-  await expectNoteOpen(page, 'Helsinki')
+  await expectNoteOpen(page, 'Git parser')
   await expectHealthy(page, errors)
 })
 
 test('moves selection with arrows and opens with Enter', async ({ page }) => {
   const errors = await openWorkspace(page)
   await fitMap(page)
-  const node = mapNode(page, 'Note Helsinki')
+  const node = mapNode(page, 'Note Git parser')
   await node.focus()
   await expect(node).toBeFocused()
   await page.keyboard.press(' ')
-  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Helsinki')
+  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Git parser')
   await page.keyboard.press('ArrowRight')
-  await expect(page.locator('aside.inspector-dock .inspector-title')).not.toHaveText('Helsinki')
+  await expect(page.locator('aside.inspector-dock .inspector-title')).not.toHaveText('Git parser')
   await expect(page.locator('.graph .vertex[aria-pressed="true"]')).toHaveCount(1)
-  await mapNode(page, 'Note Helsinki').focus()
+  await mapNode(page, 'Note Git parser').focus()
   await page.keyboard.press('Enter')
-  await expectNoteOpen(page, 'Helsinki')
+  await expectNoteOpen(page, 'Git parser')
   await expectHealthy(page, errors)
 })
 
@@ -243,16 +311,16 @@ test('zooms and pans the technical map, then Fit restores bounds', async ({ page
   const fitted = await zoomPercent(page)
   await page.locator('.graph').getByRole('button', { name: 'Zoom in', exact: true }).click()
   await expect.poll(() => zoomPercent(page)).toBeGreaterThan(fitted)
-  const node = mapNode(page, 'Note Helsinki')
+  const node = mapNode(page, 'Note Git parser')
   const beforePan = await node.boundingBox()
-  if (!beforePan) throw new Error('Helsinki node is not laid out')
+  if (!beforePan) throw new Error('Git parser node is not laid out')
   const origin = await emptyGraphPoint(page)
   await page.mouse.move(origin.x, origin.y)
   await page.mouse.down()
   await page.mouse.move(origin.x - beforePan.width, origin.y + beforePan.height, { steps: 10 })
   await page.mouse.up()
   const afterPan = await node.boundingBox()
-  if (!afterPan) throw new Error('Helsinki node is not laid out after pan')
+  if (!afterPan) throw new Error('Git parser node is not laid out after pan')
   expect(Math.hypot(afterPan.x - beforePan.x, afterPan.y - beforePan.y)).toBeGreaterThan(beforePan.width * 0.25)
   const beforeWheel = await zoomPercent(page)
   const wheelAt = await emptyGraphPoint(page)
@@ -269,9 +337,9 @@ test('zooms and pans the technical map, then Fit restores bounds', async ({ page
 test('persists a dragged map node across reload', async ({ page }) => {
   const errors = await openWorkspace(page)
   await fitMap(page)
-  const node = mapNode(page, 'Note Helsinki')
+  const node = mapNode(page, 'Note Git parser')
   const before = await node.boundingBox()
-  if (!before) throw new Error('Helsinki node is not laid out')
+  if (!before) throw new Error('Git parser node is not laid out')
   const originX = before.x + before.width / 2
   const originY = before.y + before.height / 2
   const persisted = page.waitForResponse((response) => response.url().includes('position') && response.ok())
@@ -281,16 +349,16 @@ test('persists a dragged map node across reload', async ({ page }) => {
   await page.mouse.up()
   await persisted
   const dragged = await node.boundingBox()
-  if (!dragged) throw new Error('Helsinki node is not laid out after drag')
+  if (!dragged) throw new Error('Git parser node is not laid out after drag')
   expect(Math.hypot(dragged.x - before.x, dragged.y - before.y)).toBeGreaterThan(before.width * 0.35)
   await page.reload()
   await expect(page.getByText('Loading workspace…')).toHaveCount(0)
   await expect(page.locator('.topbar-crumb span').first()).toHaveText('Atlas')
-  await page.getByRole('button', { name: 'Universe', exact: true }).click()
-  await expectCrumb(page, 'Universe')
+  await page.getByRole('button', { name: 'Project map', exact: true }).click()
+  await expectCrumb(page, 'Project map')
   await fitMap(page)
-  const restored = await mapNode(page, 'Note Helsinki').boundingBox()
-  if (!restored) throw new Error('Helsinki node is not laid out after reload')
+  const restored = await mapNode(page, 'Note Git parser').boundingBox()
+  if (!restored) throw new Error('Git parser node is not laid out after reload')
   expect(Math.hypot(restored.x - before.x, restored.y - before.y)).toBeGreaterThan(before.width * 0.2)
   await expectHealthy(page, errors)
 })
@@ -303,8 +371,8 @@ test('keeps a long node label selectable after Fit', async ({ page }) => {
   await dialog.getByLabel('Body').fill('Long label coverage for the technical map.')
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expectNoteOpen(page, LONG_TITLE)
-  await page.getByRole('button', { name: 'Universe', exact: true }).click()
-  await expectCrumb(page, 'Universe')
+  await page.getByRole('button', { name: 'Project map', exact: true }).click()
+  await expectCrumb(page, 'Project map')
   await expect(page.locator('.graph')).toBeVisible()
   await fitMap(page)
   const node = mapNode(page, `Note ${LONG_TITLE}`)
@@ -328,9 +396,81 @@ test('keeps a long node label selectable after Fit', async ({ page }) => {
 test('activates a map card without pointer events', async ({ page }) => {
   const errors = await openWorkspace(page)
   await fitMap(page)
-  const node = mapNode(page, 'Note Helsinki')
+  const node = mapNode(page, 'Note Git parser')
   await node.evaluate(element => (element as HTMLButtonElement).click())
   await expect(node).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Helsinki')
+  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Git parser')
+  await expectHealthy(page, errors)
+})
+
+test('keeps keyboard access and List mode at dense zoom', async ({ page }) => {
+  const errors = await openWorkspace(page)
+  await fitMap(page)
+  const node = mapNode(page, 'Note Git parser')
+  await node.focus()
+  await expect(node).toBeFocused()
+  const graph = await page.locator('.graph').boundingBox()
+  if (!graph) throw new Error('graph is not laid out')
+  await page.mouse.move(graph.x + graph.width * 0.5, graph.y + graph.height * 0.55)
+  for (let step = 0; step < 20; step += 1) {
+    if ((await zoomPercent(page)) < 50) break
+    await page.mouse.wheel(0, 240)
+  }
+  await expect.poll(() => zoomPercent(page)).toBeLessThan(50)
+  await expect(page.locator('.graph')).toHaveClass(/dots/)
+  await expectFocusInGraph(page)
+  await expect(page.locator('#graph-dense-help')).toBeVisible()
+  await expect(page.locator('#graph-dense-help')).toContainText('List')
+  const listButton = page.locator('.graph').getByRole('button', { name: 'List', exact: true })
+  await expect(listButton).toBeVisible()
+  await expect(listButton).toContainText('List')
+  await page.locator('.graph').focus()
+  await page.keyboard.press('l')
+  await expect(page.locator('.graph-list')).toBeVisible()
+  const selectedRow = page.locator('.graph-list-item[aria-selected="true"]')
+  await expect(selectedRow).toBeFocused()
+  const firstId = await selectedRow.getAttribute('data-list')
+  await page.keyboard.press('ArrowDown')
+  const focusedRow = page.locator('.graph-list-item:focus')
+  await expect(focusedRow).toHaveCount(1)
+  await expect(focusedRow).toHaveAttribute('aria-selected', 'true')
+  expect(await focusedRow.getAttribute('data-list')).not.toBe(firstId)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.graph')).toBeVisible()
+  await expect(page.locator('.graph-list')).toHaveCount(0)
+  await expectFocusInGraph(page)
+  await zoomToDense(page)
+  await listButton.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.graph-list')).toBeVisible()
+  await page.getByLabel('Search nodes').fill('Git parser')
+  const row = page.locator('.graph-list-item').filter({ has: page.getByText('Git parser', { exact: true }) })
+  await expect(row).toBeVisible()
+  await page.getByLabel('Search nodes').press('ArrowDown')
+  await expect(row).toBeFocused()
+  await page.getByLabel('Search nodes').press('ArrowDown')
+  await expect(row).toBeFocused()
+  await page.keyboard.press(' ')
+  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Git parser')
+  await expectHealthy(page, errors)
+})
+
+test('restores focus when a focused map card disappears', async ({ page }) => {
+  const errors = await openWorkspace(page)
+  await fitMap(page)
+  await mapNode(page, 'Project Atlas').click()
+  await expect(page.locator('aside.inspector-dock .inspector-title')).toHaveText('Atlas')
+  await page.locator('.graph').getByRole('button', { name: 'Filter', exact: true }).click()
+  const filter = page.getByRole('dialog', { name: 'Filter kinds' })
+  await expect(filter).toBeVisible()
+  const node = mapNode(page, 'Note Git parser')
+  await node.focus()
+  await expect(node).toBeFocused()
+  await filter.locator('.graph-filter-row').filter({ hasText: 'Note' }).getByRole('checkbox').evaluate((box) => {
+    ;(box as HTMLInputElement).click()
+  })
+  await expect(node).toHaveCount(0)
+  await expect(mapNode(page, 'Project Atlas')).toBeFocused()
+  await expectFocusInGraph(page)
   await expectHealthy(page, errors)
 })

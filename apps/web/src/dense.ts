@@ -1,5 +1,6 @@
 import type { Point } from '../../../packages/shared/src/model'
 import type { Edge, Vertex } from './network'
+import { clipToWidth } from './graphView'
 import { route } from './route'
 
 type Box = { w: number; h: number }
@@ -8,17 +9,28 @@ type Mark = { w: number; h: number }
 const EDGE_MARGIN = 64
 const NODE_MARGIN = 18
 const CHUNK = 280
-const BG = '#121416'
-const PLATE = '#1c1f22'
-const PLATE_ON = '#242220'
-const TRACE = '#7a8086'
-const TRACE_DIM = 'rgba(122,128,134,0.42)'
-const BORDER = '#6a6560'
-const BAR = '#8a847a'
-const NEAR = '#d8d2c8'
-const ORANGE = '#e85d04'
-const INK = '#f3efe8'
-const MUTED = '#c4bfb6'
+const BG = '#151719'
+const PLATE = '#1e2124'
+const PLATE_ON = '#24301f'
+const TRACE = '#7d8d94'
+const TRACE_DIM = 'rgba(125,141,148,0.42)'
+const BORDER = '#6a737a'
+const NEAR = '#c5ced3'
+const LIME = '#c2ef85'
+const LIVE = '#97d4e4'
+const AGENT = '#93dcc8'
+const INK = '#f3f4f2'
+const MUTED = '#b4b8bc'
+const KINDS: Vertex['kind'][] = ['project', 'note', 'memory', 'task', 'session', 'agent', 'file']
+const KIND_BAR: Record<Vertex['kind'], string> = {
+  project: '#c2ef85',
+  note: '#b7c8f2',
+  task: '#ebc48d',
+  memory: '#d0baf3',
+  session: '#97d4e4',
+  agent: '#93dcc8',
+  file: '#ebb6c2',
+}
 
 const MARK: Record<Vertex['kind'], Mark> = {
   note: { w: 6.4, h: 4 },
@@ -28,6 +40,27 @@ const MARK: Record<Vertex['kind'], Mark> = {
   file: { w: 6.6, h: 4 },
   project: { w: 12, h: 7 },
   agent: { w: 10, h: 6 },
+}
+
+const scratch = {
+  linkedAgents: new Set<string>(),
+  quiet: [] as number[],
+  quietDim: [] as number[],
+  agentLines: [] as number[],
+  liveLines: [] as number[],
+  hotLines: [] as number[],
+  bulk: {
+    project: [] as number[],
+    note: [] as number[],
+    memory: [] as number[],
+    task: [] as number[],
+    session: [] as number[],
+    agent: [] as number[],
+    file: [] as number[],
+  } satisfies Record<Vertex['kind'], number[]>,
+  markA: { w: 0, h: 0 },
+  markB: { w: 0, h: 0 },
+  mark: { w: 0, h: 0 },
 }
 
 function onScreen(p: Point, size: Box, margin: number): boolean {
@@ -49,10 +82,11 @@ function markScale(hot: boolean, connected: boolean, live: boolean): number {
   return 1
 }
 
-function drawnMark(node: Vertex, selected: string, near: Set<string>, active: Set<string>): Mark {
+function setMark(out: Mark, node: Vertex, selected: string, near: Set<string>, active: Set<string>): void {
   const base = MARK[node.kind]
   const scale = markScale(node.id === selected, near.has(node.id), active.has(node.id))
-  return { w: base.w * scale, h: base.h * scale }
+  out.w = base.w * scale
+  out.h = base.h * scale
 }
 
 function pushPath(segs: number[], path: Point[]): void {
@@ -128,8 +162,26 @@ function drawPlate(
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
 }
 
-function clipTitle(title: string, max: number): string {
-  return title.length > max ? `${title.slice(0, max - 1)}…` : title
+function clipTitle(ctx: CanvasRenderingContext2D, title: string, maxWidth: number): string {
+  return clipToWidth(title, maxWidth, (text) => ctx.measureText(text).width)
+}
+
+function labelX(ctx: CanvasRenderingContext2D, text: string, x: number, sizeW: number): number {
+  const half = ctx.measureText(text).width / 2
+  const min = 8 + half
+  const max = sizeW - 8 - half
+  if (max < min) return sizeW / 2
+  return Math.min(max, Math.max(min, x))
+}
+
+function resetScratch(): void {
+  scratch.linkedAgents.clear()
+  scratch.quiet.length = 0
+  scratch.quietDim.length = 0
+  scratch.agentLines.length = 0
+  scratch.liveLines.length = 0
+  scratch.hotLines.length = 0
+  for (const kind of KINDS) scratch.bulk[kind].length = 0
 }
 
 export function drawDense(
@@ -140,25 +192,19 @@ export function drawDense(
   selected: string,
   active: Set<string>,
   size: { w: number; h: number },
+  byId: ReadonlyMap<string, Vertex>,
+  near: Set<string>,
 ): void {
-  const byId = new Map<string, Vertex>()
-  for (const node of nodes) byId.set(node.id, node)
+  resetScratch()
   let spokes = 0
-  for (const edge of edges) if (edge.kind === 'contains') spokes += 1
+  for (const edge of edges) if (edge.kind === 'contains' && ++spokes > 400) break
   const hideSpokes = spokes > 400
-  const near = new Set<string>()
-  if (selected) {
-    for (const edge of edges) {
-      if (edge.from === selected) near.add(edge.to)
-      else if (edge.to === selected) near.add(edge.from)
-    }
-  }
 
-  const quiet: number[] = []
-  const quietDim: number[] = []
-  const agentLines: number[] = []
-  const liveLines: number[] = []
-  const hotLines: number[] = []
+  const quiet = scratch.quiet
+  const quietDim = scratch.quietDim
+  const agentLines = scratch.agentLines
+  const liveLines = scratch.liveLines
+  const hotLines = scratch.hotLines
   for (const edge of edges) {
     if (hideSpokes && edge.kind === 'contains') continue
     const a = points.get(edge.from)
@@ -169,9 +215,9 @@ export function drawDense(
     if (!from || !to) continue
     const hot = edge.from === selected || edge.to === selected
     const live = active.has(edge.from) || active.has(edge.to)
-    const markA = drawnMark(from, selected, near, active)
-    const markB = drawnMark(to, selected, near, active)
-    const path = route(a, b, Math.max(markA.w, markB.w) * 0.5, Math.max(markA.h, markB.h) * 0.5)
+    setMark(scratch.markA, from, selected, near, active)
+    setMark(scratch.markB, to, selected, near, active)
+    const path = route(a, b, Math.max(scratch.markA.w, scratch.markB.w) * 0.5, Math.max(scratch.markA.h, scratch.markB.h) * 0.5)
     const dest = hot ? hotLines : live ? liveLines : edge.kind === 'agent' ? agentLines : edge.kind === 'contains' ? quietDim : quiet
     pushPath(dest, path)
   }
@@ -186,12 +232,12 @@ export function drawDense(
   ctx.miterLimit = 2
   strokeSegs(ctx, quietDim, TRACE_DIM, 0.7)
   strokeSegs(ctx, quiet, TRACE, 0.95)
-  strokeSegs(ctx, agentLines, 'rgba(232,93,4,0.55)', 1.05)
-  strokeSegs(ctx, liveLines, ORANGE, 1.25)
-  strokeSegs(ctx, hotLines, ORANGE, 1.7)
+  strokeSegs(ctx, agentLines, 'rgba(147,220,200,0.7)', 1.05)
+  strokeSegs(ctx, liveLines, LIVE, 1.25)
+  strokeSegs(ctx, hotLines, LIME, 1.7)
 
-  const bulk: Record<Vertex['kind'], number[]> = { project: [], note: [], memory: [], task: [], session: [], agent: [], file: [] }
-  const linkedAgents = new Set<string>()
+  const bulk = scratch.bulk
+  const linkedAgents = scratch.linkedAgents
   for (const edge of edges) {
     if (edge.kind !== 'agent') continue
     linkedAgents.add(edge.from)
@@ -209,7 +255,7 @@ export function drawDense(
   for (const kind of kinds) {
     const mark = MARK[kind]
     fillPlates(ctx, bulk[kind], PLATE, mark.w, mark.h)
-    fillBars(ctx, bulk[kind], kind === 'task' ? BAR : BORDER, mark.w, mark.h)
+    fillBars(ctx, bulk[kind], KIND_BAR[kind], mark.w, mark.h)
   }
 
   for (const node of nodes) {
@@ -219,29 +265,31 @@ export function drawDense(
     const connected = near.has(node.id)
     const live = active.has(node.id)
     if (!hot && !connected && !live && node.kind !== 'project' && node.kind !== 'agent') continue
-    const mark = drawnMark(node, selected, near, active)
-    const w = mark.w
-    const h = mark.h
+    setMark(scratch.mark, node, selected, near, active)
+    const w = scratch.mark.w
+    const h = scratch.mark.h
     const lit = hot || live
     if (node.kind === 'agent') {
       const idle = !live && !linkedAgents.has(node.id)
-      drawPlate(ctx, p, w, h, lit ? PLATE_ON : PLATE, lit || !idle ? ORANGE : BORDER, lit ? ORANGE : idle ? BORDER : ORANGE, hot ? 1.6 : 1.15)
-      ctx.fillStyle = lit ? ORANGE : MUTED
+      drawPlate(ctx, p, w, h, lit ? PLATE_ON : PLATE, lit || !idle ? AGENT : BORDER, lit ? LIME : idle ? BORDER : AGENT, hot ? 1.6 : 1.15)
+      ctx.fillStyle = lit ? LIME : MUTED
       ctx.fillRect(p.x - 1.6, p.y - 1.6, 3.2, 3.2)
       if (hot || live || connected) {
         ctx.font = '9px ui-monospace, Consolas, monospace'
         ctx.fillStyle = INK
         ctx.textAlign = 'left'
         ctx.textBaseline = 'middle'
-        ctx.fillText(clipTitle(node.title.toUpperCase(), 12), p.x + w * 0.5 + 4, p.y)
+        const room = Math.max(24, size.w - (p.x + w * 0.5 + 8))
+        ctx.fillText(clipTitle(ctx, node.title.toUpperCase(), room), p.x + w * 0.5 + 4, p.y)
       }
     } else if (node.kind === 'project') {
-      drawPlate(ctx, p, w, h, lit ? PLATE_ON : PLATE, lit ? ORANGE : NEAR, lit ? ORANGE : BAR, hot ? 1.6 : 1.2)
+      drawPlate(ctx, p, w, h, lit ? PLATE_ON : PLATE, lit ? LIME : NEAR, lit ? LIME : KIND_BAR.project, hot ? 1.6 : 1.2)
       ctx.font = '600 10px "Segoe UI", "Helvetica Neue", sans-serif'
       ctx.fillStyle = INK
       ctx.textAlign = 'center'
       ctx.textBaseline = 'bottom'
-      ctx.fillText(clipTitle(node.title, 22), p.x, p.y - h * 0.5 - 3)
+      const title = clipTitle(ctx, node.title, Math.max(24, size.w - 16))
+      ctx.fillText(title, labelX(ctx, title, p.x, size.w), p.y - h * 0.5 - 3)
     } else {
       drawPlate(
         ctx,
@@ -249,20 +297,21 @@ export function drawDense(
         w,
         h,
         lit ? PLATE_ON : PLATE,
-        lit ? ORANGE : connected ? NEAR : BORDER,
-        lit ? ORANGE : BAR,
+        lit ? LIME : connected ? NEAR : BORDER,
+        lit ? LIME : KIND_BAR[node.kind],
         hot ? 1.55 : 1.1,
       )
     }
     if (hot) {
-      ctx.strokeStyle = ORANGE
+      ctx.strokeStyle = LIME
       ctx.lineWidth = 1
       ctx.strokeRect(p.x - w * 0.5 - 3.5, p.y - h * 0.5 - 3.5, w + 7, h + 7)
       ctx.font = '600 11px "Segoe UI", "Helvetica Neue", sans-serif'
       ctx.fillStyle = INK
       ctx.textAlign = 'center'
       ctx.textBaseline = 'bottom'
-      ctx.fillText(clipTitle(node.title, 28), p.x, p.y - h * 0.5 - 7)
+      const title = clipTitle(ctx, node.title, Math.max(24, size.w - 16))
+      ctx.fillText(title, labelX(ctx, title, p.x, size.w), p.y - h * 0.5 - 7)
     }
   }
 

@@ -7,15 +7,18 @@ import { watch } from 'chokidar'
 import type { WebSocket } from 'ws'
 import { z } from 'zod'
 import type { Signal, Project } from '../../../packages/shared/src/model'
-import { providers } from '../../../packages/shared/src/model'
+import { isRemotePath, isSshHost, providers } from '../../../packages/shared/src/model'
 import { available } from './cli'
+import { configuredCodex } from './codexCommand'
 import { discover } from './discover'
 import { Conflict } from './files'
-import { Store } from './store'
+import { DraftConflict, Store } from './store'
 import { Runs } from './runs'
-import { relative } from 'node:path'
+import { relative, sep } from 'node:path'
 import { backupProfile } from './backup'
-import { inspectGit } from './git'
+import { inspectGit, inspectGitBranch } from './git'
+import { listCodeFiles, readCodeFile } from './codeFiles'
+import type { DirectoryPicker } from './desktopDirectories'
 
 const kind=z.enum(['note','task','memory'])
 const path=z.string().min(4).max(500).regex(/\.md$/i)
@@ -25,13 +28,16 @@ const context=z.array(id).max(50)
 const linkProvider=z.enum(['codex','opencode'])
 const model=z.string().max(128).regex(/^[\w.\/#:-]*$/)
 const prompt=z.string().trim().min(1).max(40000)
+const localDirectory=z.string().max(2048).refine(value =>
+  !value || (!/[\0\r\n]/.test(value) && (process.platform==='win32' ? /^[a-z]:[\\/]/i.test(value) : value.startsWith('/'))),
+  'Choose an absolute local path.').default('')
 const projectSchema=z.object({
  name:z.string().trim().min(1).max(80),description:z.string().max(800).default(''),
- root:z.string().max(2048).regex(/^(\/.*)?$/).default(''),
- vault:z.string().max(2048).regex(/^(\/.*)?$/).default(''),
- remote:z.string().max(240).regex(/^([a-zA-Z0-9._-]+@[a-zA-Z0-9._:-]+)?$/).default(''),
+ root:localDirectory,
+ vault:localDirectory,
+ remote:z.string().max(240).refine(value=>!value||isSshHost(value),'Remote must be user@host').default(''),
  remotePath:z.string().max(2048).default('')
-}).refine(p=>p.remote?p.remotePath.startsWith('/'):!p.remotePath,'Provide an absolute path for the remote project.')
+}).refine(p=>p.remote?isRemotePath(p.remotePath):!p.remotePath,'Provide an absolute path for the remote project.')
 const turn=z.object({
   prompt, context,
   expected:z.array(z.object({path,revision})).max(50).optional()
@@ -46,7 +52,7 @@ const draft=z.object({
   draft:z.object({revision,body:z.string().max(1200000),kind,done:z.boolean()}).nullable()
 })
 
-export async function serve(folder:string, assets:string, port=0){
+export async function serve(folder:string, assets:string, port=0, pickDirectory?:DirectoryPicker){
  const store=new Store(folder)
  const token=randomBytes(32).toString('hex')
  const app=Fastify({bodyLimit:2500000,logger:false})
@@ -69,18 +75,28 @@ export async function serve(folder:string, assets:string, port=0){
      ignored: (file, stat) => {
         const part = relative(p.vault, file)
         if (!part || part.startsWith('..')) return false
-        if (part.split('/').some(s=>s.startsWith('.') || s==='node_modules')) return true
+        if (part.split(sep).some(s=>s.startsWith('.') || s==='node_modules')) return true
         return Boolean(stat?.isFile() && !/\.md$/i.test(file))
      },
      ignoreInitial:true,followSymlinks:false,
    })
    watchers.set(p.id,watcher)
    let timer:ReturnType<typeof setTimeout>
-   watcher.on('all',()=>{
+   const changed = new Set<string>()
+   let fullScan = false
+   watcher.on('all',(event,file)=>{
+     if(event==='change' && changed.size < 32)changed.add(relative(p.vault,file).split(sep).join('/'))
+     else fullScan=true
      clearTimeout(timer)
      timer=setTimeout(()=>{
        if(watchers.get(p.id)!==watcher)return
-       try{store.rescan(p);emit({type:'update'})}catch{console.warn('Unable to refresh notes for project',p.id)}
+       try{
+         if(fullScan || !store.matchesDisk(p,changed)){
+           store.rescan(p)
+           emit({type:'update'})
+         }
+       }catch{console.warn('Unable to refresh notes for project',p.id)}
+       finally{changed.clear();fullScan=false}
      },250)
    })
    watcher.on('error',()=>console.warn('Note watching unavailable for',p.id))
@@ -113,9 +129,19 @@ export async function serve(folder:string, assets:string, port=0){
  app.setErrorHandler((err,_,reply)=>{
    const error=err instanceof Error?err:new Error('Request failed')
    const message=error instanceof z.ZodError?error.issues.map(i=>i.path.join('.')+' '+i.message).join(', '):error.message
-   reply.code(error instanceof Conflict?409:400).send({error:message})
+   reply.code(error instanceof Conflict?409:400).send({error:message,conflict:error instanceof DraftConflict?'draft':undefined})
  })
- const installed={codex:available(process.env.SYNAPSE_CODEX || 'codex'),opencode:available('opencode'),grok:available('grok')}
+ const detectProviders=()=>({codex:available(configuredCodex()),opencode:available('opencode'),grok:available('grok')})
+ let installed=detectProviders()
+ app.post('/api/providers/refresh',req=>{
+   // Check only the three configured executable names. Never run a provider here.
+   z.strictObject({}).parse(req.body)
+   const next=detectProviders()
+   const changed=providers.some(provider=>next[provider]!==installed[provider])
+   installed=next
+   if(changed)emit({type:'update'})
+   return installed
+ })
  app.get<{Params:{id:string}}>('/api/drafts/:id',r=>store.draft(id.parse(r.params.id)))
  app.post<{Params:{id:string}}>('/api/drafts/:id',r=>{
    const noteId = id.parse(r.params.id)
@@ -130,17 +156,48 @@ export async function serve(folder:string, assets:string, port=0){
    return {ok:true}
  })
  app.post('/api/backup',()=>({path:backupProfile(store)}))
- app.get('/api/workspace',()=>store.snapshot(installed))
+ app.get('/api/workspace',req=>{
+   const cached=req.headers['x-synapse-notes-version']
+   const workspace=store.workspace(installed,typeof cached==='string'?cached:undefined)
+   return pickDirectory?{...workspace,canPickDirectory:true}:workspace
+ })
+ app.post('/api/desktop/pick-directory',async req=>{
+   const {target}=z.strictObject({target:z.enum(['root','vault'])}).parse(req.body)
+   if(!pickDirectory)throw new Error('Folder chooser is unavailable.')
+   return {path:await pickDirectory.pick(target)}
+ })
  app.get<{Querystring:{q:string}}>('/api/search',r=>store.search(z.string().max(256).parse(r.query.q)))
  app.get<{Params:{id:string}}>('/api/git/:id',async r=>({git:await inspectGit(store.project(r.params.id).root)}))
+ app.get<{Params:{id:string}}>('/api/git/:id/branch',async r=>{
+   const project=store.project(r.params.id)
+   if(project.remote)return {branch:null}
+   return {branch:await inspectGitBranch(project.root)}
+ })
+ // Source browsing is deliberately local and read-only. An index path belongs to the
+ // selected project and must never be treated as a filesystem path from the client.
+ function codeRoot(projectId: string){
+   const project = store.project(id.parse(projectId))
+   if(project.remote)throw new Error('Source browsing is available for local projects only.')
+   return project.root
+ }
+ app.get<{Params:{id:string}}>('/api/code/:id',r=>listCodeFiles(codeRoot(r.params.id)))
+ app.post<{Params:{id:string}}>('/api/code/:id',r=>{
+   const {path}=z.object({path:z.string().min(1).max(512)}).strict().parse(r.body)
+   return readCodeFile(codeRoot(r.params.id),path)
+ })
  app.get<{Params:{id:string}}>('/api/events/:id',r=>store.events(r.params.id))
  function post<T>(route:string,schema:z.ZodType<T>,handler:(body:T,id:string)=>unknown){
-   app.post<{Params:{id:string}}>('/api/'+route,(req)=>{
-     const result=handler(schema.parse(req.body),req.params.id)
+   app.post<{Params:{id:string}}>('/api/'+route,async (req)=>{
+     const result=await handler(schema.parse(req.body),req.params.id)
      emit({type:'update'})
      return result??{ok:true}
    })
  }
+ post('sessions/:id/organize',z.object({
+   title:z.string().trim().min(1).max(100).regex(/^[^\0-\x1f\x7f]+$/).optional(),
+   pinned:z.boolean().optional(), archived:z.boolean().optional(),
+ }).strict().refine(value=>Object.keys(value).length>0,'Choose a session change.'),
+ (change,sessionId)=>store.organizeSession(id.parse(sessionId),change))
  post('projects/:id/refresh',z.object({}),(_,id)=>{
    const p=store.project(id)
    store.rescan(p)
@@ -156,10 +213,15 @@ export async function serve(folder:string, assets:string, port=0){
    store.saveProject(p)
    return p
  })
- post('notes',z.object({projectId:id,kind,path,body:z.string(),source:id.optional()}),input=>store.create(store.project(input.projectId),input.path,input.body,input.kind,input.source))
- post('notes/:id',z.object({revision,body:z.string(),kind,done:z.boolean()}),(b,id)=>store.update(id,b.revision,b.body,b.kind,b.done))
- post('notes/:id/rename',z.object({revision,path}),(b,id)=>store.rename(id,b.revision,b.path))
- post('notes/:id/trash',z.object({revision}),(b,id)=>store.trash(id,b.revision))
+ const draftVersion=z.string().max(40).default('')
+ post('notes',z.object({projectId:id,kind,path,body:z.string(),source:id.optional(),done:z.boolean().default(false)}),input=>
+   store.create(store.project(input.projectId),input.path,input.body,input.kind,input.source,input.done))
+ post('notes/:id',z.object({revision,body:z.string(),kind,done:z.boolean(),draftVersion}),(b,id)=>
+   store.update(id,b.revision,b.body,b.kind,b.done,b.draftVersion))
+ post('notes/:id/rename',z.object({
+   revision,path,links:z.array(z.object({id,revision})).max(10000).default([])
+ }),(b,id)=>store.rename(id,b.revision,b.path,b.links))
+ post('notes/:id/trash',z.object({revision,draftVersion}),(b,id)=>store.trash(id,b.revision,b.draftVersion))
  post('position/:id',z.object({x:z.number().min(-1e7).max(1e7),y:z.number().min(-1e7).max(1e7)}),(b,id)=>store.position(id,b))
  post('reset/:id',z.object({}),(_,id)=>store.resetPositions(store.project(id)))
  app.post<{Params:{id:string}}>('/api/projects/:id/discover',async r=>{
@@ -179,6 +241,7 @@ export async function serve(folder:string, assets:string, port=0){
  post('sessions/:id/stop',z.object({}),(_,id)=>runs.stop(id))
  post('sessions/:id/approve',z.object({entryId:z.number().int(),allow:z.boolean()}),(b,id)=>runs.approve(id,b.entryId,b.allow))
  app.addHook('onClose',async()=>{
+   pickDirectory?.close()
    const all=[...watchers.values()]
    watchers.clear()
    await Promise.all(all.map(w=>w.close()))

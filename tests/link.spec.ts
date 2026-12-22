@@ -1,8 +1,9 @@
 import {expect, test, type Page} from '@playwright/test'
 import {spawn, type ChildProcess} from 'node:child_process'
-import {chmod, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {codexServerEnv, protocolLog, jsonLiteral, removeTree, stopChild, writeCodexStub} from './codex-fixture'
 
 interface ClientMsg {
   method?: string
@@ -15,31 +16,33 @@ const TITLE = 'Recovered thread'
 const REPLY = 'STUB-LINK-REPLY'
 const EXTERNAL = 'EXTERNAL-IMPORTED-CONTENT'
 
-const STUB = `#!/usr/bin/env node
-'use strict'
+const STUB = `'use strict'
 const {createInterface}=require('node:readline')
-const {appendFileSync}=require('node:fs')
-const logFile=process.env.CODEX_STUB_LOG
-const threadId=process.env.CODEX_STUB_REPLY_THREAD||'${THREAD}'
+const threadId=process.env.CODEX_STUB_REPLY_THREAD||${jsonLiteral(THREAD)}
+const otherId=${jsonLiteral(OTHER)}
+const otherCwd=process.env.CODEX_STUB_OTHER_CWD||''
+const title=${jsonLiteral(TITLE)}
+const reply=${jsonLiteral(REPLY)}
+const external=${jsonLiteral(EXTERNAL)}
 const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
-const log=o=>{if(logFile)appendFileSync(logFile,JSON.stringify(o)+'\\n')}
+${protocolLog}
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);log(m)
   if(m.method==='initialize')send({id:m.id||1,result:{}})
   else if(m.method==='thread/list'){
     const cwd=m.params&&m.params.cwd
     send({id:m.id,result:{data:[
-      {id:threadId,cwd:cwd,name:'Recovered thread',updatedAt:1700000000,status:{type:'notLoaded'}},
-      {id:'${OTHER}',cwd:'/tmp/other-project',name:'Other project',updatedAt:1700000000,status:{type:'notLoaded'}}
+      {id:threadId,cwd:cwd,name:title,updatedAt:1700000000,status:{type:'notLoaded'}},
+      {id:otherId,cwd:otherCwd,name:'Other project',updatedAt:1700000000,status:{type:'notLoaded'}}
     ]}})
   }else if(m.method==='thread/read'||m.method==='thread/get'){
-    send({id:m.id,result:{thread:{id:threadId,turns:[{items:[{type:'agentMessage',text:'${EXTERNAL}'}]}]}}})
+    send({id:m.id,result:{thread:{id:threadId,turns:[{items:[{type:'agentMessage',text:external}]}]}}})
   }else if(m.method==='thread/start'||m.method==='thread/resume'){
     send({id:m.id||2,result:{thread:{id:threadId}}})
   }else if(m.method==='turn/start'){
     send({id:m.id||3,result:{turn:{id:'turn-1'}}})
     send({method:'item/agentMessage/delta',params:{itemId:'a1',delta:'STUB-LINK'}})
-    send({method:'item/completed',params:{item:{id:'a1',type:'agentMessage',text:'${REPLY}'}}})
+    send({method:'item/completed',params:{item:{id:'a1',type:'agentMessage',text:reply}}})
     send({method:'turn/completed',params:{turn:{status:'completed'}}})
   }else if(m.method==='turn/interrupt')send({method:'turn/completed',params:{turn:{status:'interrupted'}}})
 })
@@ -107,14 +110,17 @@ test.describe.configure({mode: 'serial'})
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-link-'))
   stubDir = await mkdtemp(join(tmpdir(), 'synapse-link-stub-'))
-  const stub = join(stubDir, 'codex')
+  const stub = await writeCodexStub(stubDir, STUB)
   logPath = join(stubDir, 'in.jsonl')
-  await writeFile(stub, STUB)
-  await chmod(stub, 0o755)
   await writeFile(logPath, '')
-  server = spawn('node', ['dist/server.mjs'], {
+  server = spawn(process.execPath, ['dist/server.mjs'], {
     cwd: process.cwd(),
-    env: {...process.env, SYNAPSE_HOME: fixtureHome, SYNAPSE_PORT: '0', SYNAPSE_CODEX: stub, PATH: stubDir + ':' + process.env.PATH, CODEX_STUB_LOG: logPath, CODEX_STUB_REPLY_THREAD: THREAD},
+    env: codexServerEnv({
+      home: fixtureHome,
+      stub,
+      logPath,
+      extra: {CODEX_STUB_REPLY_THREAD: THREAD, CODEX_STUB_OTHER_CWD: join(fixtureHome, 'other-project')},
+    }),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   server.stderr?.resume()
@@ -124,15 +130,9 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   const child = server
   server = undefined
-  if (child && child.exitCode === null && child.signalCode === null) {
-    const exited = new Promise<void>(resolve => {
-      child.once('exit', () => resolve())
-    })
-    child.kill('SIGTERM')
-    await exited
-  }
-  if (fixtureHome) await rm(fixtureHome, {recursive: true, force: true})
-  if (stubDir) await rm(stubDir, {recursive: true, force: true})
+  await stopChild(child)
+  await removeTree(fixtureHome)
+  await removeTree(stubDir)
   fixtureHome = ''
   stubDir = ''
 })

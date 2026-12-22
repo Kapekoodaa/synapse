@@ -223,6 +223,8 @@ function main() {
     fail('error: unable to read package.json');
   }
   process.stdout.write(renderNotices(collectPackages(rootPkg)));
+  const icons = readFileSync(join(ROOT, 'apps/web/src/provider-icons.LICENSE'), 'utf8');
+  process.stdout.write('\n## Provider icons\n\n' + icons.trim() + '\n');
 }
 
 main();
