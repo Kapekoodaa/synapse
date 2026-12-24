@@ -37,11 +37,12 @@ export interface Note {
   done?: boolean
 }
 export interface Assignment {
+  provider?: Provider
   role: string
   brief: string
   writable: boolean
 }
-export type WorkerDraft = Pick<Assignment, 'role' | 'brief'>
+export type WorkerDraft = Pick<Assignment, 'role' | 'brief' | 'provider'>
 export interface TeamMember {
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */

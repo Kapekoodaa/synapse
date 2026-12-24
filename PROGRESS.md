@@ -1,5 +1,21 @@
 # Synapse development
 
+## Alpha 8 — mixed-provider teams
+
+Workers can inherit the lead provider or select an installed alternative.
+Changing a worker provider clears its edit permission. Provider choices survive
+draft recovery. A simulated three-provider run verified adapter routing,
+model selection and report aggregation. No live provider calls were made.
+TypeScript, build, 599 unit tests and 25 team/workspace browser tests passed.
+
+## Alpha 7 — post-release frontend check
+
+Ran the packaged Linux UI offline under Xvfb with software rendering, including
+Quick find and New session. Chromium screenshots at 1024×720 exposed compact
+connectors crossing labels. The source fix routes them between cards. Verified
+the new screenshots, 598 unit tests and all 88 browser tests. The original
+Alpha 7 downloads predate this fix.
+
 ## Alpha 7 — desktop release candidate
 
 The handoff composer now groups reported decisions, checks, changed files and

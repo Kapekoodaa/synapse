@@ -185,8 +185,10 @@ function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMe
       if (!Array.isArray(team.pendingAssignments) || team.pendingAssignments.length > MAX_WORKERS) fail('Backup assignments are invalid.')
       lead.pendingAssignments = team.pendingAssignments.map(value => {
         const draft = rec(value)
-        if (typeof draft.role !== 'string' || typeof draft.brief !== 'string' || Object.keys(draft).length !== 2) fail('Backup assignments are invalid.')
-        return { role: draft.role, brief: draft.brief }
+        if (typeof draft.role !== 'string' || typeof draft.brief !== 'string' ||
+          Object.keys(draft).some(k=>!['role','brief','provider'].includes(k)) ||
+          (draft.provider !== undefined && !PROVIDERS.includes(draft.provider as Provider))) fail('Backup assignments are invalid.')
+        return { role: draft.role, brief: draft.brief, ...(draft.provider ? {provider:draft.provider as Provider} : {}) }
       })
       if (assignmentIssue(lead.pendingAssignments)) fail('Backup assignments are invalid.')
     }

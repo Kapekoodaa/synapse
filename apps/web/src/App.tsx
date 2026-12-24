@@ -778,7 +778,7 @@ export default function App() {
     const workers = openSession.team.pendingAssignments ?? projectSessions
       .filter(s => s.team?.leadId === openSession.id && s.id !== openSession.id)
       .sort((a,b) => a.team!.index - b.team!.index)
-      .map(s => ({role: s.team!.role, brief: s.team!.brief}))
+      .map(s => ({role: s.team!.role, brief: s.team!.brief, provider:s.provider !== openSession.provider ? s.provider : undefined}))
     if (!goal || workers.length < 2) {
       onError('The original team setup is incomplete. Start a new session to choose new assignments.')
       return

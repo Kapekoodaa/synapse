@@ -69,6 +69,10 @@ export function initialNotes(selected: string[], requested: string[], notes: Not
   return [...new Set([...selected, ...requested])].filter(id => valid.has(id))
 }
 
+function workerDraft({role,brief,provider}:WorkerDraft):WorkerDraft {
+  return {role,brief,...(provider && isProvider(provider) ? {provider} : {})}
+}
+
 export function parseRunDraft(raw: string | null): RunDraft | null {
   if (!raw) return null
   try {
@@ -83,7 +87,7 @@ export function parseRunDraft(raw: string | null): RunDraft | null {
       workers.every(w => w && typeof w.role === 'string' && w.role.length <= MAX_ROLE &&
         typeof w.brief === 'string' && w.brief.length <= MAX_BRIEF)
     return {
-      ...(hasTeam ? {workers: workers.map(({role, brief}) => ({role, brief}))} : {}),
+      ...(hasTeam ? {workers: workers.map(workerDraft)} : {}),
       prompt: value.prompt,
       selected: [...new Set(value.selected)],
       provider: value.provider,
@@ -113,7 +117,7 @@ export function writeRunDraft(projectId: string, draft: RunDraft | null) {
       selected: draft.selected.slice(0, MAX_NOTES),
       provider: draft.provider,
       openCodeModel: draft.openCodeModel.slice(0, 128),
-      workers: draft.workers?.map(({role, brief}) => ({role, brief}))
+      workers: draft.workers?.map(workerDraft)
     }))
   } catch {
     /* private mode or quota */
@@ -311,7 +315,9 @@ export function RunForm({
     (restored?.workers ?? initialTeam?.workers)?.map(w => ({...w, writable: false})) ?? initialWorkers()
   )
   const team = teamMode && !remote
-  const teamError = team ? assignmentIssue(workers) : ''
+  const mixed = workers.some(w=>w.provider && w.provider!==current)
+  const teamError = team ? assignmentIssue(workers) || (workers.some(w=>w.provider && !installed[w.provider])
+    ? 'Choose an installed provider for every worker.' : '') : ''
   const writable = !team && !!current && writeFor === current
   function resetPermissions() {
     setWriteFor(undefined)
@@ -455,7 +461,7 @@ export function RunForm({
       })
       const pending = readRunDraft(draftId)
       if (pending?.prompt === prompt && pending.provider === current &&
-          JSON.stringify(pending.workers) === JSON.stringify(team ? workers.map(({role, brief}) => ({role, brief})) : undefined) &&
+          JSON.stringify(pending.workers) === JSON.stringify(team ? workers.map(workerDraft) : undefined) &&
           pending.openCodeModel === openCodeModel && JSON.stringify(pending.selected) === JSON.stringify(selected)) {
         writeRunDraft(draftId, null)
       }
@@ -681,7 +687,7 @@ export function RunForm({
         </Option>
         <span className="run-form-hint" id={promptHelpId}><kbd>Ctrl</kbd><kbd>Enter</kbd> to run</span>
       </div>
-      {team && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} disabled={busy}/>}
+      {team && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} installed={installed} disabled={busy}/>}
       {teamError && <p className="run-form-error" role="alert">{teamError}</p>}
       {writable && current && <p className="compose-warning" role="status">{names[current]} can request edits in this project.</p>}
       {!current && <div className="agent-unavailable">
@@ -693,7 +699,7 @@ export function RunForm({
       </p>}
       {error && <p className="run-form-error" id={errorId} role="alert">{error}</p>}
       {team && current && <div className="team-submit">
-        <span>Up to {workers.length + 1} {names[current]} turns</span>
+        <span>Up to {workers.length + 1} {mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}</span>
         <button type="submit" className="btn primary" disabled={!canSend} aria-label={busy?'Starting…':'Run team'}
           title="Run team (Ctrl+Enter)" aria-keyshortcuts="Control+Enter Meta+Enter">
           {busy ? <LoaderCircle size={16} aria-hidden/> : <ArrowUp size={16} strokeWidth={2.2} aria-hidden/>}

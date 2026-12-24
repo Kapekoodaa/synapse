@@ -1,4 +1,6 @@
-# Synapse 0.1.0-alpha.7
+# Synapse — Alpha 8 development
+
+The download instructions below refer to the latest packaged version, Alpha 7. Mixed-provider teams are available in the Alpha 8 source build.
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -46,7 +48,7 @@ After a completed reply, **Suggested project memory** lets you edit detected dec
 
 ### Run a team
 
-1. Open a local project and select **New session → Team**. Pick one installed provider for the run. Edit the roles and assignments for two to four workers. Each receives the shared prompt, the selected notes and its own assignment.
+1. Open a local project and select **New session → Team**. Choose the lead provider. Each of two to four workers can follow the lead or use a specific installed provider. Other providers use their default model settings. Every selected provider receives your prompt and selected notes. The lead also receives the workers’ reports.
 2. Keep edits off for investigation. For implementation, enable **Allow edits in a separate worktree** only for the workers that need it. Git and a committed project root are required for writes. Readers and the lead see your original checkout, including local edits. Each writer starts from the same commit, in its own detached worktree. Workers run in parallel and cannot review one another’s pending edits through their own checkout.
 3. **Run team** starts up to five provider turns, including a lead that combines the completed answers. The lead receives bounded, filtered answers and reported source paths. It does not see the workers’ patches in its checkout. Usage labels show the latest turn or the entire thread as reported by the provider. Any cost shown is a provider estimate.
 4. Open a worker from the roster to read its conversation or respond to a Codex approval. Select its role to switch to another worker. **Stop worker** interrupts just that worker. **Stop team** interrupts the group. If only some workers succeed, the lead can still summarize their answers. A follow-up continues one conversation. **Reuse team** opens the original prompt, assignments and note selection with edits off. It uses the current versions of available notes. Review the shared preview before sending.

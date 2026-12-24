@@ -661,6 +661,22 @@ test('keyboard navigation and accessible controls across the development workspa
 })
 
 
+test('switching a worker provider clears edits and saves the mixed team draft',async({workspace:page})=>{
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  await page.getByRole('button',{name:'Team',exact:true}).click()
+  const worker=page.getByLabel('Provider for worker 1')
+  const edits=page.getByLabel('Allow edits in a separate worktree for worker 1')
+  await expect(worker.locator('option[value="opencode"]')).toBeDisabled()
+  await edits.check()
+  const saved=page.waitForResponse(r=>r.url().endsWith('/api/composers') && r.request().postData()?.includes('grok')===true && r.ok())
+  await worker.selectOption('grok')
+  await expect(edits).not.toBeChecked()
+  await saved
+  await page.reload()
+  await expect(worker).toHaveValue('grok')
+  await expect(edits).not.toBeChecked()
+})
+
 test('reviews a proposed memory, saves edits, and explicitly attaches it to a new draft',async({workspace:page})=>{
   await recent(page,'Check Unicode').click()
   await page.getByText('Suggested project memory',{exact:true}).click()

@@ -117,6 +117,21 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true })
 })
 
+it('routes mixed workers through their own adapters and combines both reports at the lead', async () => {
+  codex.mockImplementation(async job => { job.hooks.message('Codex parser review') })
+  cli.mockImplementation(async job => { job.hooks.message(job.session.team?.index ? 'Grok test review' : 'Combined') })
+  const lead = startTeam({provider:'opencode', model:'custom/model',
+    workers:workers().map((w,i)=>({...w,provider:i ? 'grok' : 'codex'}))})
+  await waitForStatus(lead.id,'complete')
+  expect(teamOf(lead.id).map(s=>[s.provider,s.model,s.writable])).toEqual([
+    ['opencode','custom/model',false],['codex','',false],['grok','grok-4.7',false],
+  ])
+  expect(codex).toHaveBeenCalledOnce()
+  const summary = cli.mock.calls.find(([job])=>job.session.id===lead.id)?.[0]
+  expect(summary?.prompt).toContain('Codex parser review')
+  expect(summary?.prompt).toContain('Grok test review')
+})
+
 it('starts a read-only team without Git and links members by lead id', async () => {
   const root = store.project(projectId).root
   expect(existsSync(join(root, '.git'))).toBe(false)

@@ -36,12 +36,14 @@ export function prepareTeam(input: TeamRequest, project: Project, notes: Note[])
     location: project.root, externalId: '', updated: Date.now(),
   }
   const workers = input.workers.map((assignment, i): Worker => {
+    const provider = assignment.provider ?? input.provider
+    const model = provider === input.provider ? input.model : provider === 'grok' ? 'grok-4.7' : ''
     const role = redact(assignment.role.trim())
     if (role !== assignment.role.trim()) throw new Error('Use a role without credentials.')
     const brief = redact(assignment.brief.trim()).slice(0, MAX_BRIEF)
     return {
       session: {
-        ...lead, id: randomUUID(), title: (role + ' · ' + lead.title).slice(0, 100),
+        ...lead, provider, model, id: randomUUID(), title: (role + ' · ' + lead.title).slice(0, 100),
         team: {leadId: id, index: i + 1, role, brief}, writable: assignment.writable,
       },
       prompt: workerPrompt(input.prompt, notes, assignment),
@@ -49,7 +51,7 @@ export function prepareTeam(input: TeamRequest, project: Project, notes: Note[])
   })
   lead.team!.pendingAssignments = workers.map(({session}) => {
     const {role, brief} = session.team!
-    return {role, brief}
+    return {role, brief, ...(session.provider !== lead.provider ? {provider:session.provider} : {})}
   })
   return {lead, workers, project, prompt: input.prompt, notes}
 }

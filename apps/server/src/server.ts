@@ -50,6 +50,7 @@ const turn=z.object({
 const team = turn.extend({
   projectId:id, provider:z.enum(providers), model,
   workers:z.array(z.strictObject({
+    provider:z.enum(providers).optional(),
     role:z.string().max(MAX_ROLE), brief:z.string().max(MAX_BRIEF), writable:z.boolean(),
   })).min(MIN_WORKERS).max(MAX_WORKERS),
 }).strict()
@@ -254,6 +255,7 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
  post('teams',team,input=>{
    checkIdle(store.project(input.projectId).root)
    if(!installed[input.provider]) throw new Error('Choose an installed provider for your team.')
+   if(input.workers.some(w=>w.provider && !installed[w.provider])) throw new Error('Choose an installed provider for every worker.')
    return runs.startTeam(input)
  })
  async function workerChanges(sessionId:string){

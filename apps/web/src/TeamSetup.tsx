@@ -1,6 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {BookOpen, CodeXml, FlaskConical, GitBranch, Plus, ScanSearch, UserRound, X} from 'lucide-react'
-import {names, type Assignment, type Provider} from '../../../packages/shared/src/model'
+import {names, providers, type Assignment, type Provider} from '../../../packages/shared/src/model'
 import {initialWorkers, MAX_BRIEF, MAX_ROLE, MAX_WORKERS, MIN_WORKERS} from '../../../packages/shared/src/team'
 import './teamSetup.css'
 
@@ -51,7 +51,7 @@ function briefText(value: string) {
   return value.replace(/\0/g, '').slice(0, MAX_BRIEF)
 }
 
-export function TeamSetup({workers, onChange, provider, disabled}: {workers: Assignment[]; onChange: (workers: Assignment[]) => void; provider: Provider; disabled: boolean}) {
+export function TeamSetup({workers, onChange, provider, installed, disabled}: {workers: Assignment[]; onChange: (workers: Assignment[]) => void; provider: Provider; installed: Record<Provider, boolean>; disabled: boolean}) {
   const uid = useId()
   const helpId = uid + 'help'
   const writeHelpId = uid + 'write-help'
@@ -126,6 +126,13 @@ export function TeamSetup({workers, onChange, provider, disabled}: {workers: Ass
                 {canRemove && <button type="button" className="icon" aria-label={'Remove ' + (worker.role.trim() || 'worker ' + n)}
                   onClick={() => removeWorker(index)}><X size={15} aria-hidden/></button>}
               </div>
+              <select aria-label={'Provider for worker ' + n} value={worker.provider ?? ''}
+                onChange={event => patch(index, {provider: providers.find(p=>p===event.target.value), writable:false})}>
+                <option value="">Follow lead · {names[provider]}</option>
+                {providers.map(p=><option key={p} value={p} disabled={!installed[p]}>
+                  {names[p]}{installed[p] ? '' : ' · unavailable'}
+                </option>)}
+              </select>
               <textarea className="scroll" value={worker.brief} maxLength={MAX_BRIEF} rows={3}
                 required placeholder="Describe this worker’s assignment…" aria-label={'Assignment for worker ' + n}
                 onChange={event => patch(index, {brief: briefText(event.target.value)})}/>
@@ -146,7 +153,7 @@ export function TeamSetup({workers, onChange, provider, disabled}: {workers: Ass
         <GitBranch size={15} aria-hidden/>
         <span>{editing
           ? 'Each writer starts at the latest commit, without local edits. Review and apply changes separately. ' +
-            (provider === 'grok' ? 'Grok can edit worktree files without asking.' : names[provider] + ' permissions apply.')
+            (workers.some(w=>w.writable && (w.provider ?? provider)==='grok') ? 'Grok can edit worktree files without asking.' : 'Each worker’s provider permissions apply.')
           : 'Workers inspect your current checkout. Enable edits to give a worker its own Git worktree.'}</span>
       </p>
       <span className="team-live" role="status">{notice}</span>
