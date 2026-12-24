@@ -7,6 +7,7 @@ import { labels, NodeIcon } from './icons'
 import { drawDense } from './dense'
 import {
   connectionPage,
+  gridConnector,
   isCompactGraph,
   layoutLocalGraph,
   layoutOrbit,
@@ -578,6 +579,13 @@ export function Graph(props: GraphProps) {
       if (!from || !to) continue
       const a = toScreen(pointOf(from, liveDraft, layout), camera, size)
       const b = toScreen(pointOf(to, liveDraft, layout), camera, size)
+      if (localLayout && !localLayout.orbit) {
+        // The compact grid shows direct relationships to the focus only.
+        if (from.id === to.id) continue
+        if (from.id === localFocus) hot.push(gridConnector(a, b, localLayout, scale))
+        else if (to.id === localFocus) hot.push(gridConnector(b, a, localLayout, scale))
+        continue
+      }
       if (hiddenEdge(a, b, size, halfW + 48)) continue
       const fromSize = localLayout ? localCardSize(localLayout, from.id, localFocus) : { w: CARD_W, h: CARD_H }
       const toSize = localLayout ? localCardSize(localLayout, to.id, localFocus) : { w: CARD_W, h: CARD_H }

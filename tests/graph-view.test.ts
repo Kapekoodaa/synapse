@@ -7,6 +7,7 @@ import {
   boxesOverlap,
   clipToWidth,
   connectionPage,
+  gridConnector,
   layoutOrbit,
   isCompactGraph,
   layoutLocalGraph,
@@ -74,6 +75,23 @@ describe('focused project connections', () => {
 })
 
 describe('compact local graph', () => {
+  it.each([310, 550])('keeps focus connections outside card interiors at width %i', (w) => {
+    const nodes = [vertex('p', 'project', 'Atlas'), ...Array.from({length:7}, (_,i)=>vertex(String(i),'note',String(i)))]
+    const grid = layoutLocalGraph(nodes, 'p', {w,h:720})
+    for (const [id, point] of grid.points) {
+      if (id === 'p') continue
+      const path = gridConnector({x:0,y:0}, point, grid, 1)
+      for (const [key, center] of grid.points) {
+        const size = localCardSize(grid, key, 'p')
+        path.slice(1).forEach((end,i)=>{
+          const start = path[i]!
+          const outsideX = Math.min(start.x,end.x)>=center.x+size.w/2 || Math.max(start.x,end.x)<=center.x-size.w/2
+          const outsideY = Math.min(start.y,end.y)>=center.y+size.h/2 || Math.max(start.y,end.y)<=center.y-size.h/2
+          expect(outsideX || outsideY).toBe(true)
+        })
+      }
+    }
+  })
   it('treats widths up to 560 CSS px as compact', () => {
     expect(isCompactGraph(390)).toBe(true)
     expect(isCompactGraph(560)).toBe(true)

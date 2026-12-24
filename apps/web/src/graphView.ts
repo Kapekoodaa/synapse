@@ -107,6 +107,19 @@ export function layoutLocalGraph(nodes: readonly Vertex[], selected: string, siz
   return { points, cardW, cardH: LOCAL_CARD_H, selectedW, selectedH: LOCAL_SELECTED_H }
 }
 
+// Enter each card from the gutter instead of drawing through earlier rows.
+export function gridConnector(focus: Point, card: Point, layout: LocalLayout, scale: number): Point[] {
+  const top = focus.y + layout.selectedH * scale / 2
+  const half = layout.cardW * scale / 2
+  if (layout.cardW === layout.selectedW) {
+    const gap = LOCAL_GAP * scale / 2
+    const x = focus.x - half - gap
+    return [{x:focus.x,y:top}, {x:focus.x,y:top+gap}, {x,y:top+gap}, {x,y:card.y}, {x:card.x-half,y:card.y}]
+  }
+  const side = Math.sign(card.x - focus.x)
+  return [{x:focus.x,y:top}, {x:focus.x,y:card.y}, {x:card.x-side*half,y:card.y}]
+}
+
 export function localCardSize(layout: LocalLayout, id: string, selected: string): { w: number; h: number } {
   if (id === selected) return { w: layout.selectedW, h: layout.selectedH }
   return { w: layout.cardW, h: layout.cardH }
