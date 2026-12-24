@@ -1,5 +1,24 @@
 # Synapse development
 
+## Alpha 7 — desktop release candidate
+
+The handoff composer now groups reported decisions, checks, changed files and
+next steps with the latest exchange. Earlier requests are opt-in. Project
+memory suggestions use local keyword matching and require explicit attachment.
+Prompts and follow-ups are versioned in the local profile; restoring a draft
+does not grant write access or send a request.
+
+TypeScript, the production build, 596 Vitest tests and 88 Chromium tests
+passed. The browser suite passed 86 on its first run; the remaining two
+passed after scoping a shared “Default model” label to the Codex button.
+A separate disposable profile created with Alpha 6 (`9319cec`)
+was opened with Alpha 7, given a follow-up draft, backed up and restored.
+The session, message, draft text and draft version survived the round trip.
+
+Before upgrading, copy any unsent Alpha 6 tab-only prompts and back up the
+profile. If two windows edit the same prompt, copy unsynced text before
+reloading. The new draft storage does not merge conflicting edits.
+
 ## Initial milestone
 
 Private Linux alpha. Establish the data model and live provider connections, then test the
