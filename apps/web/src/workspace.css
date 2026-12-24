@@ -416,3 +416,4 @@ button:focus-visible, .btn:focus-visible, .icon:focus-visible, summary:focus-vis
   .nav-item.active,.recent-item.selected,.workspace-switch button[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-2px }
   .rail-new,.context-map,.filter-field,.session-map,.rail-action { border:1px solid ButtonBorder }
 }
+.composer-warning { position:fixed; z-index:999; bottom:10px; left:50%; transform:translateX(-50%); width:min(92vw,540px); padding:10px 14px; background:var(--compose-face); border:1px solid var(--accent); border-radius:10px; font-size:13px }

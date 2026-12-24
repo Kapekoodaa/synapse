@@ -1,3 +1,5 @@
+import {memoryIndex, recall} from './projectMemory'
+import {composerStore} from './composerDrafts'
 import {useEffect, useId, useLayoutEffect, type ReactNode, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref} from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import {ArrowUp, ArrowUpLeft, ArrowUpRight, Check, CheckSquare, ChevronDown, ChevronRight, Eye, FileDiff, FileText, Folder, GitBranch, LoaderCircle, NotebookText, Paperclip, Pencil, Search, Server, ShieldCheck, UsersRound, Waypoints, X} from 'lucide-react'
@@ -29,6 +31,8 @@ export type RunFormProps = {
   ref?: Ref<RunFormControl>
   project: Project
   notes: Note[]
+  sessions?: Session[]
+  originalRequest?: string
   installed: Record<Provider, boolean>
   initialProvider?: Provider
   initialTeam?: {workers:WorkerDraft[]; model:string}
@@ -92,7 +96,7 @@ export function parseRunDraft(raw: string | null): RunDraft | null {
 
 export function readRunDraft(projectId: string): RunDraft | null {
   try {
-    return parseRunDraft(sessionStorage.getItem(runDraftKey(projectId)))
+    return parseRunDraft(composerStore().getItem(runDraftKey(projectId)))
   } catch {
     return null
   }
@@ -101,10 +105,10 @@ export function readRunDraft(projectId: string): RunDraft | null {
 export function writeRunDraft(projectId: string, draft: RunDraft | null) {
   try {
     if (!draft || (!draft.workers && !draft.prompt.trim() && draft.selected.length === 0 && !draft.openCodeModel.trim())) {
-      sessionStorage.removeItem(runDraftKey(projectId))
+      composerStore().removeItem(runDraftKey(projectId))
       return
     }
-    sessionStorage.setItem(runDraftKey(projectId), JSON.stringify({
+    composerStore().setItem(runDraftKey(projectId), JSON.stringify({
       prompt: draft.prompt.slice(0, MAX_PROMPT),
       selected: draft.selected.slice(0, MAX_NOTES),
       provider: draft.provider,
@@ -251,6 +255,8 @@ export function RunForm({
   ref,
   project,
   handoffId,
+  sessions,
+  originalRequest,
   notes,
   installed,
   initialProvider,
@@ -315,6 +321,9 @@ export function RunForm({
   const [error, setError] = useState('')
   const [draftRestored, setDraftRestored] = useState(() => Boolean(restored && (restored.prompt.trim() || restored.selected.length || restored.workers)))
 
+  const memories = useMemo(()=>memoryIndex(projectNotes,sessions??[],project.id),[projectNotes,sessions,project.id])
+  const suggestions = useMemo(()=>recall(memories,prompt,selected),[memories,prompt,selected])
+  const original = originalRequest ? 'Original request\n'+originalRequest.slice(0,6000)+(originalRequest.length>6000?'\n[Excerpt ends here]':'') : ''
   const attachments = useMemo(() => projectNotes.filter(n => selected.includes(n.id)), [projectNotes, selected])
   attachmentsRef.current = attachments
   latestPrompt.current = prompt
@@ -491,6 +500,22 @@ export function RunForm({
           </button>
         </div>
       )}
+      {original && !prompt.includes(original) && <details className="recall-card">
+        <summary>Review original request</summary>
+        <pre className="scroll">{original}</pre>
+        <button type="button" className="btn sm" disabled={busy || prompt.length+original.length+2>MAX_PROMPT}
+          onClick={()=>setPrompt(original+'\n\n'+prompt)}>Include original request</button>
+      </details>}
+      {suggestions.length>0 && <details className="recall-card">
+        <summary>Related memories · {suggestions.length}</summary>
+        {suggestions.map(({note,matches,changed})=><div key={note.id}>
+          <strong>{note.title}</strong> · matches {matches.slice(0,3).join(', ')}
+          {changed && <p>Review first: a newer session reported changes to {changed}.</p>}
+          <pre className="scroll">{note.body}</pre>
+          <button type="button" className="btn sm" disabled={busy || selected.length>=MAX_NOTES || preview.length+note.body.length>MAX_INPUT}
+            onClick={()=>toggle(note.id)}>Attach memory</button>
+        </div>)}
+      </details>}
       <div className="run-composer">
         {attachments.length > 0 && (
           <ul className="run-form-chips scroll" aria-label="Selected context">

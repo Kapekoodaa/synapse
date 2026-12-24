@@ -181,3 +181,29 @@ test('survives restart with draft, prefs, conflict copy, and backup', async ({ p
     }
   }
 })
+
+test('new-session drafts survive a fresh origin without replaying a request', async ({page,browser})=>{
+  home=await mkdtemp(join(tmpdir(),'synapse-composer-'))
+  let fresh:BrowserContext|undefined
+  try {
+    await startServer()
+    await openApp(page)
+    const prompt=page.getByRole('textbox',{name:'Prompt',exact:true})
+    await prompt.fill('Continue the parser review after restarting')
+    await expect.poll(async()=> (await api<{value:string}[]>('composers')).some(row=>JSON.parse(row.value).prompt==='Continue the parser review after restarting')).toBe(true)
+    await page.close()
+    await stopServer()
+    await startServer()
+    fresh=await browser.newContext()
+    const next=await fresh.newPage()
+    await openApp(next)
+    await expect(next.getByRole('textbox',{name:'Prompt',exact:true})).toHaveValue('Continue the parser review after restarting')
+    expect((await api<{sessions:unknown[]}>('workspace')).sessions).toHaveLength(0)
+    await next.getByRole('button',{name:'Discard draft'}).click()
+    await expect.poll(async()=> (await api<unknown[]>('composers')).length).toBe(0)
+  } finally {
+    await fresh?.close()
+    await stopServer()
+    await rm(home,{recursive:true,force:true})
+  }
+})

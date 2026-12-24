@@ -1,3 +1,4 @@
+import {composerStore} from './composerDrafts'
 export const PROMPT_LIMIT = 40000
 export const NOTE_LIMIT = 50
 export const INPUT_LIMIT = 80000
@@ -30,7 +31,7 @@ const followUpListeners = new Map<string, Set<(sent?: string) => void>>()
 
 function browserStore(): DraftStore | null {
   try {
-    return sessionStorage
+    return composerStore()
   } catch {
     return null
   }

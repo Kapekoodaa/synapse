@@ -1,4 +1,4 @@
-# Synapse 0.1.0-alpha.6
+# Synapse 0.1.0-alpha.7
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -7,12 +7,12 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 This private build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.6-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.7-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.6-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.7-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -23,8 +23,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Build the Linux archive on a Linux host using the instructions below. The private archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.6-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.6-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.7-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.7-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 
@@ -38,9 +38,11 @@ New profiles open **New session** in **Atlas**, a sample project with engineerin
 2. **Create project** opens its first session draft. Use **New session** for another. Enter a request or select a starter to fill in a draft. Choose an installed agent and review its access. **Notes** adds saved notes, tasks or memories in full. **Code** inserts the lines you select into your editable prompt. Check **Preview** before pressing **Ctrl+Enter**.
 3. In a conversation, expand the tool updates, answer any Codex approval request or use **Stop** to interrupt the turn. Use **Ctrl+F** to search the conversation and **Save as memory** on an answer to keep it in your vault. Type a follow-up while a turn is running and send it yourself once the agent finishes.
 4. Open **Map** from a conversation to follow its agent, linked notes and reported files. On a wide screen, select a connection to center it or select the center to open it. **Overview** returns to the full layout. Drag a card there to save its position. Zoom with the wheel, choose **Fit** to see all nodes, or press **L** on the map for a searchable list.
-5. Use **Hand off to another agent** to prepare a separate draft from the latest exchange. Check the context and remove anything private before sending. The other provider starts a new conversation. Reopening a saved session resumes its own provider ID when you send a follow-up.
+5. Use **Hand off to another agent** to edit a brief containing the latest exchange, status, reported files and any recognized decisions, checks or next steps. Verify those claims before relying on them. In longer conversations, you can preview and include the original request separately. Check the context and remove anything private before sending. The other provider starts a new conversation. Reopening a saved session resumes its own provider ID when you send a follow-up.
 
-With multiple projects, use the project name above the prompt to change repositories. Each project keeps its own unsent request in the current tab. Choosing a project in the sidebar returns to its last open conversation when available. Follow-ups keep separate drafts in the current tab. Switching providers, reopening a new-session draft or reloading it resets the write request. Closing the tab can discard the draft. Markdown drafts use the separate recovery process below. Navigation and reconnects never submit a message.
+Use the project name above the prompt to change repositories. The local profile saves one new-session draft per project and separate follow-ups per conversation. Synced drafts survive restarts and are included in profile backups. If a sync warning appears, copy your text before closing. Recovered prompts do not restore write requests or submit automatically.
+
+After a completed reply, **Suggested project memory** lets you edit detected decisions and next steps before saving them to Markdown. As you type a new prompt, **Related memories** shows up to three keyword matches from this project. Review any warnings about newer file changes and choose **Attach memory** to include the full note.
 
 ### Run a team
 

@@ -1,3 +1,4 @@
+import {saveComposer} from './composerDrafts'
 import Fastify from 'fastify'
 import type {Socket} from 'node:net'
 import websocket from '@fastify/websocket'
@@ -152,6 +153,11 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if(changed)emit({type:'update'})
    return installed
  })
+ app.get('/api/composers',(_,reply)=>{
+   reply.header('Cache-Control','no-store')
+   return store.db.prepare('SELECT key,version,value FROM composers').all()
+ })
+ app.post('/api/composers',req=>saveComposer(store.db,req.body))
  app.get<{Params:{id:string}}>('/api/drafts/:id',r=>store.draft(id.parse(r.params.id)))
  app.post<{Params:{id:string}}>('/api/drafts/:id',r=>{
    const noteId = id.parse(r.params.id)

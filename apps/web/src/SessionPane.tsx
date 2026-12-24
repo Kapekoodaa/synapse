@@ -1,3 +1,4 @@
+import {memoryProposal} from './projectMemory'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent} from 'react'
 import {Activity, ChevronDown, ExternalLink, FileDiff, Paperclip, NotebookText, ArrowUp, Search, ShieldQuestion, Square} from 'lucide-react'
 import {active, names, type Entry, type Note, type Session} from '../../../packages/shared/src/model'
@@ -77,6 +78,7 @@ export function SessionPane({
   onFile?: (path: string) => void
   onChooseFile?: (insert: (snippet: string) => void) => void
 }) {
+  const suggestion = useMemo(()=>memoryProposal(session,events),[session,events])
   const [saved] = useState(() => readDraft(session.id))
   const [prompt, setPrompt] = useState(saved.prompt)
   const [context, setContext] = useState(() => notesForDraft(saved.context, session.context, notes))
@@ -440,6 +442,8 @@ export function SessionPane({
             <Transcript history={history} provider={session.provider} worktree={!!session.team?.base}
               pendingId={pendingId} deciding={waiting && busy} copied={copied}
               onCopy={copyText} onDecision={decide} onFile={onFile} onMemory={onMemory}/>
+            {suggestion && !notes.some(n=>n.kind==='memory' && n.source===session.id && n.body.trim()===suggestion.trim()) &&
+              <MemoryReview key={session.id+':'+events.at(-1)?.id} suggestion={suggestion} onSave={onMemory}/>}
             {files.length>0 && onFile && !history.latestDiff && <div className="thread-files row">
               <FileDiff size={15}/><span>Changed files</span>
               {files.slice(0,3).map(path=><button type="button" key={path} className="btn sm" title={path} onClick={()=>onFile(path)}>{path.split('/').at(-1)}</button>)}
@@ -614,4 +618,19 @@ export function SessionPane({
       </form>}
     </div>
   )
+}
+
+function MemoryReview({suggestion,onSave}:{suggestion:string;onSave:(body:string)=>void}) {
+  const [body,setBody]=useState(suggestion)
+  const [hidden,setHidden]=useState(false)
+  if(hidden)return null
+  return <details className="recall-card">
+    <summary>Suggested project memory</summary>
+    <p>Review before saving to this project’s Markdown vault.</p>
+    <textarea aria-label="Suggested memory" rows={5} value={body} onChange={e=>setBody(e.target.value)}/>
+    <div className="row">
+      <button type="button" className="btn sm" disabled={!body.trim()} onClick={()=>onSave(body.trim())}>Save memory</button>
+      <button type="button" className="btn sm ghost" onClick={()=>setHidden(true)}>Dismiss</button>
+    </div>
+  </details>
 }

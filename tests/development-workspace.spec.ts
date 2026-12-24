@@ -28,7 +28,7 @@ const test = base.extend<{workspace: Page}>({
           store.append(id,'tool','Review Git parser · tool entry')
           store.append(id,'tool','Read tests/git.test.ts')
           store.append(id,'tool','Run focused tests')
-          store.append(id,'agent', 'Reply for '+title)
+          store.append(id,'agent', 'Reply for '+title + (id==='two'?'\nDecision: Keep Unicode normalization local.\nNext: Review character handling.':''))
           if (id === 'one') store.append(id,'diff', [
             'diff --git a/src/git.ts b/src/git.ts',
             '--- a/src/git.ts',
@@ -658,4 +658,21 @@ test('keyboard navigation and accessible controls across the development workspa
   await page.keyboard.press('Control+m')
   await expect(page.locator('.graph')).toBeVisible()
   await check('Narrow map')
+})
+
+
+test('reviews a proposed memory, saves edits, and explicitly attaches it to a new draft',async({workspace:page})=>{
+  await recent(page,'Check Unicode').click()
+  await page.getByText('Suggested project memory',{exact:true}).click()
+  const proposal=page.getByLabel('Suggested memory',{exact:true})
+  await expect(proposal).toHaveValue(/Decision: Keep Unicode/)
+  await proposal.fill('# Normalization rules\nPreserve grapheme boundaries during rename.')
+  await page.getByRole('button',{name:'Save memory',exact:true}).click()
+  await expect(page.locator('.note-editor .cm-content')).toContainText('grapheme boundaries')
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  await page.getByLabel('Prompt',{exact:true}).fill('Review grapheme boundaries')
+  await page.getByText(/Related memories ·/).click()
+  await expect(page.getByRole('list',{name:'Selected context'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Attach memory'}).first().click()
+  await expect(page.getByRole('list',{name:'Selected context'})).toContainText('Normalization rules')
 })

@@ -123,6 +123,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS positions(id TEXT PRIMARY KEY, x REAL, y REAL);
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, title, body);
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS composers(key TEXT PRIMARY KEY, version TEXT NOT NULL, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, version TEXT NOT NULL, data TEXT NOT NULL);
       PRAGMA user_version=2;
       COMMIT;

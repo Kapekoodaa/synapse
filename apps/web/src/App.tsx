@@ -1,3 +1,4 @@
+import {flushComposers} from './composerDrafts'
 import {lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -62,7 +63,7 @@ import {LinkSession} from './LinkSession'
 import {Library} from './Library'
 import {newLabel} from './libraryIndex'
 import {RecentSessions,SessionIndex,SessionWorkspace,ManageSession} from './Workspace'
-import {handoffPrompt} from './sessionWorkspace'
+import {handoffBrief} from './sessionWorkspace'
 
 const NotePane = lazy(() => import('./NotePane').then(module => ({default: module.NotePane})))
 const SessionPane = lazy(() => import('./SessionPane').then(module => ({default: module.SessionPane})))
@@ -729,7 +730,7 @@ export default function App() {
     if(!openSession||!snapshot||!project||!canHandoff)return
     const next=providers.find(p=>p!==openSession.provider&&snapshot.providers[p]&&(!project.remote||p==='opencode'))
     const last = events.findLast(entry => entry.sessionId === openSession.id && (entry.type === 'user' || entry.type === 'agent'))
-    launch(next,openSession.context,handoffPrompt(openSession,events),openSession.id + ':' + (last?.id ?? 0))
+    launch(next,openSession.context,handoffBrief(openSession,events),openSession.id + ':' + (last?.id ?? 0))
   }
 
   function openNode(id: string) {
@@ -1207,7 +1208,7 @@ export default function App() {
                 <div className="new-thread-inner">
                   <SessionProject project={project} projects={snapshot.projects} sample={showSample}
                     onAdd={addProject} onSelect={id=>switchProject(id,true)}/>
-                  {!unavailable&&<RunForm key={project.id} project={project} notes={projectNotes} installed={snapshot.providers}
+                  {!unavailable&&<RunForm sessions={projectSessions} key={project.id} project={project} notes={projectNotes} installed={snapshot.providers}
                     ref={newForm} initialContext={[]} onExploreSample={showWelcome?showMap:undefined}
                     onDraftStart={composing?undefined:()=>setComposingFor(project.id)}
                     onSetup={()=>setSetupOpen(true)} onChooseFile={chooseCode} onStart={showSession} onError={onError}/>}
@@ -1347,9 +1348,11 @@ export default function App() {
       <Modal open={runOpen && !isNew} title={runTeam ? 'Reuse team' : 'Run agent'} onOpenChange={setRunOpen} wide>
         {runPrompt && <p className="handoff-note">{runTeam
           ? 'Review the prompt, notes and assignments. All workers start with edits off.'
-          : 'New conversation · Review the last exchange and choose which context to share.'}</p>}
+          : 'Review the last exchange · Reported files and checks are unverified. Edit the brief and choose what to share.'}</p>}
         {project && snapshot && (
           <RunForm
+            sessions={projectSessions}
+            originalRequest={handoffId && !runTeam && currentEvents.filter(e=>e.type==='user').length>1 ? currentEvents.find(e=>e.type==='user')?.text : undefined}
             project={project}
             notes={projectNotes}
             installed={snapshot.providers}
@@ -1417,7 +1420,7 @@ export default function App() {
                 setBackingUp(true)
                 setBackup('')
                 try {
-                  await flushPendingDrafts()
+                  await Promise.all([flushPendingDrafts(),flushComposers()])
                   setBackup((await api<{path:string}>('backup',{})).path)
                 }
                 catch(e){ onError(failMessage(e)) }
