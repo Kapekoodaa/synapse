@@ -1,6 +1,6 @@
 [package]
 name = "synapse"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 description = "Local-first development workspace for Markdown and coding agents"
 edition = "2021"
 publish = false

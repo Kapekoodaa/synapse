@@ -661,6 +661,52 @@ test('keyboard navigation and accessible controls across the development workspa
 })
 
 
+test('Codex LB settings separate connecting from routing and expose accessible quota gauges',async({workspace:page})=>{
+  let approved=false
+  await page.route('**/api/balancer/device',route=>{
+    approved=route.request().postDataJSON().check
+    return route.fulfill({json:approved?{connected:true}:{url:'https://example.test/authorize?code=demo'}})
+  })
+  await page.route('**/api/balancer',route=>{
+    if(route.request().method()==='POST')return route.fulfill({json:route.request().postDataJSON()})
+    return route.fulfill({contentType:'application/json',body:JSON.stringify(approved?{
+      server:'https://example.test',mode:'direct',preferred:null,
+      accounts:[{accountId:'A',displayName:'Development',planType:'Plus',status:'active',primaryRemainingPercent:12,secondaryRemainingPercent:60}],
+    }:null)})
+  })
+  await page.getByRole('button',{name:'Settings',exact:true}).click()
+  await page.getByText('Codex LB',{exact:true}).click()
+  await page.getByText('Connect Codex LB',{exact:true}).click()
+  await expect(page.getByLabel('Approval address')).toHaveValue(/example\.test/)
+  await page.getByText('Check approval',{exact:true}).click()
+  const routing=page.getByLabel('Codex routing')
+  await expect(routing).toHaveValue('direct')
+  await routing.selectOption('pin:A')
+  await expect(routing).toHaveValue('pin:A')
+  await expect(page.getByLabel('Primary remaining')).toHaveAttribute('value','12')
+  const audit=await new AxeBuilder({page}).include('.settings-form').analyze()
+  expect(audit.violations.map(v=>v.id)).toEqual([])
+})
+
+test('a project goal survives reload and only enters the draft on request',async({workspace:page})=>{
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  await page.getByText('Project goal',{exact:true}).click()
+  await page.getByText('Edit plan',{exact:true}).click()
+  await page.getByLabel('Goal',{exact:true}).fill('Review parser')
+  await page.getByLabel(/Milestones/).fill('Check input\nVerify output')
+  await page.getByText('Save plan',{exact:true}).click()
+  const saved=page.waitForResponse(r=>r.url().includes('/api/plan/')&&r.request().method()==='POST'&&r.ok())
+  await page.getByLabel('Check input').check()
+  await saved
+  await expect(page.getByText('1/2 complete')).toBeVisible()
+  await page.reload()
+  await page.getByText('1/2 complete').click()
+  const prompt=page.getByLabel('Prompt',{exact:true})
+  await expect(prompt).toHaveValue('')
+  await page.getByText('Insert in prompt').click()
+  await expect(prompt).toHaveValue('Goal: Review parser\n[x] Check input\n[ ] Verify output')
+})
+
 test('switching a worker provider clears edits and saves the mixed team draft',async({workspace:page})=>{
   await page.getByRole('button',{name:'New session',exact:true}).click()
   await page.getByRole('button',{name:'Team',exact:true}).click()

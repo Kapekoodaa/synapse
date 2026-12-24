@@ -17,9 +17,9 @@ interface Message {
 }
 
 // Run a separate app-server per active turn. Closing the process never deletes the provider's thread.
-export async function runCodex({hooks,session,project,signal,prompt}:Job){
+export async function runCodex({hooks,session,project,signal,prompt}:Job,route?:import('./balancer').Route){
   signal.throwIfAborted()
-  const child=spawnCodexAppServer(project.root,['pipe','pipe','pipe'])
+  const child=spawnCodexAppServer(project.root,['pipe','pipe','pipe'],route)
   const closed=watchCodexClose(child)
   const stdin=child.stdin
   const stdout=child.stdout

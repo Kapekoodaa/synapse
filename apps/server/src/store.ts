@@ -124,6 +124,7 @@ export class Store {
       CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED, title, body);
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS composers(key TEXT PRIMARY KEY, version TEXT NOT NULL, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS projectPlans(project TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, version TEXT NOT NULL, data TEXT NOT NULL);
       PRAGMA user_version=2;
       COMMIT;

@@ -1,0 +1,130 @@
+.project-plan,
+.pool-settings {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.project-plan {
+  margin: 10px 4px;
+  color: var(--muted);
+}
+.project-plan summary,
+.pool-settings summary {
+  cursor: pointer;
+}
+.pool-settings [role='alert'] button {
+  display: block;
+  margin-top: 8px;
+}
+.pool-settings input[readonly] {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+.project-plan > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-plan > summary strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.project-plan[open] > summary strong {
+  white-space: pre-wrap;
+}
+.project-plan > summary::after {
+  content: '';
+  height: 6px;
+  width: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+  margin: 0 4px 3px;
+  flex: none;
+}
+.project-plan[open] > summary::after {
+  transform: rotate(225deg);
+  margin-top: 5px;
+}
+.new-thread:has(.project-plan[open]) {
+  padding-top: 28px;
+}
+.project-plan > summary span {
+  flex: none;
+  font-size: 12px;
+}
+.project-plan > summary:hover,
+.project-plan[open] > summary {
+  color: var(--text);
+}
+.project-plan fieldset {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  margin: 8px 0;
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  color: var(--text);
+}
+.project-plan input[type='search'],
+.project-plan textarea,
+.pool-settings select {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  background-color: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  min-width: 0;
+}
+.pool-settings select {
+  padding-right: 30px;
+}
+.pool-settings summary {
+  color: var(--text);
+  font-weight: 550;
+}
+.pool-settings .pool-account {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.pool-settings .pool-account strong {
+  color: var(--text);
+}
+.pool-settings .quota {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+.pool-settings meter {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+.pool-settings small {
+  font-size: 12px;
+}
+.project-plan p,
+.project-plan pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 160px;
+  overflow: auto;
+}
+.pool-settings > div {
+  margin-top: 9px;
+}
+.pool-settings p {
+  margin: 5px 0;
+  color: var(--muted);
+}

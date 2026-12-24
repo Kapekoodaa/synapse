@@ -1,6 +1,14 @@
 # Synapse — Alpha 8 development
 
-The download instructions below refer to the latest packaged version, Alpha 7. Mixed-provider teams are available in the Alpha 8 source build.
+### Alpha 8 workspace
+
+Open **Project goal → Edit plan** to track milestones and pin project memories. The plan lives in the local profile and its backups. Use **Insert in prompt** to share a checklist; attach pinned memories separately. Progress is checked off manually. A disconnected conversation with a provider ID offers an editable recovery message.
+
+In **Settings → Codex LB**, choose **Connect Codex LB**, open the approval address in your browser, then choose **Check approval**. The connection is held in memory. Alternatively, set `SYNAPSE_CLB_CONFIG` to the absolute path of a private CLB Console JSON config with a server and access token. On Unix, restrict the file to its owner. Use browser approval for Windows DPAPI profiles.
+
+Direct Codex is the default. Choose automatic routing or prefer an account. Before each routed Codex turn, Synapse checks both quota windows and prefers an eligible alternative when the preferred account is at or below 5% remaining. It never replays a partially executed turn. This setting is local to Synapse and does not change standalone OpenCode or Grok sign-ins.
+
+**Undo patch** is available for patches applied during the current server lifetime. It checks the worker revision, project commit, staged changes and destination file contents before reversing. Keep the worktree until review is complete.
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -9,12 +17,12 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 This private build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.7-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.8-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.7-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.8-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -25,8 +33,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Build the Linux archive on a Linux host using the instructions below. The private archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.7-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.7-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.8-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.8-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

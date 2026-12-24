@@ -16,7 +16,7 @@ import {
 import {diffChunks} from './diffChunks'
 import {Counts, DiffView} from './DiffView'
 
-type ApplyInfo = {applyRevision?: string | null; applyMessage?: string; inProject?: boolean}
+type ApplyInfo = {applyRevision?: string | null; applyMessage?: string; inProject?: boolean; undoRevision?:string}
 
 function observedFiles(session: Session) {
   return session.changedFiles ?? []
@@ -48,6 +48,7 @@ export function Changes({
   const [git, setGit] = useState<GitInfo | null>(null)
   const [review, setReview] = useState<ApplyInfo>({})
   const [applying, setApplying] = useState(false)
+  const [lastApplied,setLastApplied]=useState<string>()
   const [ready, setReady] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -323,7 +324,8 @@ export function Changes({
               </div>
             </div>
             {worker && <WorkerPatch key={worker.id + review.applyRevision} session={worker} project={project} git={git}
-              review={review} projectBusy={projectBusy}
+              review={review} projectBusy={projectBusy} justApplied={lastApplied===worker.id}
+              refreshReview={applied=>{setLastApplied(applied?worker.id:undefined);refresh()}}
               loading={loading} applying={applying} setApplying={setApplying} onProjectChanges={onProjectChanges}/>}
           </>
         )
@@ -332,7 +334,9 @@ export function Changes({
   )
 }
 
-function WorkerPatch({session, project, git, review, projectBusy, loading, applying, setApplying, onProjectChanges}: {
+function WorkerPatch({session, project, git, review, projectBusy, loading, applying, setApplying, onProjectChanges,refreshReview,justApplied}: {
+  refreshReview:(applied:boolean)=>void
+  justApplied:boolean
   session: Session
   project: Project
   git: GitInfo
@@ -344,10 +348,11 @@ function WorkerPatch({session, project, git, review, projectBusy, loading, apply
   onProjectChanges?: () => void
 }) {
   const [confirm, setConfirm] = useState(false)
-  const [done, setDone] = useState(false)
+  const done=!!review.inProject
   const [copied, setCopied] = useState('')
   const [error, setError] = useState('')
-  const {applyRevision: revision, applyMessage, inProject} = review
+  const {applyMessage, inProject} = review
+  const revision=done?review.undoRevision:review.applyRevision
   const action = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const wasConfirming = useRef(false)
@@ -374,8 +379,8 @@ function WorkerPatch({session, project, git, review, projectBusy, loading, apply
     setApplying(true)
     setError('')
     try {
-      await api('sessions/' + session.id + '/apply', {revision})
-      setDone(true)
+      await api('sessions/' + session.id + (done?'/undo':'/apply'), {revision})
+      refreshReview(!done)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not apply this patch.')
     } finally {
@@ -386,15 +391,17 @@ function WorkerPatch({session, project, git, review, projectBusy, loading, apply
 
   return <div className="worker-patch">
     {error && <div role="alert" className="error">{error}</div>}
-    {done || inProject ? <>
-      <span role="status"><Check size={15} aria-hidden/>{done ? 'Applied ' + count + ' to ' + project.name + ' · Unstaged' : applyMessage}</span>
+    {inProject && !confirm ? <>
+      <span role="status"><Check size={15} aria-hidden/>{justApplied ? 'Applied ' + count + ' to ' + project.name + ' · Unstaged' : applyMessage}</span>
       {onProjectChanges && <button ref={action} className="btn sm" onClick={onProjectChanges}>Review project</button>}
+      {revision && <button className="btn sm" disabled={loading||applying||projectBusy} onClick={()=>setConfirm(true)}>Undo patch</button>}
     </> : confirm ? <>
       <span>{projectBusy ? 'Wait for project sessions to finish.' :
+        done ? 'Undo this patch in '+project.name+'? The worker checkout will be kept.' :
         'Apply ' + count + ' to ' + project.name + '? Changes stay unstaged and use the project’s Git line endings.'}</span>
       <button ref={cancel} className="btn ghost sm" onClick={() => setConfirm(false)} disabled={applying}>Cancel</button>
       <button className="btn primary sm" disabled={loading || applying || projectBusy} onClick={() => void apply()}>
-        {applying ? 'Applying…' : 'Apply to project'}
+        {done ? (applying?'Undoing…':'Confirm undo') : applying ? 'Applying…' : 'Apply to project'}
       </button>
     </> : <>
       <button className="btn ghost sm" onClick={() => void copy(session.location, 'path')}>

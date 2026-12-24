@@ -547,7 +547,10 @@ export function SessionPane({
             <div className="muted">No provider session ID was returned. Start a new run to continue.</div>
           ) : null}
           {resumable && session.status === 'disconnected' ? (
-            <div className="muted">Send a message to reconnect this session by ID.</div>
+            <div className="muted">Send a message to reconnect this session by ID.{' '}
+              {!prompt && <button type="button" className="btn sm" disabled={busy}
+                onClick={()=>persist('Review the last turn and current files. Summarize what finished and what remains before making further changes.',context)}>Draft recovery message</button>}
+            </div>
           ) : null}
           {waiting && <div className="row turn-waiting">
             <ShieldQuestion size={15} aria-hidden/>

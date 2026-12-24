@@ -4,6 +4,7 @@ import { collectTeam, prepareTeam, type TeamRequest } from './teams'
 import { teamFileNames } from './teamReview'
 import { verifyTeamWorktree } from './teamWorktrees'
 import { runCodex } from './codex'
+import { Balancer } from './balancer'
 import type { Store } from './store'
 import { active } from '../../../packages/shared/src/model'
 import type { Entry, Hooks, Job, Note, Provider, Session, Signal, SavedThread, LinkProvider } from '../../../packages/shared/src/model'
@@ -27,6 +28,7 @@ type Live = {
 }
 
 export class Runs {
+  readonly balancer = new Balancer()
   private live = new Map<string, Live>()
   private pending = new Map<string, { entryId: number; resolve: (allow: boolean) => void }>()
 
@@ -279,7 +281,7 @@ export class Runs {
       }
       const job: Job = { session, project, prompt, hooks, signal: abort.signal }
       try {
-        if (session.provider === 'codex') await runCodex(job)
+        if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
         else disconnected = (await runCli(job)) === 'disconnected'
         if (session.team && !abort.signal.aborted && !failed && !disconnected) {
           if (!answered) throw new Error('The provider finished without a final answer.')

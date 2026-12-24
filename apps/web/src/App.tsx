@@ -1,4 +1,5 @@
 import {flushComposers} from './composerDrafts'
+import {PoolSettings} from './WorkspaceTools'
 import {lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -1390,6 +1391,7 @@ export default function App() {
             </div>
             <button type="button" className="btn sm" onClick={()=>setSetupOpen(true)}>Set up agents</button>
           </div>
+          <PoolSettings/>
           <div className="settings-group">
             <strong>Appearance</strong>
             <label className="row">

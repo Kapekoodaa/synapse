@@ -1,5 +1,21 @@
 # Synapse development
 
+## Alpha 8 — local preview
+
+Project plans persist milestones and pinned memory references. Disconnected
+threads can draft a recovery prompt. The team roster shows providers. Undo
+uses an in-process patch receipt and rejects changed or staged destinations.
+Codex LB supports browser device approval and quota-aware routing before each
+Codex turn. The default is direct. No partial turn is replayed.
+
+TypeScript, build, 602 unit tests and 90 browser tests passed. A new Codex LB
+settings test passed separately with the goal and picker tests after final UI
+edits. Axe reported no violations in settings and the plan editor. Tested
+Chromium at 960×680 and 1280×800 and the new UI in the existing Linux shell
+under Xvfb. The local Codex app-server accepted the routing options. Device
+approval and quota changes were simulated; live routing and fresh native
+packages still need verification.
+
 ## Alpha 8 — mixed-provider teams
 
 Workers can inherit the lead provider or select an installed alternative.

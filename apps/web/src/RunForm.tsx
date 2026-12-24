@@ -1,4 +1,5 @@
 import {memoryIndex, recall} from './projectMemory'
+import {ProjectPlan} from './WorkspaceTools'
 import {composerStore} from './composerDrafts'
 import {useEffect, useId, useLayoutEffect, type ReactNode, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref} from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -194,6 +195,11 @@ function Option({label, shown, onShow, trigger, children, align='start', anchor,
     // exit animation can steal focus from the next keystroke or another menu.
     if (wasOpen.current && !shown && (active === document.body || content.current?.contains(active))) {
       button.current?.focus({preventScroll:true})
+    }
+    // Radix may reuse the mounted portal during a quick reopen. Its mount
+    // autofocus event does not fire again in that case.
+    if (shown && !wasOpen.current && active === button.current) {
+      content.current?.querySelector<HTMLInputElement>('input[type=search]')?.focus({preventScroll:true})
     }
     wasOpen.current = shown
   }, [shown])
@@ -522,6 +528,12 @@ export function RunForm({
             onClick={()=>toggle(note.id)}>Attach memory</button>
         </div>)}
       </details>}
+      <ProjectPlan key={project.id} project={project.id} notes={projectNotes} selected={selected} disabled={busy} attach={toggle}
+        insert={text=>{
+          const next=[prompt,text].filter(Boolean).join('\n\n')
+          if(next.length>MAX_PROMPT){setError('Shorten the prompt before inserting this goal.');return}
+          setPrompt(next);promptRef.current?.focus()
+        }}/>
       <div className="run-composer">
         {attachments.length > 0 && (
           <ul className="run-form-chips scroll" aria-label="Selected context">

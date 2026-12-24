@@ -568,6 +568,16 @@ describe('team apply HTTP', { timeout: TEST_MS }, () => {
     expect(await indexHash(repo)).toBe(indexBefore)
     expect(await gitOut(repo, ['diff', '--cached', '--name-only'])).toBe('')
     expect(await readFile(join(writer.location, 'tracked.txt'), 'utf8')).toBe(MARKER + '\n')
+    const undo='/api/sessions/'+writer.id+'/undo'
+    await writeFile(join(repo,'tracked.txt'),MARKER+'\nextra user edit\n')
+    expect((await call(undo,{revision})).status).toBe(400)
+    expect(await readFile(join(repo,'tracked.txt'),'utf8')).toContain('extra user edit')
+    await writeFile(join(repo,'tracked.txt'),MARKER+'\n')
+    expect((await call(undo,{revision})).status).toBe(200)
+    expect(existsSync(join(repo,'worker-change.ts'))).toBe(false)
+    expect(await readFile(join(repo,'keep.txt'),'utf8')).toBe(DIRTY+'\n')
+    expect(await gitOut(repo,['diff','--name-only','--','tracked.txt'])).toBe('')
+    expect((await call(undo,{revision})).status).toBe(409)
   })
 
   it('rejects a stale apply revision after the worker patch changes', async () => {

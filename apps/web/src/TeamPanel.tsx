@@ -43,6 +43,7 @@ function WorkerRow({member, current, switcher, busy, onOpen, onStop, onReview}: 
         onClick={() => onOpen(member.id)}>
         <StatusIcon status={status}/>
         <strong className="team-role">{team.role}</strong>{' '}
+        <span className="muted" aria-hidden="true">{names[member.provider]}</span>
         <span className={'team-state ' + status}>{label}</span>
         {team.base && <GitBranch size={13} aria-hidden/>}
         <ChevronRight className="team-open-icon" size={14} aria-hidden/>

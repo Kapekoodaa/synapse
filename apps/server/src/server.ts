@@ -13,7 +13,7 @@ import { MAX_BRIEF, MAX_ROLE, MAX_WORKERS, MIN_WORKERS } from '../../../packages
 import { available } from './cli'
 import { verifyTeamWorktree } from './teamWorktrees'
 import { inspectTeamChanges } from './teamReview'
-import { applyTeamChanges, inspectApply } from './teamApply'
+import { applyTeamChanges, inspectApply, patchFingerprint, reviewRevision, undoTeamChanges } from './teamApply'
 import { configuredCodex } from './codexCommand'
 import { discover } from './discover'
 import { Conflict } from './files'
@@ -154,6 +154,35 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if(changed)emit({type:'update'})
    return installed
  })
+ app.get<{Params:{id:string}}>('/api/plan/:id',r=>{
+   const project=store.project(id.parse(r.params.id))
+   const row=store.db.prepare('SELECT revision,data FROM projectPlans WHERE project=?').get(project.id)
+   return row ? {...JSON.parse(String(row.data)),revision:row.revision} : {revision:0,goal:'',steps:[],pins:[]}
+ })
+ app.post<{Params:{id:string}}>('/api/plan/:id',r=>{
+   const project=store.project(id.parse(r.params.id))
+   const {revision,...data}=z.strictObject({
+     revision:z.number().int().nonnegative(),goal:z.string().max(4000),
+     steps:z.array(z.strictObject({text:z.string().min(1).max(400),done:z.boolean()})).max(30),
+     pins:z.array(id).max(12)
+   }).parse(r.body)
+   const current=store.db.prepare('SELECT revision FROM projectPlans WHERE project=?').get(project.id)
+   if((current?.revision??0)!==revision) throw new Conflict('Project plan changed in another window. Copy your edits and reload.')
+   store.db.prepare('INSERT OR REPLACE INTO projectPlans VALUES(?,?,?)').run(project.id,revision+1,JSON.stringify(data))
+   return {...data,revision:revision+1}
+ })
+ app.post('/api/balancer/device',(req,reply)=>{
+   reply.header('Cache-Control','no-store')
+   return runs.balancer.authorize(z.strictObject({check:z.boolean()}).parse(req.body).check)
+ })
+ app.get('/api/balancer',(_,reply)=>{
+   reply.header('Cache-Control','no-store')
+   return runs.balancer.configured ? runs.balancer.list() : null
+ })
+ app.post('/api/balancer',r=>{
+   const {mode,preferred}=z.strictObject({mode:z.enum(['direct','auto','preferred']),preferred:z.string().nullable()}).parse(r.body)
+   return runs.balancer.select(mode,preferred)
+ })
  app.get('/api/composers',(_,reply)=>{
    reply.header('Cache-Control','no-store')
    return store.db.prepare('SELECT key,version,value FROM composers').all()
@@ -270,15 +299,20 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if(active(store.session(session.id))) throw new Error('The worker started another turn. Refresh after it finishes.')
    return {git,base,project}
  }
+ const receipts=new Map<string,{revision:string;fingerprint:string;root:string}>()
  app.get<{Params:{id:string}}>('/api/sessions/:id/changes',async r=>{
    const {git,base,project}=await workerChanges(r.params.id)
-   return {git,...await inspectApply(project.root,r.params.id,base,git)}
+   const review=await inspectApply(project.root,r.params.id,base,git)
+   const receipt=receipts.get(r.params.id)
+   const undoRevision=review.inProject && receipt?.root===project.root && receipt.revision===reviewRevision(r.params.id,base,git)
+     && await patchFingerprint(project.root,git).catch(()=>null)===receipt.fingerprint ? receipt.revision : undefined
+   return {git,...review,undoRevision}
  })
  const applying = new Set<string>()
  function checkIdle(root:string){
    if(applying.has(root)) throw new Error('Wait for the current patch to finish applying.')
  }
- post('sessions/:id/apply', z.strictObject({revision}),async (input,sessionId)=>{
+ for(const action of ['apply','undo']) post('sessions/:id/'+action, z.strictObject({revision}),async (input,sessionId)=>{
    const {git,base,project}=await workerChanges(sessionId)
    checkIdle(project.root)
    if(store.sessions().some(s=>active(s) && (s.projectId===project.id || s.location===project.root))){
@@ -286,7 +320,17 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    }
    applying.add(project.root)
    try {
+     if(action==='undo'){
+       const receipt=receipts.get(sessionId)
+       if(!receipt || receipt.root!==project.root || receipt.revision!==input.revision)throw new Conflict('Refresh the patch review.')
+       await undoTeamChanges(project.root,sessionId,base,git,input.revision,receipt.fingerprint)
+       receipts.delete(sessionId)
+       return {undone:git.files.length}
+     }
      await applyTeamChanges(project.root,sessionId,base,git,input.revision)
+     receipts.delete(sessionId)
+     const fingerprint=await patchFingerprint(project.root,git).catch(()=>null)
+     if(fingerprint)receipts.set(sessionId,{root:project.root,revision:input.revision,fingerprint})
      return {applied:git.files.length}
    } finally { applying.delete(project.root) }
  })

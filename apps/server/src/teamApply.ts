@@ -1,5 +1,7 @@
 import {execFile} from 'node:child_process'
 import {createHash} from 'node:crypto'
+import {lstat,readFile} from 'node:fs/promises'
+import {join} from 'node:path'
 import {permitsSourcePath} from '../../../packages/shared/src/sourcePath'
 import type {GitInfo} from './git'
 import {decodeUtf8, gitSafeArgs, runGitBytes, sanitizedGitEnv} from './gitEnv'
@@ -29,9 +31,9 @@ export function reviewRevision(id: string, base: string, git: GitInfo): string |
   return createHash('sha256').update(JSON.stringify([id, base, git.files, git.diff])).digest('hex')
 }
 
-function apply(root: string, diff: string, mode: 'paths' | 'check' | 'reverseCheck' | 'apply'): Promise<string> {
+function apply(root: string, diff: string, mode: 'paths' | 'check' | 'reverseCheck' | 'reverse' | 'apply'): Promise<string> {
   const options = mode === 'paths' ? ['--numstat', '-z'] : mode === 'check' ? ['--check'] :
-    mode === 'reverseCheck' ? ['--reverse', '--check'] : []
+    mode === 'reverseCheck' ? ['--reverse', '--check'] : mode==='reverse' ? ['--reverse'] : []
   const args = gitSafeArgs(['apply', '--whitespace=nowarn', ...options, '-'])
   return new Promise((resolve, reject) => {
     const child = execFile('git', args, {
@@ -117,4 +119,28 @@ export async function applyTeamChanges(root: string, id: string, base: string, g
   await apply(root, git.diff, 'check')
   if (await hasChanges(root, paths)) throw new Error(conflicts)
   await apply(root, git.diff, 'apply')
+}
+
+// Receipts are held only by the process that applied the patch. A reverse
+// check alone can succeed even after a user has edited another hunk.
+export async function patchFingerprint(root:string,git:GitInfo) {
+  const paths=git.files.map(f=>f.path)
+  await checkDestinations(root,paths)
+  const staged=await runGitBytes(root,['diff','--cached','--name-only','-z','--',...paths],4096)
+  if(!staged.ok||staged.cut||staged.out.length)throw new Error(conflicts)
+  const hash=createHash('sha256')
+  for(const path of paths){
+    const file=join(root,path)
+    const meta=await lstat(file)
+    if(!meta.isFile()||meta.size>8_000_000)throw new Error(unsupported)
+    hash.update(JSON.stringify([path,meta.mode,meta.size])).update(await readFile(file))
+  }
+  return hash.digest('hex')
+}
+
+export async function undoTeamChanges(root:string,id:string,base:string,git:GitInfo,revision:string,fingerprint:string){
+  if(reviewRevision(id,base,git)!==revision || await teamBase(root)!==base)throw new Error(changed)
+  await apply(root,git.diff,'reverseCheck')
+  if(await patchFingerprint(root,git)!==fingerprint)throw new Error(conflicts)
+  await apply(root,git.diff,'reverse')
 }
