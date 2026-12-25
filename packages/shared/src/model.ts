@@ -51,6 +51,7 @@ export interface PhaseClock {
   elapsed?: number
 }
 export interface TeamMember {
+  roadmap?: {id:string; step:number; snapshot?:{id:string;head:string}}
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */
   index: number

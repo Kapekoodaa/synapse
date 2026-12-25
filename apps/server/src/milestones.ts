@@ -137,7 +137,7 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
   const cancel = () => workers.forEach(({session}) => runner.stop(session.id))
   signal.addEventListener('abort', cancel, {once: true})
   try {
-    const commit = await teamBase(project.root)
+    const commit = team.roadmap?.snapshot?.head ?? await teamBase(project.root)
     signal.throwIfAborted()
     if (checkpoint.commit && checkpoint.commit !== commit) throw new Error('The project moved to another commit. Start a new milestone.')
     checkpoint.commit = commit

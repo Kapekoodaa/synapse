@@ -67,10 +67,12 @@ export class Runs {
     return this.beginTeam(prepareTeam(input, project, notes))
   }
 
-  startMilestone(input: MilestoneRequest): Session {
+  startMilestone(input: MilestoneRequest, roadmap?: NonNullable<Session['team']>['roadmap']): Session {
     const {projectId, prompt, context, expected} = input
     const notes = this.prepare(projectId, prompt, context, expected)
-    return this.beginTeam(prepareMilestone(input, this.store.project(projectId), notes))
+    const plan=prepareMilestone(input, this.store.project(projectId), notes)
+    if(roadmap)plan.lead.team!.roadmap=roadmap
+    return this.beginTeam(plan)
   }
 
   resumeMilestone(id: string): Session {
@@ -194,6 +196,10 @@ export class Runs {
     return session
   }
 
+  async settled(id:string){
+    await this.live.get(id)?.done
+  }
+
   stop(id: string): void {
     const run = this.live.get(id)
     if (!run || run.closed || run.stopping) return
@@ -295,6 +301,12 @@ export class Runs {
       let counted = 0
       const source = this.store.project(session.projectId)
       let project = source
+      const snapshot=session.team && !session.writable && this.store.session(session.team.leadId).team?.roadmap?.snapshot
+      if(snapshot){
+        const verified=await verifyTeamWorktree(this.store.folder, source.root,snapshot.id,snapshot.head,abort.signal)
+        if(verified.head!==snapshot.head)throw new Error('Roadmap snapshot moved.')
+        project={...source,root:verified.checkout}
+      }
       if (session.team && session.writable) {
         const {base, index} = session.team
         if (!base || index === 0 || project.remote) throw new Error('This worker has no verified worktree.')
