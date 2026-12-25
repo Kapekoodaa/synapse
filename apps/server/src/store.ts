@@ -14,6 +14,7 @@ import { redact } from './redact'
 import { active, matchesNote, providers } from '../../../packages/shared/src/model'
 import { starter, agentLayout } from './starter'
 import { normalizeChangedFiles } from './sessionPaths'
+import { dropOpenPhaseTimes } from './phaseTimes'
 
 const LEGACY_ATLAS: Record<string, Point> = {
   'atlas-0': { x: -182, y: -102 },
@@ -134,6 +135,7 @@ export class Store {
     for(const s of this.sessions()){
       if(s.status==='running'||s.status==='waiting'){
         if(s.team)delete s.team.phase
+        if(s.team?.checkpoint)dropOpenPhaseTimes(s.team.checkpoint)
         this.saveSession({...s,status:'disconnected'})
         this.append(s.id,'info','The server restarted. Check the last result before sending a follow-up.')
       }

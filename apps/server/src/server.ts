@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs'
 import {milestoneLimits} from './milestoneLimits'
 import {saveComposer} from './composerDrafts'
 import {briefRoutes} from './briefs'
@@ -215,6 +216,7 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
  app.get('/api/workspace',req=>{
    const cached=req.headers['x-synapse-notes-version']
    const workspace=store.workspace(installed,typeof cached==='string'?cached:undefined)
+   if(process.platform==='linux' && existsSync('/usr/bin/bwrap')) workspace.canRunChecks=true
    return pickDirectory?{...workspace,canPickDirectory:true}:workspace
  })
  app.post('/api/desktop/pick-directory',async req=>{

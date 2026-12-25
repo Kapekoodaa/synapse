@@ -6,7 +6,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {runCli} from '../apps/server/src/cli'
 import {Runs} from '../apps/server/src/runs'
 import {Store} from '../apps/server/src/store'
-import {plannedBriefs, reviewPrompt, reviewVerdict} from '../apps/server/src/milestonePrompts'
+import {plannedBriefs, reviewPrompt, reviewSections, reviewVerdict} from '../apps/server/src/milestonePrompts'
 import {active, type Job} from '../packages/shared/src/model'
 
 vi.mock('../apps/server/src/cli', () => ({runCli:vi.fn()}))
@@ -367,4 +367,104 @@ it('respects token limits before clarification and recovers the pending turn aft
   expect(lead.team?.verdict).toBe('approved')
   expect(jobs.slice(4).map(role)).toEqual(['Reviewer','Lead'])
   expect(jobs[4].prompt).toContain('Restate your findings')
+})
+
+it('shares the same interface with both writers and the reviewer without changing permissions',async()=>{
+  handle=async job=>{
+    if (role(job)==='Lead' && job.session.team?.phase==='planning') return 'Contract: src/tool.ts exports tool(s:string)\nBuilder: implement\nTest Builder: cover tool'
+    if (role(job)==='Test Builder') {
+      await writeFile(join(job.project.root,'tool.test.ts'),'test\n')
+      return 'Added test'
+    }
+  }
+  const lead=await finish(configured({parallelTests:true}).id)
+  expect(lead.team?.verdict).toBe('approved')
+  for (const job of jobs.filter(j=>role(j)!=='Lead')) {
+    expect(job.prompt).toContain('Shared contract: src/tool.ts exports tool(s:string)')
+    expect(job.session.writable).toBe(role(job).endsWith('Builder'))
+  }
+  expect(lead.team?.phaseTimes?.workers?.elapsed).toBeGreaterThanOrEqual(0)
+  expect(lead.team?.phaseTimes?.synthesizing?.started).toBeUndefined()
+})
+
+it('splits the original 77k failure case without losing text and refuses sensitive sections',()=>{
+  const assignment={role:'Reviewer',brief:'Check'}
+  const diff='diff --git a/a b/a\n' + '+test line\n'.repeat(4000) + 'diff --git a/b b/b\n' + '+line\n'.repeat(5560)
+  const split=(patch:string)=>reviewSections('x'.repeat(1117),[],assignment,'y'.repeat(13300),patch)
+  const parts=split(diff)!
+  expect(parts).toHaveLength(2)
+  expect(parts.every(part=>part.length<=80000)).toBe(true)
+  expect(parts.map(part=>part.split('Proposed patch:\n')[1]).join('')).toBe(diff)
+  expect(split(diff+'+password=synthetic-secret')).toBeNull()
+})
+
+const bigPatch = '+abcdefghijklmnopqrstuvwxyz\n'.repeat(3000)
+it.each(['APPROVED','UNVERIFIED','CHANGES_REQUESTED'])('only approves the entire patch after all sections, final verdict %s',async verdict=>{
+  handle=async job=>{
+    if(role(job)==='Builder'){
+      await writeFile(join(job.project.root,'label.ts'),bigPatch)
+      return 'Large patch'
+    }
+    if(role(job)==='Reviewer' && job.prompt.startsWith('Section 2')) return verdict+'\nLast section checked.'
+  }
+  const lead=await finish(start().id)
+  const reviews=jobs.filter(j=>role(j)==='Reviewer')
+  expect(reviews).toHaveLength(2)
+  expect(reviews[0].prompt).toMatch(/^Section 1 of 2/)
+  expect(reviews[1].prompt).toMatch(/^Section 2 of 2/)
+  expect(lead.team?.verdict).toBe(verdict==='APPROVED'?'approved':verdict==='UNVERIFIED'?'unverified':'changes')
+})
+
+it('resumes the second section after hitting the budget without repeating the first',async()=>{
+  handle=async job=>{
+    if (role(job)==='Builder') {
+      await writeFile(join(job.project.root,'label.ts'),bigPatch)
+      return 'Large patch'
+    }
+  }
+  const {id}=configured({tokenBudget:80})
+  expect((await finish(id)).status).toBe('error')
+  runs.resumeMilestone(id)
+  expect((await finish(id)).team?.verdict).toBe('approved')
+  expect(jobs.filter(j=>role(j)==='Reviewer').map(j=>j.prompt.slice(0,9))).toEqual(['Section 1','Section 2'])
+})
+
+it('keeps missing check prerequisites unverified without a reviewer or repair',async()=>{
+  const lead=await finish(runs.startMilestone({projectId,provider:'grok',model:'grok-4.7',prompt:'Add checks',context:[],allowEdits:true,autoRepair:true,runChecks:true}).id)
+  expect(lead.team?.verdict).toBe('unverified')
+  expect(jobs.filter(j=>role(j)==='Reviewer')).toHaveLength(0)
+  expect(jobs.filter(j=>role(j)==='Builder')).toHaveLength(1)
+})
+
+it('routes failed checks to repair even when the reviewer approved, then checks again',async()=>{
+  const checks=vi.spyOn(await import('../apps/server/src/milestoneChecks'),'milestoneChecks')
+    .mockResolvedValueOnce({status:'failed',summary:'TypeScript failed TS2307 at 3,37.'})
+    .mockResolvedValueOnce({status:'passed',summary:'TypeScript passed.'})
+  try {
+    const lead=await finish(runs.startMilestone({projectId,provider:'grok',model:'grok-4.7',prompt:'Add checks',context:[],allowEdits:true,autoRepair:true,runChecks:true}).id)
+    expect(lead.team?.verdict).toBe('approved')
+    expect(checks).toHaveBeenCalledTimes(2)
+    expect(jobs.filter(j=>role(j)==='Builder')[1].prompt).toContain('TS2307')
+    expect(jobs.filter(j=>role(j)==='Reviewer')[1].prompt).toContain('TypeScript passed')
+  } finally { checks.mockRestore() }
+})
+
+it('hands merged tests to the repair worker and rechecks the combined revision',async()=>{
+  handle=async job=>{
+    if (role(job)==='Test Builder') {
+      await writeFile(join(job.project.root,'label.test.ts'),'initial test\n')
+      return 'Tests added'
+    }
+    if (role(job)==='Reviewer' && !job.session.team?.repairs) return 'CHANGES_REQUESTED\nCorrect the fixture.'
+    if (role(job)==='Builder' && job.session.team?.repairs) {
+      expect(job.prompt).toContain('including the merged tests')
+      expect(await readFile(join(job.project.root,'label.test.ts'),'utf8')).toBe('initial test\n')
+      await writeFile(join(job.project.root,'label.test.ts'),'corrected fixture\n')
+      return 'Fixed the fixture'
+    }
+  }
+  const lead=await finish(configured({parallelTests:true}).id)
+  expect(lead.team?.verdict).toBe('approved')
+  expect(jobs.filter(j=>role(j)==='Reviewer')[1].prompt).toContain('+corrected fixture')
+  expect(jobs.filter(j=>role(j)==='Test Builder')).toHaveLength(1)
 })

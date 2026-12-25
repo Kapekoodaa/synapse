@@ -16,15 +16,34 @@ const TEAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 const TEAM_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const phases = z.enum(['preparing', 'planning', 'workers', 'reviewing', 'repairing', 'synthesizing'])
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
+const phaseClock = z.strictObject({
+  started: z.number().int().positive().optional(),
+  elapsed: z.number().int().nonnegative().optional(),
+})
+const phaseTimes = z.strictObject({
+  preparing: phaseClock.optional(),
+  planning: phaseClock.optional(),
+  workers: phaseClock.optional(),
+  reviewing: phaseClock.optional(),
+  repairing: phaseClock.optional(),
+  synthesizing: phaseClock.optional(),
+})
 const milestone = z.strictObject({
   workflow: z.literal('milestone'),
   retries: z.number().int().min(0).max(2).optional(),
   priorTokens: z.number().int().nonnegative().optional(),
   repairs: z.number().int().min(0).max(5).optional(),
   reviewRevision: digest.optional(),
+  reviewProgress: z.strictObject({part:z.number().int().min(1).max(8),total:z.number().int().min(1).max(8)}).optional(),
+  clarifications: z.number().int().nonnegative().optional(),
+  checkResult: z.strictObject({status:z.enum(['passed','failed','unavailable']),summary:z.string().max(800)}).optional(),
+  reviewPart: z.number().int().min(0).max(7).optional(),
   clarifying: z.boolean().optional(),
   verdict: z.enum(['approved','changes','unverified']).optional(),
+  phaseTimes: phaseTimes.optional(),
   checkpoint: z.strictObject({
+    phaseTimes: phaseTimes.optional(),
+    checkSummary: z.string().max(800).optional(),
     step: phases, ...milestoneLimits.shape, commit:z.string().regex(TEAM_SHA).optional(), goalHash:digest,
     references:z.array(z.strictObject({path:z.string().max(500), revision:digest})).max(50),
   }).optional(),
@@ -218,7 +237,7 @@ function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMe
   }
   if (!brief.trim() || brief.length > MAX_BRIEF || brief.includes('\0')) fail('Backup session record is invalid.')
   if ((team.base !== undefined) !== writable) fail('Backup session record is invalid.')
-  if (fields?.checkpoint || fields?.verdict) fail('Backup milestone record is invalid.')
+  if (fields?.checkpoint || fields?.verdict || fields?.phaseTimes) fail('Backup milestone record is invalid.')
   const member: TeamMember = { leadId, index: team.index, role, brief, ...fields }
   if (typeof team.base === 'string') member.base = team.base
   return member

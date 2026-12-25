@@ -1,4 +1,4 @@
-# Synapse 0.1.0-alpha.11
+# Synapse 0.1.0-alpha.12
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -10,9 +10,15 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 4. Watch the **Agent wall**. Lead plans the work. Builder edits a checkout of the latest commit while Verifier examines the starting project. Reviewer receives the proposed patch and Verifier’s checklist. Lead summarizes what happened.
 5. Open **Review** on Builder to inspect the diff. Only **Apply to project** changes the original checkout through Synapse. Review the patch yourself even after agent approval. An agent verdict does not demonstrate that tests passed.
 
-With **Test Builder** enabled, two writers work concurrently in separate checkouts while Verifier prepares a checklist. Synapse combines compatible test changes in Builder’s checkout for one review. Conflicts pause the run and preserve both copies. Grok milestone agents can search and read files. Writers can also edit and write inside their worktrees. Run the tests yourself before applying changes.
+With **Test Builder** enabled, the Lead shares one interface plan with both writers and the reviewers. Builder and Test Builder work in separate checkouts while Verifier prepares a checklist. Synapse combines compatible test changes in Builder’s checkout. During an authorized repair, Builder can correct both implementation and tests in that checkout, subject to your file restrictions. Conflicts pause the run and preserve both copies. Grok milestone agents can search and read files. Writers can also edit and write inside their worktrees. Run the tests yourself before applying changes.
 
-When the reviewer gives conflicting verdicts or omits evidence, Synapse asks once for a clearer answer on that revision. This read-only turn uses the same time and token limits. An explicit **UNVERIFIED** or another ambiguous answer leaves review to you. Only a clear request for changes can start an authorized repair.
+Open **Timeline details** to inspect recorded phase times, review sections, repairs, clarification requests and retries. The wall labels synthesis as **Finalizing**. Completion means the run ended, and the verdict tells you whether the patch was approved. Repeated phase visits accumulate time. Pauses and unfinished visits interrupted by a server crash do not add guessed time.
+
+On Linux with bubblewrap, **Parallel work and limits → Run TypeScript and changed Vitest unit tests before review** is off by default. Enable it only on a trusted local project. Checks use the project’s existing `node_modules`, a root `tsconfig.json` and changed `*.test.ts`, `*.test.tsx`, `*.test.js` or equivalent module files. They run in a separate network namespace with a read-only checkout, temporary storage and a 90-second limit per command. Synapse shares check results and diagnostic locations with the reviewer. Check failures block approval and can trigger authorized repair. Unavailable checks leave review unverified. Run browser and other project checks separately.
+
+A large eligible patch can require up to eight review sections. The same reviewer receives the sections in order. All must pass on the same revision. A changed patch invalidates the previous review. Sensitive, truncated and unsupported changes still require manual inspection.
+
+When the reviewer gives conflicting verdicts or omits evidence, Synapse asks once for a clearer answer on that revision. This read-only turn uses the same time and token limits. An explicit **UNVERIFIED** or another ambiguous answer leaves review to you. A clear request for changes can start an authorized repair.
 
 Repairs require permission. Choose up to five rounds of changes and re-review. Grok retries are off by default. Allow one or two retries per agent to continue an incomplete turn or a missing patch in the same session. Provider errors and cancellations stop the attempt.
 
@@ -56,12 +62,12 @@ Download the archive for your platform and the matching checksum from the [GitHu
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.11-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.12-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.11-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.12-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -72,8 +78,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Download the archive and checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.11-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.11-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.12-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.12-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

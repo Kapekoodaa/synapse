@@ -1,5 +1,21 @@
 # Synapse development
 
+## Alpha 12 — milestone timeline and checked reviews
+
+Parallel writers receive the same interface brief. Eligible patches that exceed
+the review message limit are divided into ordered sections. Approval requires
+all sections on the same revision. An optional Linux bubblewrap runner checks
+TypeScript and changed Vitest units before review. No fallback runs unsandboxed.
+
+The Alpha 11 timeline proposal reproduced the review-size problem. The original
+77,394-character patch round-tripped across two requests. An isolated five-agent
+Grok milestone repaired the module and browser role mismatch. Local checks and
+the reviewer caught a fixture type error and a failure incorrectly shown as a
+pause. The first run ended with changes requested because of explicit file
+ownership. A focused Grok follow-up fixed the fixture and passed both checks
+and review. The lead adjusted repair instructions, compact layout and the
+presentation of skipped phases, and tested the integrated result separately.
+
 ## Alpha 11 — reviewer clarification and team activity
 
 An ambiguous review gets one read-only follow-up on the same revision.

@@ -3,6 +3,7 @@ import {z} from 'zod'
 // The API, local runner and restored checkpoints must accept the same limits.
 export const milestoneLimits = z.object({
   autoRepair: z.boolean(),
+  runChecks: z.boolean().optional(),
   parallelTests: z.boolean().optional(),
   repairLimit: z.number().int().min(1).max(5).optional(),
   retryLimit: z.number().int().min(0).max(2).optional(),

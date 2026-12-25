@@ -42,6 +42,7 @@ export type RunFormProps = {
   notes: Note[]
   sessions?: Session[]
   originalRequest?: string
+  canRunChecks?: boolean
   installed: Record<Provider, boolean>
   initialProvider?: Provider
   initialTeam?: {workers:WorkerDraft[]; model:string}
@@ -278,6 +279,7 @@ export function RunForm({
   originalRequest,
   notes,
   installed,
+  canRunChecks,
   initialProvider,
   initialContext,
   onStart,
@@ -488,6 +490,7 @@ export function RunForm({
         model,
         provider: current,
         ...(milestone ? {allowEdits, autoRepair,
+          ...(canRunChecks && limits.runChecks && {runChecks:true}),
           ...(limits.parallelTests && {parallelTests:true}),
           ...(autoRepair && limits.repairLimit>1 && {repairLimit:limits.repairLimit}),
           ...(limits.runtimeMinutes && {runtimeMinutes:limits.runtimeMinutes}),
@@ -770,7 +773,7 @@ export function RunForm({
         <span className="run-form-hint" id={promptHelpId}><kbd>Ctrl</kbd><kbd>Enter</kbd> to run</span>
       </div>
       {customTeam && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} installed={installed} disabled={busy}/>}
-      {milestone && current && <MilestoneSetup provider={current} allowed={allowEdits} repair={autoRepair}
+      {milestone && current && <MilestoneSetup canRunChecks={canRunChecks} provider={current} allowed={allowEdits} repair={autoRepair}
         limits={limits} setLimits={setLimits} onAllow={setAllowEdits} onRepair={setAutoRepair} disabled={busy}/>}
       {teamError && <p className="run-form-error" role="alert">{teamError}</p>}
       {writable && current && <p className="compose-warning" role="status">{names[current]} can request edits in this project.</p>}
@@ -783,8 +786,8 @@ export function RunForm({
       </p>}
       {error && <p className="run-form-error" id={errorId} role="alert">{error}</p>}
       {team && current && <div className="team-submit">
-        <span>Up to {milestone ? 5 + Number(limits.parallelTests) + (autoRepair ? limits.repairLimit*2 : 0)
-          + (current==='grok' ? limits.retryLimit * (limits.parallelTests ? 5 : 4) : 0) : workers.length + 1} {customTeam && mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}</span>
+        <span>{milestone ? 'Plan for ' : 'Up to '}{milestone ? 5 + Number(limits.parallelTests) + (autoRepair ? limits.repairLimit*2 : 0)
+          + (current==='grok' ? limits.retryLimit * (limits.parallelTests ? 5 : 4) : 0) : workers.length + 1} {customTeam && mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}{milestone && ' + extra review turns if needed'}</span>
         <button type="submit" className="btn primary" disabled={!canSend}
           title={milestone ? 'Run milestone (Ctrl+Enter)' : 'Run team (Ctrl+Enter)'} aria-keyshortcuts="Control+Enter Meta+Enter">
           {busy ? <LoaderCircle size={16} aria-hidden/> : <ArrowUp size={16} strokeWidth={2.2} aria-hidden/>}

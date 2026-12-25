@@ -1233,7 +1233,7 @@ export default function App() {
                 <div className="new-thread-inner">
                   <SessionProject project={project} projects={snapshot.projects} sample={showSample}
                     onAdd={addProject} onSelect={id=>switchProject(id,true)}/>
-                  {!unavailable&&<RunForm sessions={projectSessions} key={project.id} project={project} notes={projectNotes} installed={snapshot.providers}
+                  {!unavailable&&<RunForm canRunChecks={snapshot.canRunChecks} sessions={projectSessions} key={project.id} project={project} notes={projectNotes} installed={snapshot.providers}
                     ref={newForm} initialContext={[]} onExploreSample={showWelcome?showMap:undefined}
                     onDraftStart={composing?undefined:()=>setComposingFor(project.id)}
                     onSetup={()=>setSetupOpen(true)} onChooseFile={chooseCode} onStart={showSession} onError={onError}/>}
@@ -1375,7 +1375,7 @@ export default function App() {
           ? 'Review the prompt, notes and assignments. All workers start with edits off.'
           : 'Review the last exchange · Reported files and checks are unverified. Edit the brief and choose what to share.'}</p>}
         {project && snapshot && (
-          <RunForm
+          <RunForm canRunChecks={snapshot.canRunChecks}
             sessions={projectSessions}
             originalRequest={handoffId && !runTeam && currentEvents.filter(e=>e.type==='user').length>1 ? currentEvents.find(e=>e.type==='user')?.text : undefined}
             project={project}
@@ -1470,6 +1470,7 @@ export default function App() {
           <strong>{openSession.title}</strong>
           <p>Continue from “{phaseLabel[checkpoint.step]}” with {names[openSession.provider]}. Completed assignments are kept.
             The next turns use your provider quota.</p>
+          {checkpoint.runChecks && <p>Resume also authorizes isolated TypeScript and changed Vitest checks on the Builder patch.</p>}
           {checkpoint.parallelTests && <p>Test Builder can also edit its own worktree. The combined patch stays in Builder’s checkout.</p>}
           {!!checkpoint.retryLimit && <p>Up to {checkpoint.retryLimit} Grok continuations per agent, including earlier attempts.</p>}
           {!!checkpoint.runtimeMinutes && <p>New time allowance of {checkpoint.runtimeMinutes} minutes.</p>}

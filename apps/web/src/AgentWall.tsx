@@ -7,6 +7,7 @@ import {MessageBody} from './MessageBody'
 import {StatusIcon} from './icons'
 import {teamActivity} from './teamActivity'
 import {timeline} from './timeline'
+import {WallTimeline} from './MilestoneTimeline'
 import './agentWall.css'
 
 interface Actions {
@@ -76,6 +77,7 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
       {resources}
       {onResume && <button type="button" className="btn sm" onClick={onResume}>Resume</button>}
     </header>
+    {lead.team?.workflow === 'milestone' && <WallTimeline lead={lead} members={members}/>}
     <WallGrid focus={showFocus && focusBuilder} onWidth={setGridWidth}>
       {[
         ...[lead, ...members].map(member =>

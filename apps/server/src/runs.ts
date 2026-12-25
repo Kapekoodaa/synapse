@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { runCli } from './cli'
 import { collectTeam, prepareTeam, type Plan, type Supervisor, type TeamRequest } from './teams'
 import { collectMilestone, prepareMilestone, restoreMilestone, type MilestoneRequest } from './milestones'
+import { closePhaseTimes } from './phaseTimes'
 import { teamFileNames } from './teamReview'
 import { verifyTeamWorktree } from './teamWorktrees'
 import { runCodex } from './codex'
@@ -434,7 +435,14 @@ export class Runs {
         return
       }
       current.status = disconnected ? 'disconnected' : failed ? 'error' : 'complete'
-      if (current.status === 'complete' && current.team?.phase === 'synthesizing') delete current.team.checkpoint
+      if (current.status === 'complete' && current.team?.phase === 'synthesizing') {
+        const checkpoint = current.team.checkpoint
+        if (checkpoint) {
+          closePhaseTimes(checkpoint)
+          if (checkpoint.phaseTimes) current.team.phaseTimes = checkpoint.phaseTimes
+        }
+        delete current.team.checkpoint
+      }
       this.save(current)
     } catch (error) {
       this.settleActive(session.id, abort, error)
@@ -549,7 +557,10 @@ export class Runs {
   }
 
   private save(session: Session): void {
-    if (!active(session) && session.team) delete session.team.phase
+    if (!active(session) && session.team) {
+      delete session.team.phase
+      if (session.team.checkpoint) closePhaseTimes(session.team.checkpoint)
+    }
     session.updated = Date.now()
     this.store.saveSession(session)
     this.emit({ type: 'update' })

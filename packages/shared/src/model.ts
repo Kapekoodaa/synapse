@@ -45,6 +45,11 @@ export interface Assignment {
 export type WorkerDraft = Pick<Assignment, 'role' | 'brief' | 'provider'>
 export type TeamPhase = 'preparing' | 'planning' | 'workers' | 'reviewing' | 'repairing' | 'synthesizing'
 export type ReviewVerdict = 'approved' | 'changes' | 'unverified'
+/** Closed milliseconds plus an open visit start. Missing clocks are not inferred. */
+export interface PhaseClock {
+  started?: number
+  elapsed?: number
+}
 export interface TeamMember {
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */
@@ -63,6 +68,9 @@ export interface TeamMember {
     retryLimit?: number
     repairLimit?: number
     parallelTests?: boolean
+    runChecks?: boolean
+    checkSummary?: string
+    phaseTimes?: Partial<Record<TeamPhase, PhaseClock>>
     runtimeMinutes?: number
     tokenBudget?: number
     references: Pick<Note, 'path' | 'revision'>[]
@@ -75,7 +83,12 @@ export interface TeamMember {
   priorTokens?: number
   verdict?: ReviewVerdict
   reviewRevision?: string
+  phaseTimes?: Partial<Record<TeamPhase, PhaseClock>>
   clarifying?: boolean
+  reviewPart?: number
+  reviewProgress?: {part:number; total:number}
+  clarifications?: number
+  checkResult?: {status:'passed'|'failed'|'unavailable'; summary:string}
   /** Recover setup failures before there are worker rows. Never carries edit permission. */
   pendingAssignments?: WorkerDraft[]
   /** Preserve the original note selection when a follow-up changes the lead's context. */
@@ -144,6 +157,7 @@ export interface Snapshot {
   positions: Record<string,Point>
   warnings: string[]
   providers: Record<Provider, boolean>
+  canRunChecks?: boolean
   canPickDirectory?: boolean
 }
 // A cached client may reuse its exact note list across position and session updates.
