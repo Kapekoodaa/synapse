@@ -1,5 +1,19 @@
 # Synapse development
 
+## Alpha 13 · Mission Control
+
+The roadmap coordinator schedules bounded waves of milestone teams. Independent
+teams work in parallel. Approved changes feed a detached Git checkpoint for
+the next wave. Resume renews run limits. Application checks the combined
+revision and remains manual unless the user opts in to verified application.
+
+Three live Grok teams built the editor, draft parser and progress board through
+Synapse. Review caught missing usage from prior attempts and the repaired board
+passed re-review. The browser regression uses an isolated provider fixture to
+cover drafting, keyboard editing, compact layout, checkpoint recovery, team
+navigation, accessibility, review and application. The roadmap tests exercise
+real Git repositories, restart, backup restore, budgets and failed integration.
+
 ## Alpha 12 maintenance
 
 A live Grok run paused on a credential-like test fixture. Correcting the fixture

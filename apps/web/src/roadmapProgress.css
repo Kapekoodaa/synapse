@@ -1,0 +1,305 @@
+.roadmap-progress {
+  container: roadmap-progress / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  color: var(--text);
+  font-size: var(--type-control);
+}
+.roadmap-progress-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.roadmap-progress-live {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.roadmap-progress-live strong {
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 590;
+}
+.roadmap-progress-meter {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+.roadmap-progress-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.roadmap-progress-step {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.roadmap-progress-step.running {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+.roadmap-progress-step.blocked {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.roadmap-progress-step.integrated {
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+}
+.roadmap-progress-step-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 8px;
+  align-items: start;
+  min-width: 0;
+}
+.roadmap-progress-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--control-face);
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.roadmap-progress-text {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.roadmap-progress-state {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-weight: 550;
+}
+.roadmap-progress-state.running {
+  color: var(--accent);
+}
+.roadmap-progress-state.approved,
+.roadmap-progress-state.integrated {
+  color: var(--ok);
+}
+.roadmap-progress-state.blocked {
+  color: var(--danger);
+}
+.roadmap-progress-open {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.roadmap-progress-deps {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.roadmap-progress-team {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.roadmap-progress-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+.roadmap-progress-role {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.roadmap-progress-member-state,
+.roadmap-progress-usage {
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.roadmap-progress-member-state.waiting {
+  color: #f1cf8e;
+}
+.roadmap-progress-member-state.running {
+  color: var(--accent);
+}
+.roadmap-progress-member-state.complete {
+  color: var(--ok);
+}
+.roadmap-progress-member-state.error,
+.roadmap-progress-member-state.disconnected {
+  color: var(--danger);
+}
+.roadmap-progress-usage {
+  overflow-wrap: anywhere;
+}
+.roadmap-progress-handoff {
+  margin-top: 8px;
+}
+.roadmap-progress-handoff summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 28px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  border-radius: 5px;
+}
+.roadmap-progress-handoff summary::-webkit-details-marker {
+  display: none;
+}
+.roadmap-progress-handoff summary:hover {
+  color: var(--text);
+}
+.roadmap-progress-handoff summary:focus-visible,
+.roadmap-progress-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.roadmap-progress-handoff[open] summary {
+  color: var(--text);
+}
+.roadmap-progress-handoff summary svg {
+  transition: transform 160ms ease-in-out;
+}
+.roadmap-progress-handoff[open] summary svg {
+  transform: rotate(90deg);
+}
+.roadmap-progress-report,
+.roadmap-progress-files {
+  margin: 6px 0 0;
+  color: var(--text);
+  font-size: var(--type-caption);
+  line-height: 1.55;
+}
+.roadmap-progress-report {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+}
+.roadmap-progress-files {
+  padding: 0 0 0 1.1em;
+  font-family: var(--mono);
+}
+.roadmap-progress-files li {
+  overflow-wrap: anywhere;
+}
+@container roadmap-progress (min-width: 520px) {
+  .roadmap-progress-step-head {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+  }
+  .roadmap-progress-state {
+    grid-column: 3;
+  }
+  .roadmap-progress-open {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .roadmap-progress-member {
+    flex-wrap: nowrap;
+  }
+  .roadmap-progress-usage {
+    margin-left: auto;
+    white-space: nowrap;
+  }
+}
+@container roadmap-progress (max-width: 420px) {
+  .roadmap-progress-step {
+    padding: 8px;
+  }
+  .roadmap-progress-open {
+    padding-inline: 8px;
+  }
+  .roadmap-progress-role {
+    max-width: 9.5rem;
+  }
+}
+@container roadmap-progress (min-width: 720px) {
+  .roadmap-progress-step {
+    padding: 10px 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .roadmap-progress-handoff summary svg {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .roadmap-progress-step,
+  .roadmap-progress-open {
+    border: 1px solid ButtonText;
+  }
+  .roadmap-progress-handoff summary:focus-visible,
+  .roadmap-progress-open:focus-visible {
+    outline-color: Highlight;
+  }
+  .roadmap-progress-meter {
+    accent-color: Highlight;
+  }
+}
+
+.roadmap-progress-team {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 6px;
+}
+.roadmap-progress-team .roadmap-progress-member {
+  align-content: start;
+  flex-wrap: wrap;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.roadmap-progress-team .roadmap-progress-usage,
+.roadmap-file,
+.roadmap-stream {
+  margin: 0;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+.roadmap-file {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.roadmap-stream {
+  max-height: 5.8em;
+  line-height: 1.45;
+  overflow: hidden;
+}

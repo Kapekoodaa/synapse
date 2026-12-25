@@ -38,14 +38,15 @@ export class Runs {
 
   constructor(private store: Store, private emit: (signal: Signal) => void) {}
 
-  start(projectId: string, provider: Provider, prompt: string, context: string[], writable: boolean, model: string, expected?: Reference[]): Session {
+  start(projectId: string, provider: Provider, prompt: string, context: string[], writable: boolean, model: string, expected?: Reference[],planningRoadmap=false): Session {
     const project = this.store.project(projectId)
     const notes = this.prepare(projectId, prompt, context, expected)
     const remote = provider === 'opencode' && project.remote
     const session: Session = {
       id: randomUUID(),
+      ...(planningRoadmap?{planningRoadmap:true}:{}),
       projectId,
-      title: redact(prompt).trim().split('\n')[0].slice(0, 80),
+      title: planningRoadmap ? 'Draft roadmap' : redact(prompt).trim().split('\n')[0].slice(0, 80),
       provider,
       model,
       externalId: '',

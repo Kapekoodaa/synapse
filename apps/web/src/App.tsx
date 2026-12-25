@@ -18,6 +18,7 @@ import {
   SquarePen,
   Keyboard,
   PanelsTopLeft,
+  ListTree,
   PanelRight,
   NotebookPen,
   Repeat2,
@@ -71,6 +72,7 @@ import {handoffBrief} from './sessionWorkspace'
 const NotePane = lazy(() => import('./NotePane').then(module => ({default: module.NotePane})))
 const Usage = lazy(()=>import('./Usage'))
 const SessionPane = lazy(() => import('./SessionPane').then(module => ({default: module.SessionPane})))
+const MissionControl = lazy(()=>import('./MissionControl'))
 const TeamView = lazy(() => import('./TeamView').then(module => ({default: module.TeamView})))
 const SourcePicker = lazy(() => import('./SourcePicker').then(module => ({default: module.SourcePicker})))
 const ChangeReview = lazy(() => import('./Changes').then(module => ({default: module.Changes})))
@@ -232,6 +234,7 @@ export default function App() {
   const [, updateGrid] = useState(0)
   const [wall, setWall] = useState<boolean>()
   const wallListener = useRef<WallListener | null>(null)
+  const [mission,setMission]=useState(false)
   const [resumeId, setResumeId] = useState('')
   const streams = useRef(new Map<string,string>())
   const [stream,setStream]=useState({sessionId:'',text:''})
@@ -631,6 +634,7 @@ export default function App() {
     const phrase=query.trimStart().slice(1).trim().toLowerCase()
     const actions: [string,string,()=>void,boolean?][]=[
       ['New session','Ctrl Shift J',newSession,!unavailable],
+      ['Mission Control','Roadmap',()=>setMission(true),!!project&&!project.remote&&!unavailable],
       ['Review Git changes','Changes',()=>go('changes')],
       ['Browse project files','Ctrl O',()=>browseCode(),!project?.remote],
       ['Open project map','Map',showMap],
@@ -960,6 +964,10 @@ export default function App() {
     </button>
   }
 
+  const missionButton=project&&!project.remote&&<button type="button" className="nav-item" title="Mission Control" aria-label="Mission Control"
+    aria-haspopup="dialog" disabled={unavailable} onClick={()=>{if(narrow)setSidebar(false);setMission(true)}}>
+    <ListTree size={17}/>{sidebar&&<span>Mission Control</span>}
+  </button>
   const filesButton = project && !project.remote && (
     <button type="button" className="nav-item" title="Browse project files (Ctrl+O)" aria-label="Project files"
       aria-haspopup="dialog" aria-expanded={!!source} onClick={()=>browseCode()}>
@@ -1009,7 +1017,7 @@ export default function App() {
               <nav className="nav" aria-label="Project tools">
                 {navButton(views[0])}
                 <div className="rail-caption">Project</div>
-                {filesButton}
+                {missionButton}{filesButton}
                 {views.slice(1,3).map(navButton)}
                 <div className="rail-caption">Library</div>
                 {views.slice(3).map(navButton)}
@@ -1039,7 +1047,7 @@ export default function App() {
           <button className={'nav-item'+(isNew?' active':'')} aria-current={isNew?'page':undefined} title="New session" aria-label="New session" disabled={!project||unavailable} onClick={newSession}><SquarePen size={17}/></button>
           <button title="Quick find" aria-label="Quick find" className="nav-item" onClick={()=>{setHit(0);setQuery('');setPalette(true)}}><Search size={16}/></button>
           {navButton(views[0])}
-          {filesButton}
+          {missionButton}{filesButton}
           {views.slice(1).map(navButton)}
         </nav>}
         <div className="sidebar-foot">
@@ -1191,7 +1199,7 @@ export default function App() {
                 <Suspense fallback={<div className="empty" role="status">Loading session…</div>}>
                   {wallOpen ? <TeamView key={openSession.id} lead={openSession} sessions={projectSessions}
                     connected={live} listener={wallListener} streams={streams.current} onError={onError}
-                    onResume={()=>setResumeId(openSession.id)}
+                    onResume={()=>openSession.team?.roadmap?setMission(true):setResumeId(openSession.id)}
                     onOpen={id=>id===openSession.id ? setWall(false) : openNode(id)}
                     onReview={id=>setWorkerReview({id})}
                   /> : <SessionPane key={openSession.id}
@@ -1259,6 +1267,12 @@ export default function App() {
         ))}
       </div>
 
+      {snapshot&&project&&mission&&<Modal open title="Mission Control" large onOpenChange={setMission}>
+        <Suspense fallback={<p>Loading…</p>}>
+          <MissionControl key={project.id} project={project.id} name={project.name} installed={snapshot.providers}
+            streams={streams.current} canCheck={!!snapshot.canRunChecks} sessions={projectSessions} onOpen={id=>{setMission(false);go('sessions',id);setWall(true)}}/>
+        </Suspense>
+      </Modal>}
       <Modal open={!!reviewingWorker} title={'Worktree · ' + (reviewingWorker?.team?.role ?? 'Worker')} large
         onOpenChange={open => { if (!open) setWorkerReview(null) }}>
         {project && reviewingWorker && <Changes key={reviewingWorker.id} project={project}

@@ -1,12 +1,15 @@
+import {homedir} from 'node:os'
+import type {Verification,VisualEvidence} from '../../../packages/shared/src/verification'
+import {visualProbe} from './visualProbe'
 import {spawn} from 'node:child_process'
 import {lstat} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export type CheckResult = {status:'passed'|'failed'|'unavailable'; summary:string}
-type Command = {name:string; args:string[]}
+type Command = {name:string; args:string[]; executable?:string; browser?:boolean; frames?:VisualEvidence[]}
 
-// Run fixed tools only. Never run package scripts, pass the caller's environment,
-// give tests a writable checkout or retry outside the sandbox.
+// Only explicit argument vectors, never shell strings or the caller's environment.
+// Never give tests a writable checkout or retry outside the sandbox.
 async function execute(command:Command, checkout:string, modules:string, signal:AbortSignal):Promise<CheckResult> {
   signal.throwIfAborted()
   return new Promise(resolve => {
@@ -15,13 +18,18 @@ async function execute(command:Command, checkout:string, modules:string, signal:
       '--ro-bind','/usr','/usr','--ro-bind','/lib','/lib','--ro-bind-try','/lib64','/lib64',
       '--symlink','usr/bin','/bin','--proc','/proc','--dev','/dev','--tmpfs','/tmp',
       '--ro-bind',process.execPath,'/node','--ro-bind',checkout,'/work',
-      '--ro-bind',modules,'/node_modules','--chdir','/work',
+      ...modules?['--ro-bind',modules,'/node_modules']:[],
+      ...command.browser?['--ro-bind',join(homedir(),'.cache/ms-playwright'),'/browsers',
+        '--setenv','PLAYWRIGHT_BROWSERS_PATH','/browsers','--ro-bind-try','/etc/fonts','/etc/fonts',
+        '--ro-bind-try','/etc/ld.so.cache','/etc/ld.so.cache','--tmpfs','/dev/shm']:[],
+      '--chdir','/work',
       '--setenv','HOME','/tmp','--setenv','PATH','/usr/bin','--setenv','NO_COLOR','1',
-      '/node',...command.args,
+      command.executable??'/node',...command.args,
     ], {env:{},cwd:'/',stdio:['ignore','pipe','pipe']})
+    const cap=command.frames?1800000:32768
     let output = ''
     const read = (data:Buffer) => {
-      if (output.length < 32768) output += data.toString('utf8').slice(0,32768-output.length)
+      if (output.length < cap) output += data.toString('utf8').slice(0,cap-output.length)
     }
     child.stdout.on('data',read)
     child.stderr.on('data',read)
@@ -32,8 +40,21 @@ async function execute(command:Command, checkout:string, modules:string, signal:
     child.once('close',code=>{
       clearTimeout(timer)
       signal.removeEventListener('abort',stop)
-      const success = code===0
-      const unavailable = code===null || /^bwrap:/m.test(output)
+      let success = code===0
+      if(command.frames){
+        for(const line of output.split('\n')){
+          if(!line.startsWith('SYNAPSE_FRAME ')||command.frames.length>=2)continue
+          try{
+            const {width,height,errors,overflow,violations,image}=JSON.parse(line.slice(14))
+            if(!((width===1280&&height===800)||(width===390&&height===844))||!Number.isSafeInteger(errors)||errors<0||
+              (violations!==null&&(!Number.isSafeInteger(violations)||violations<0))||typeof overflow!=='boolean'||typeof image!=='string'||image.length>800000||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(image))continue
+            command.frames.push({width,height,errors,overflow,violations,image})
+          }catch{/* malformed evidence is never accepted */}
+        }
+        success=success&&new Set(command.frames.map(f=>f.width)).size===2&&command.frames.every(f=>!f.errors&&!f.overflow&&!f.violations)
+      }
+      const missingPytest=command.name==='pytest'&&code!==0&&/No module named pytest/.test(output)
+      const unavailable = missingPytest || code===null || /^bwrap:/m.test(output)
       // Only expose diagnostic codes and line numbers. Test logs may include secrets.
       const codes = [...output.matchAll(/\((\d{1,7}),(\d{1,7})\): error (TS\d{3,6})/g)]
         .slice(0,6).map(m=>m[3]+' at '+m[1]+','+m[2])
@@ -41,7 +62,8 @@ async function execute(command:Command, checkout:string, modules:string, signal:
         ? [...output.matchAll(/\.test\.[cm]?[jt]sx?:(\d{1,7}):(\d{1,7})/g)].slice(0,4).map(m=>'at '+m[1]+','+m[2])
         : []
       const status = unavailable ? 'unavailable' : success ? 'passed' : 'failed'
-      resolve({status,summary:[command.name,status,...codes,...locations].join(' ')})
+      const evidence=command.frames?.map(f=>f.width+'px '+f.errors+' errors '+(f.violations===null?'axe unavailable':f.violations+' serious accessibility issues')+(f.overflow?' overflow':''))??[]
+      resolve({status,summary:[command.name,status,...codes,...locations,...evidence].join(' ')})
     })
   })
 }
@@ -67,4 +89,44 @@ export async function milestoneChecks(root:string, checkout:string, paths:string
     status:results.some(r=>r.status==='unavailable') ? 'unavailable' : results.some(r=>r.status==='failed') ? 'failed' : 'passed',
     summary:results.map(r=>r.summary).join('. ') + (tests.length ? '.' : '. No changed unit tests selected.'),
   }
+}
+
+export function customArgs(value:string){
+  const words=value.trim().split(/\s+/)
+  if(words.length<2||words.length>24||!['node','python3','cargo'].includes(words[0])||
+    words.some(arg=>!/^[-a-zA-Z0-9_./:=]+$/.test(arg)||arg.startsWith('/')||arg.includes('..')))return
+  const [tool,...args]=words
+  return {executable:tool==='node'?'/node':'/usr/bin/'+tool,args}
+}
+
+export async function verifySelection(root:string, checkout:string, paths:string[],signal:AbortSignal,
+  tools:Verification[]=['typescript'],custom='',frames:VisualEvidence[]=[]):Promise<CheckResult>{
+  if(!tools.length)return {status:'unavailable',summary:'Choose a verification tool.'}
+  const modules=join(root,'node_modules')
+  const installed=(await lstat(modules).catch(()=>null))?.isDirectory()
+  const results:CheckResult[]=[]
+  for(const tool of tools){
+    if(tool==='typescript'){results.push(await milestoneChecks(root,checkout,paths,signal));continue}
+    const source=paths.filter(path=>/\.[cm]?[jt]sx?$/.test(path)).map(p=>'./'+p)
+    const commands:Record<Exclude<Verification,'typescript'>,Command|undefined>={
+      eslint:source.length?{name:'ESLint',args:['/node_modules/eslint/bin/eslint.js',...source]}:undefined,
+      vite:{name:'Vite build',args:['/node_modules/vite/bin/vite.js','build','--configLoader','native','--outDir','/tmp/build']},
+      playwright:{name:'Playwright',browser:true,args:['/node_modules/@playwright/test/cli.js','test','--workers=1','--output=/tmp/tests','--reporter=line']},
+      python:{name:'pytest',executable:'/usr/bin/python3',args:['-B','-m','pytest','-q','-p','no:cacheprovider']},
+      rust:{name:'Cargo',executable:'/usr/bin/cargo',args:['test','--locked','--offline','--target-dir','/tmp/target']},
+      visual:{name:'Visual check',browser:true,frames,args:['-e',visualProbe]},
+      custom:customArgs(custom)?{name:'Custom check',...customArgs(custom)!}:undefined,
+    }
+    const command=commands[tool]
+    const needsModules=['eslint','vite','playwright','visual'].includes(tool)
+    const required=tool==='visual'?['vite/dist/node/index.js','@playwright/test/package.json']:command?.args.slice(0,1)??[]
+    const available=!needsModules||installed&&(await Promise.all(required.map(file=>
+      lstat(join(modules,file.replace(/^\/node_modules\//,''))).then(stat=>stat.isFile(),()=>false)))).every(Boolean)
+    if(!command||process.platform!=='linux'||!available){
+      results.push({status:'unavailable',summary:tool+' unavailable'})
+    }else results.push(await execute(command,checkout,installed?modules:'',signal))
+    signal.throwIfAborted()
+  }
+  return {status:results.some(r=>r.status==='failed')?'failed':results.some(r=>r.status==='unavailable')?'unavailable':'passed',
+    summary:results.map(r=>r.summary).join(' ').slice(0,800)}
 }

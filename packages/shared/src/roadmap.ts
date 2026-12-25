@@ -1,4 +1,4 @@
-import type {Provider} from './model'
+import type { Provider } from './model'
 
 export interface RoadmapStep {
   text: string
@@ -14,42 +14,45 @@ export interface RoadmapPlan {
   model: string
   capacity: number
   runChecks: boolean
+  checksToRun?: import('./verification').Verification[]
+  custom?: string
   autoApply: boolean
   repairLimit: number
   tokenBudget: number
   runtimeMinutes: number
 }
-export interface Roadmap extends Omit<RoadmapPlan,'steps'> {
+export interface Roadmap extends Omit<RoadmapPlan, 'steps'> {
   id: string
   projectId: string
   base: string
   created: number
   updated: number
-  status: 'running'|'paused'|'ready'|'applied'|'cancelled'
+  status: 'running' | 'paused' | 'ready' | 'applied' | 'cancelled'
   message: string
   steps: (RoadmapStep & {
-    state:'pending'|'running'|'approved'|'blocked'|'integrated'
-    leadId?:string
-    report?:string
-    files?:string[]
-    previous?:string[]
+    state: 'pending' | 'running' | 'approved' | 'blocked' | 'integrated'
+    leadId?: string
+    report?: string
+    files?: string[]
+    previous?: string[]
   })[]
   /** Only the server creates and advances these detached snapshots. */
-  snapshot?: {id:string;head:string;location:string}
-  checks?:string
-  tokens:number
-  elapsed:number
-  revision:number
+  snapshot?: { id: string; head: string; location: string }
+  checks?: string
+  visualReady?: boolean
+  tokens: number
+  elapsed: number
+  revision: number
 }
 
-export function readySteps(steps:Roadmap['steps'], capacity:number) {
-  const ready:number[]=[]
-  for(const [index,step] of steps.entries()){
-    if(step.state!=='pending'||!step.after.every(n=>steps[n-1]?.state==='integrated'))continue
+export function readySteps(steps: Roadmap['steps'], capacity: number) {
+  const ready: number[] = []
+  for (const [index, step] of steps.entries()) {
+    if (step.state !== 'pending' || !step.after.every((n) => steps[n - 1]?.state === 'integrated')) continue
     // Peak simultaneous provider turns in one team (lead and reviewer run separately).
-    const cost=step.tests?3:2
-    if(cost>capacity)continue
-    capacity-=cost
+    const cost = step.tests ? 3 : 2
+    if (cost > capacity) continue
+    capacity -= cost
     ready.push(index)
   }
   return ready

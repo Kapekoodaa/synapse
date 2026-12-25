@@ -1,6 +1,6 @@
 import {redact} from './redact'
 import {openPhaseTime} from './phaseTimes'
-import {milestoneChecks} from './milestoneChecks'
+import {milestoneChecks,verifySelection} from './milestoneChecks'
 import {milestoneLimits, type MilestoneLimits} from './milestoneLimits'
 import {createHash} from 'node:crypto'
 import {references} from '../../../packages/shared/src/context'
@@ -235,7 +235,9 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
         break
       }
       const checks = checkpoint.runChecks
-        ? await milestoneChecks(project.root, builder.session.location, current.git.files.map(file=>file.path), signal)
+        ? team.roadmap?.checksToRun
+          ? await verifySelection(project.root,builder.session.location,current.git.files.map(file=>file.path),signal,team.roadmap.checksToRun,team.roadmap.custom)
+          : await milestoneChecks(project.root, builder.session.location, current.git.files.map(file=>file.path), signal)
         : undefined
       if (checks) {
         if ((await patch(plan,runner)).revision !== revision) return pause('Builder patch changed during checks. Resume to check the new version.')

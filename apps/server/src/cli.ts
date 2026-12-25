@@ -172,7 +172,7 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
 }
 
 function grokArgs(job: Job): string[] {
-  const milestone = job.session.team?.workflow === 'milestone'
+  const milestone = job.session.planningRoadmap || job.session.team?.workflow === 'milestone'
   const mode = job.session.writable ? 'default' : milestone ? 'dontAsk' : 'plan'
   const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', mode]
   if (milestone) {

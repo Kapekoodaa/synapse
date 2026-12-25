@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { Project, Provider, Session, Status, TeamMember } from '../../../packages/shared/src/model'
+import {tools} from '../../../packages/shared/src/verification'
 import { assignmentIssue, MAX_BRIEF, MAX_ROLE, MAX_WORKERS } from '../../../packages/shared/src/team'
 import { portableChangedPath } from './sessionPaths'
 import type { Store } from './store'
@@ -30,6 +31,12 @@ const phaseTimes = z.strictObject({
 })
 const milestone = z.strictObject({
   workflow: z.literal('milestone'),
+  roadmap: z.strictObject({
+    id:z.uuid(),step:z.number().int().min(1).max(24),
+    checksToRun:z.array(z.enum(Object.keys(tools) as [keyof typeof tools,...(keyof typeof tools)[]])).max(8).optional(),
+    custom:z.string().max(300).optional(),
+    snapshot:z.strictObject({id:z.uuid(),head:z.string().regex(TEAM_SHA)}).optional(),
+  }).optional(),
   retries: z.number().int().min(0).max(2).optional(),
   priorTokens: z.number().int().nonnegative().optional(),
   repairs: z.number().int().min(0).max(5).optional(),
@@ -383,6 +390,9 @@ export function restoreProfile(backup: string, target: string): void {
         }
         db.prepare('UPDATE projects SET data=? WHERE id=?').run(JSON.stringify({ ...project, root: liveRoot, vault: liveVault }), project.id)
       }
+      // A portable backup does not include detached Git worktrees. Keep team
+      // transcripts, but never import executable plans or old Apply permissions.
+      db.exec('DROP TABLE IF EXISTS roadmaps; DROP TABLE IF EXISTS roadmapEvidence')
       for (const row of db.prepare('SELECT data FROM sessions').all()) {
         const raw = rec(JSON.parse(rowText(row)) as unknown)
         const session = parseSession(rowText(row))

@@ -1,0 +1,199 @@
+.dialog.large:has(.mission) {
+  width: min(894px, 95vw);
+  padding: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: 100px;
+}
+.dialog:has(.mission) .dialog-head {
+  margin: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.mission {
+  padding: 18px 22px 0;
+  min-width: 0;
+  font-size: var(--type-control);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.mission-plan,
+.mission-run {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mission-eyebrow,
+.mission-actions,
+.mission-metrics,
+.mission-permission {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.mission-eyebrow {
+  color: var(--muted);
+  font-size: var(--type-caption);
+  margin-bottom: 14px;
+}
+.mission-eyebrow svg {
+  color: var(--accent);
+}
+.mission-goal {
+  display: grid;
+  gap: 9px;
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.3px;
+}
+.mission textarea,
+.mission select,
+.mission input:not([type='checkbox']) {
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--type-control);
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--text);
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  padding: 7px 10px;
+}
+.mission textarea {
+  width: 100%;
+  line-height: 1.55;
+  resize: vertical;
+}
+.mission select {
+  height: 34px;
+}
+.mission-plan > p {
+  font-size: var(--type-caption);
+  margin: -7px 0 0;
+}
+.mission-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 10px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+.mission-limits label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+.mission-permission {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+.mission-permission input {
+  flex: none;
+  accent-color: var(--accent);
+}
+.mission-footer,
+.mission-confirm {
+  position: sticky;
+  bottom: 0;
+  background: #1b1c1e;
+  z-index: 2;
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding: 13px 0;
+}
+.mission-confirm {
+  max-height: 40dvh;
+  overflow: auto;
+}
+.mission-confirm p {
+  margin: 0 0 10px;
+}
+.mission-metrics {
+  font-size: var(--type-caption);
+  color: var(--muted);
+  gap: 8px 18px;
+  font-variant-numeric: tabular-nums;
+}
+.mission-run h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 540;
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow: auto;
+}
+.mission-message {
+  background: var(--control-face);
+  padding: 10px 12px;
+  border-radius: 6px;
+  border-left: 2px solid var(--accent);
+}
+.mission-preview {
+  min-width: 0;
+  max-height: 42dvh;
+  overflow: auto;
+}
+.mission details > summary {
+  cursor: pointer;
+}
+.mission .error {
+  margin-top: 10px;
+}
+@media (max-width: 540px) {
+  .mission {
+    padding: 12px 12px 0;
+  }
+  .mission-goal {
+    font-size: 16px;
+  }
+  .mission-footer > .muted {
+    width: 100%;
+  }
+  .mission-limits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.mission-checks {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 8px;
+  padding: 12px;
+}
+.mission-checks small {
+  grid-column: 1/-1;
+  color: var(--muted);
+}
+.mission-checks input[type='text'] {
+  width: 100%;
+}
+.mission-evidence section > div {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+}
+.mission-evidence figure {
+  margin: 0;
+  min-width: 0;
+}
+.mission-evidence img {
+  width: 100%;
+  border-radius: 6px;
+  max-height: 55vh;
+  object-fit: contain;
+}
+.mission-evidence figcaption {
+  color: var(--muted);
+  font-size: var(--type-caption);
+}

@@ -50,8 +50,8 @@ export function TeamView({lead, sessions, listener, streams, connected, onOpen, 
   }
   return <AgentWall lead={lead} members={members} events={events}
     streams={Object.fromEntries(team.map(s=>[s.id,streams.get(s.id)??'']))}
-    resources={<TeamResources sessions={team}/>}
+    resources={<><TeamResources sessions={team}/>{lead.team?.roadmap&&<button type="button" className="btn sm" onClick={onResume}>Mission Control</button>}</>}
     onOpen={onOpen} onReview={onReview} onStop={id=>act(id+'/stop',{})}
-    onResume={!active(lead) && lead.team?.checkpoint ? onResume : undefined}
+    onResume={!lead.team?.roadmap && !active(lead) && lead.team?.checkpoint ? onResume : undefined}
     onApprove={(id,entryId,allow)=>act(id+'/approve',{entryId,allow})}/>
 }

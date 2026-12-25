@@ -47,13 +47,17 @@ createInterface({input:process.stdin}).on('line',line=>{
   }else if(m.method==='turn/start'){
     const text=(((m.params||{}).input||[])[0]||{}).text||''
     send({id:m.id||3,result:{turn:{id:'turn-1'}}})
+    if(text.includes('read-only roadmap planner')){
+      finish(JSON.stringify([{text:'Add a feature flag',after:[],tests:false,checkpoint:true},{text:'Add second flag',after:[1],tests:false,checkpoint:false}]))
+      return
+    }
     if(text.includes('read-only lead of a local development milestone')){
       finish('Builder: Add a flag\\nVerifier: Inspect defaults\\nReviewer: Verify the flag')
       return
     }
     if(text.includes('team worker with role Builder')){
       if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
-      writeFileSync(join(process.cwd(),'flag.ts'),'export const flag = true\\n')
+      writeFileSync(join(process.cwd(),text.includes('Add second flag')?'second.ts':'flag.ts'),'export const flag = true\\n')
       holdUntil('MILESTONE-HOLD', text, 'Flag implemented')
       return
     }
@@ -490,5 +494,53 @@ test('preserves timeline progress across reload and resume, then keeps Completed
   await expect(timeline(page)).toContainText('Reviewing')
   await expectChatsPrimary(page)
   await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('Mission Control drafts, edits, checkpoints, resumes and applies a two-step roadmap',async({page})=>{
+  test.setTimeout(90000)
+  await initMilestoneRepo()
+  const errors=await openWorkspace(page)
+  const open=()=>page.getByRole('button',{name:'Mission Control',exact:true}).click()
+  await open()
+  const dialog=page.getByRole('dialog',{name:'Mission Control'})
+  const audit=async()=>{
+    const result=await new AxeBuilder({page}).include('.mission').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()
+    expect(result.violations.map(v=>[v.id,v.nodes.map(n=>n.target)])).toEqual([])
+  }
+  await dialog.getByLabel('What should the team build?').fill('Implement feature flags and verify both defaults.')
+  await dialog.getByRole('button',{name:'Draft with agent'}).click()
+  await expect(dialog.getByLabel('Step 2',{exact:true})).toHaveValue('Add second flag',{timeout:15000})
+  await dialog.getByRole('button',{name:'Add step'}).click()
+  await dialog.getByLabel('Step 3 after step 2').press('Space')
+  await dialog.getByRole('button',{name:'Remove step 3'}).click()
+  await expect(dialog.getByLabel('Step 2 after step 1')).toBeChecked()
+  await audit()
+  if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'editor.png')})
+  await page.setViewportSize({width:390,height:844})
+  await expect.poll(()=>dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+  if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'compact.png')})
+  await dialog.getByRole('button',{name:'Start roadmap'}).click()
+  await dialog.getByRole('button',{name:'Confirm start'}).click()
+  await expect(dialog).toContainText('Approval checkpoint reached',{timeout:30000})
+  await expect(dialog).toContainText('1 of 2 integrated')
+  await page.setViewportSize({width:1440,height:900})
+  await page.reload()
+  await open()
+  await dialog.getByRole('button',{name:'Resume roadmap'}).click()
+  await dialog.getByRole('button',{name:'Confirm resume'}).click()
+  await expect(dialog).toContainText('2 of 2 integrated',{timeout:30000})
+  await expect(dialog).toContainText('Combined patch ready')
+  await audit()
+  await dialog.getByRole('button',{name:'Open step 1'}).click()
+  await page.locator('.agent-wall').getByRole('button',{name:'Mission Control'}).click()
+  await expect(dialog).toContainText('Combined patch ready')
+  if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'progress.png')})
+  await expect(readFile(join(projectRoot,'flag.ts'))).rejects.toMatchObject({code:'ENOENT'})
+  await dialog.getByRole('button',{name:'Review combined patch'}).click()
+  await dialog.getByRole('button',{name:'Apply to project'}).click()
+  await dialog.getByRole('button',{name:'Confirm apply'}).click()
+  await expect(dialog).toContainText('Combined patch applied')
+  for(const name of ['flag.ts','second.ts'])expect(await readFile(join(projectRoot,name),'utf8')).toContain('export const flag')
   expect(errors).toEqual([])
 })

@@ -51,7 +51,7 @@ export interface PhaseClock {
   elapsed?: number
 }
 export interface TeamMember {
-  roadmap?: {id:string; step:number; snapshot?:{id:string;head:string}}
+  roadmap?: {id:string; step:number; checksToRun?:import('./verification').Verification[];custom?:string; snapshot?:{id:string;head:string}}
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */
   index: number
@@ -104,6 +104,7 @@ export interface Usage {
   scope: 'turn' | 'thread'
 }
 export interface Session {
+  planningRoadmap?:boolean
   team?: TeamMember
   usage?: Usage
   id: string
