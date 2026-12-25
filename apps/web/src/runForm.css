@@ -272,3 +272,34 @@
 .recall-card summary { cursor:pointer; color:var(--accent); font-weight:550 }
 .recall-card[open] summary, .recall-card > div + div { margin-block: 6px 12px }
 .recall-card pre, .recall-card textarea { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:150px; width:100%; margin:8px 0; color:var(--text); background:var(--control-face); border:1px solid var(--compose-edge); padding:9px; border-radius:8px }
+
+.milestone-setup {
+  display:grid;
+  min-inline-size:0;
+  gap:9px;
+  padding:15px 16px;
+  margin:12px 0;
+  font-size:13px;
+  line-height:1.5;
+  border:1px solid var(--line);
+  border-radius:12px;
+}
+.milestone-flow,.milestone-flow span,.milestone-setup label { display:flex; align-items:center; gap:8px }
+.milestone-flow { flex-wrap:wrap; gap:6px 12px; font-weight:550 }
+.milestone-flow span svg { color:var(--accent) }
+.milestone-flow>svg,.milestone-setup p,.milestone-setup small { color:var(--muted) }
+.milestone-setup p { margin:0 0 3px }
+.milestone-setup small { font-size:12px; padding-left:23px; margin-top:-7px }
+.milestone-setup label { cursor:pointer; align-items:baseline }
+.milestone-setup input[type=checkbox] { width:15px; height:15px; margin:0; flex:none; accent-color:var(--accent); align-self:flex-start; margin-top:2px }
+.composer-foot:has(.milestone-option) .location-option { min-width:0; flex-shrink:1 }
+@container (max-width:570px) {
+  .composer-foot:has(.milestone-option) .run-form-hint { display:none }
+  .composer-foot:has(.milestone-option) .compose-option.location-option { max-width:calc(100% - 260px) }
+  .composer-foot:has(.milestone-option) .location-option :is(.compose-branch,svg:nth-of-type(2)) { display:none }
+}
+@container (max-width:390px) {
+  .composer-foot:has(.milestone-option) .location-option span,.composer-foot:has(.milestone-option) .preview-option span { display:none }
+  .composer-foot:has(.milestone-option) .compose-option.location-option { max-width:35px; flex:none }
+}
+.new-thread:has(.milestone-setup) { padding-top:clamp(18px, 10dvh - 25px, 90px); padding-bottom:0 }

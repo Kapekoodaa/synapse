@@ -20,21 +20,36 @@ const accounts = z.object({
 type Account = z.infer<typeof accounts>['accounts'][number]
 const lease = z.object({ sessionId: z.string().regex(/^[\w-]+$/), apiKey: z.string().min(1) })
 export type Route = { base: string; key: string }
-const remaining = (row: Account) =>
-  Math.min(row.primaryRemainingPercent ?? 100, row.secondaryRemainingPercent ?? 100)
+const known = (row: Account) =>
+  [row.primaryRemainingPercent, row.secondaryRemainingPercent].filter(
+    (value): value is number => value != null,
+  )
+const remaining = (row: Account) => {
+  const values = known(row)
+  return values.length ? Math.min(...values) : null
+}
+const measured = (row: Account) =>
+  row.primaryRemainingPercent != null && row.secondaryRemainingPercent != null
+const rank = (row: Account) => {
+  const left = remaining(row)
+  if (left == null) return 0
+  if (left <= 5) return 1
+  return measured(row) ? 3 : 2
+}
+const healthier = (a: Account, b: Account) =>
+  rank(a) - rank(b) ||
+  (remaining(a) ?? -1) - (remaining(b) ?? -1) ||
+  Number(measured(a)) - Number(measured(b))
 
 export function chooseAccount(rows: Account[], preferred: string | null) {
-  const ready = rows.filter(
-    (row) => ['active', 'ready', 'in_use'].includes(row.status.toLowerCase()) && remaining(row) > 0,
-  )
+  const ready = rows.filter((row) => {
+    const left = remaining(row)
+    return ['active', 'ready', 'in_use'].includes(row.status.toLowerCase()) && (left == null || left > 0)
+  })
   const pinned = ready.find((row) => row.accountId === preferred)
-  const best = ready.sort(
-    (a, b) =>
-      Number(b.primaryRemainingPercent != null) - Number(a.primaryRemainingPercent != null) ||
-      remaining(b) - remaining(a),
-  )[0]
+  const best = ready.sort((a, b) => healthier(b, a))[0]
   if (!best) throw new Error('No eligible Codex LB account. Check quotas in Settings.')
-  return pinned && (remaining(pinned) > 5 || remaining(best) <= remaining(pinned)) ? pinned : best
+  return pinned && ((remaining(pinned) ?? 0) > 5 || healthier(best, pinned) <= 0) ? pinned : best
 }
 
 // Only the desktop operator can configure the server. Never accept a URL or
@@ -46,6 +61,9 @@ export class Balancer {
   private device = ''
   private access = ''
   private readonly host = 'https://codex.4ivg.xyz'
+  get routing() {
+    return this.mode
+  }
   get configured() {
     return !!(this.file || this.access)
   }

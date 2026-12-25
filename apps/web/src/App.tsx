@@ -1,5 +1,7 @@
 import {flushComposers} from './composerDrafts'
 import {PoolSettings} from './WorkspaceTools'
+import type {WallListener} from './TeamView'
+import {phaseLabel} from '../../../packages/shared/src/team'
 import {lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -16,6 +18,7 @@ import {
   ChevronsUpDown,
   SquarePen,
   Keyboard,
+  PanelsTopLeft,
   PanelRight,
   NotebookPen,
   Repeat2,
@@ -68,6 +71,7 @@ import {handoffBrief} from './sessionWorkspace'
 
 const NotePane = lazy(() => import('./NotePane').then(module => ({default: module.NotePane})))
 const SessionPane = lazy(() => import('./SessionPane').then(module => ({default: module.SessionPane})))
+const TeamView = lazy(() => import('./TeamView').then(module => ({default: module.TeamView})))
 const SourcePicker = lazy(() => import('./SourcePicker').then(module => ({default: module.SourcePicker})))
 const ChangeReview = lazy(() => import('./Changes').then(module => ({default: module.Changes})))
 
@@ -226,6 +230,9 @@ export default function App() {
   const [live, setLive] = useState(false)
   const [events, setEvents] = useState<Entry[]>([])
   const [, updateGrid] = useState(0)
+  const [wall, setWall] = useState<boolean>()
+  const wallListener = useRef<WallListener | null>(null)
+  const [resumeId, setResumeId] = useState('')
   const streams = useRef(new Map<string,string>())
   const [stream,setStream]=useState({sessionId:'',text:''})
   const pendingLayout=useRef(0)
@@ -370,11 +377,13 @@ export default function App() {
   const composing = atSessions && composingFor===project.id
   const isNew = composing || (atSessions && !projectSessions.length && !unavailable)
   const isThread = view==='sessions' && !!openSession
+  const wallOpen = isThread && openSession.team?.index === 0 && (wall ?? openSession.team.workflow === 'milestone')
+  const checkpoint = resumeId && resumeId===openSession?.id && !active(openSession) ? openSession.team?.checkpoint : undefined
   const isLibrary = view==='notes' || view==='tasks' || view==='memory'
   const newKind = view==='tasks' ? 'task' : view==='memory' ? 'memory' : 'note'
   const currentEvents = useMemo(() => events.filter(entry => entry.sessionId === openId), [events, openId])
   const canHandoff = isThread && loadedEvents === openSession.id && !active(openSession)
-  const hasPanel = isThread && !compact && (sessionPanel || !!review)
+  const hasPanel = isThread && !wallOpen && !compact && (sessionPanel || !!review)
   const sessionTitle = isNew?'New session':openSession?.title
   useEffect(()=>{
     if (openSession)lastSession.current.set(openSession.projectId,openSession.id)
@@ -415,8 +424,8 @@ export default function App() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
       const url = `${proto}//${location.host}/api/live`
       socket = token ? new WebSocket(url, token) : new WebSocket(url)
-      const bumpGrid = () => {
-        if (viewRef.current==='sessions' && !openRef.current && !gridFrame) {
+      const bumpGrid = (id:string) => {
+        if (viewRef.current==='sessions' && (!openRef.current || wallListener.current?.ids.has(id)) && !gridFrame) {
           gridFrame = window.requestAnimationFrame(() => {
             gridFrame = 0
             updateGrid(n => n + 1)
@@ -458,10 +467,11 @@ export default function App() {
           streamGen.current.set(signal.sessionId, streamClock.current)
           if (signal.text) streams.current.set(signal.sessionId,signal.text)
           else streams.current.delete(signal.sessionId)
-          bumpGrid()
+          bumpGrid(signal.sessionId)
           if (openRef.current===signal.sessionId && viewRef.current==='sessions')setStream({sessionId:signal.sessionId,text:signal.text})
           return
         }
+        wallListener.current?.append(signal.entry)
         if (signal.entry.sessionId === openRef.current) {
           setEvents(cur => cur.some(e => e.id === signal.entry.id) ? cur : [...cur, signal.entry])
         }
@@ -661,6 +671,8 @@ export default function App() {
       setHistory(h=>({back:[...h.back.slice(-59),previous],forward:[]}))
     }
     setReview(null)
+    if(changing)setWall(undefined)
+    setResumeId('')
     if(id)setSelected(id)
     setFocusPath(options.path)
     setComposingFor(composeFor)
@@ -1070,9 +1082,16 @@ export default function App() {
           {view === 'universe' && !inspector && (
             <button className="btn ghost sm show-inspector" onClick={() => setInspector(true)}>Inspector</button>
           )}
+          {isThread&&openSession.team&&<button className="btn ghost sm toggle-wall" type="button" aria-label="Agent wall"
+            aria-pressed={wallOpen} title={wallOpen?'Show lead conversation':'Show all agents together'}
+            onClick={()=>{
+              if(openSession.team!.index)go('sessions',openSession.team!.leadId)
+              setReview(null)
+              setWall(!wallOpen)
+            }}><PanelsTopLeft size={16}/><span>Agent wall</span></button>}
           {isThread&&openSession&&<button className="icon thread-manage" onClick={()=>setManageId(openSession.id)} aria-label="Manage session" title="Manage session"><Settings size={16}/></button>}
           {isThread&&compact&&<button className="icon" disabled={!canHandoff} onClick={handoff} aria-label="Hand off to another agent" title="Hand off to another agent"><Repeat2 size={16}/></button>}
-          {isThread&&!compact&&<button type="button" className="icon" aria-label="Workspace panel" aria-pressed={hasPanel} title="Toggle workspace panel" onClick={()=>{setReview(null);setSessionPanel(!hasPanel)}}><PanelRight size={16}/></button>}
+          {isThread&&!compact&&!wallOpen&&<button type="button" className="icon" aria-label="Workspace panel" aria-pressed={hasPanel} title="Toggle workspace panel" onClick={()=>{setReview(null);setSessionPanel(!hasPanel)}}><PanelRight size={16}/></button>}
           {(!isLibrary||openNote)&&<button className="icon new-note-quick" title={newLabel(newKind)} aria-label={newLabel(newKind)} disabled={!project || unavailable}
             onClick={() => startNote()}><NotebookPen size={17}/></button>}
           {isNew ?
@@ -1170,7 +1189,12 @@ export default function App() {
             openSession ? (
               <div className="thread-layout">
                 <Suspense fallback={<div className="empty" role="status">Loading session…</div>}>
-                  <SessionPane key={openSession.id}
+                  {wallOpen ? <TeamView key={openSession.id} lead={openSession} sessions={projectSessions}
+                    connected={live} listener={wallListener} streams={streams.current} onError={onError}
+                    onResume={()=>setResumeId(openSession.id)}
+                    onOpen={id=>id===openSession.id ? setWall(false) : openNode(id)}
+                    onReview={id=>setWorkerReview({id})}
+                  /> : <SessionPane key={openSession.id}
                     session={openSession}
                     sessions={projectSessions}
                     onReuseTeam={canHandoff && openSession.team?.index === 0 && !project.remote ? reuseTeam : undefined}
@@ -1183,7 +1207,7 @@ export default function App() {
                     onError={onError}
                     onMemory={saveMemory}
                     onOpen={openNode}
-                  />
+                  />}
                 </Suspense>
                 {hasPanel && (review?
                   <aside className="thread-review" aria-label="Review alongside conversation">
@@ -1441,6 +1465,22 @@ export default function App() {
         </div>
       </Modal>
 
+      {checkpoint && openSession && <Modal open title="Resume milestone" onOpenChange={open=>{if(!open)setResumeId('')}}>
+        <div className="resume-milestone">
+          <strong>{openSession.title}</strong>
+          <p>Continue from “{phaseLabel[checkpoint.step]}” with {names[openSession.provider]}. Completed assignments are kept.
+            The next turns use your provider quota.</p>
+          <p>Builder can continue in its separate worktree. {checkpoint.autoRepair
+            ? 'The original one-repair limit still applies.' : 'Automatic repairs are off.'} You still decide what to apply.</p>
+          <div className="row">
+            <button type="button" className="btn" onClick={()=>setResumeId('')}>Cancel</button>
+            <button type="button" className="btn primary" onClick={()=>{
+              setResumeId('')
+              void api('milestones/'+openSession.id+'/resume',{confirm:true}).then(()=>refresh()).catch(error=>onError(failMessage(error)))
+            }}>Resume milestone</button>
+          </div>
+        </div>
+      </Modal>}
       <Modal open={setupOpen} title="Set up agents" onOpenChange={setSetupOpen}>
         {snapshot && <AgentSetup installed={snapshot.providers} onClose={()=>setSetupOpen(false)}
           onDetected={providers=>setSnapshot(current=>current && {...current,providers})}/>}

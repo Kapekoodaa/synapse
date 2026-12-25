@@ -332,7 +332,8 @@ export class Store {
     const id=Number(this.db.prepare('INSERT INTO events(sessionId,time,type,text) VALUES(?,?,?,?)').run(sessionId,time,type,saved).lastInsertRowid)
     return {id,time,sessionId,type,text:saved}
   }
-  events(id:string):Entry[]{
+  events(id:string,recent=false):Entry[]{
+    if(recent)return (this.db.prepare('SELECT * FROM events WHERE sessionId=? ORDER BY id DESC LIMIT 100').all(id) as unknown as Entry[]).reverse()
     return this.db.prepare('SELECT * FROM events WHERE sessionId=? ORDER BY id').all(id) as unknown as Entry[]
   }
   private storedPositions(): Record<string, Point> {

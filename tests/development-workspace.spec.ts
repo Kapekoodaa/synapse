@@ -564,6 +564,8 @@ test('composer menus return focus on close and continue tab order across the por
   await expect(team).toBeFocused()
   await expect(team).toHaveAttribute('aria-pressed','false')
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('button',{name:'Milestone',exact:true})).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(preview).toBeFocused()
   await page.keyboard.press('Enter')
   await page.getByRole('button',{name:'Close preview'}).click()

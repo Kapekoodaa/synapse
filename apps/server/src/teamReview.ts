@@ -47,7 +47,10 @@ function parseNameStatus(raw: string): GitFile[] {
 }
 
 function binaryDiff(diff: string): boolean {
-  return diff.includes("\nBinary files ") || diff.startsWith("Binary files ") || diff.includes("GIT binary patch");
+  for (const raw of diff.split(/\r?\n/)) {
+    if (raw === "GIT binary patch" || raw.startsWith("Binary files ")) return true;
+  }
+  return false;
 }
 
 function needsQuote(path: string): boolean {
