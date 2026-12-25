@@ -460,8 +460,20 @@ export class Roadmaps {
     if (!result.ok) throw new Error('Could not save an isolated roadmap snapshot.')
     const snapshot = await verifyTeamWorktree(this.store.folder, root, id, base, signal)
     const saved = await inspectTeamChanges(snapshot)
-    const sections = (diff: string) => JSON.stringify(diff.split(/^diff --git /m).sort())
-    if (sections(saved.diff) !== sections(combined.diff))
+    // New files are previewed from working-tree bytes. Git may store them
+    // with LF endings and a different blob ID. Keep paths, modes, hunk
+    // headers, content and all tracked edits in the comparison.
+    const sections = (diff: string) =>
+      JSON.stringify(
+        diff
+          .split(/^diff --git /m)
+          .map((part) => {
+            if (!/^[^\n]+\nnew file mode 100644\n/.test(part)) return part
+            return part.replace(/^index 0+\.\.[0-9a-f]+$/m, 'index').replace(/\r\n/g, '\n')
+          })
+          .sort(),
+      )
+    if (!reviewRevision(id, base, saved) || sections(saved.diff) !== sections(combined.diff))
       throw new Error('Git changed the combined patch while saving. Inspect the worktrees.')
     if (map.runChecks) {
       const files = map.steps.flatMap((s) => s.files ?? [])

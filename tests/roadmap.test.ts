@@ -52,6 +52,7 @@ beforeEach(async () => {
       { cwd: root },
     )
   git('init', '-q')
+  git('config', 'core.autocrlf', 'false')
   await writeFile(join(root, 'readme.txt'), 'base\n')
   git('add', '.')
   git('commit', '-qm', 'Initial')
@@ -74,7 +75,7 @@ beforeEach(async () => {
       if (role === 'Builder') {
         if (index === 3) {
           for (const n of [1, 2])
-            expect(await readFile(join(job.project.root, n + '.ts'), 'utf8')).toBe('done\n')
+            expect(await readFile(join(job.project.root, n + '.ts'), 'utf8')).toMatch(/^done\r?\n$/)
         }
         await writeFile(join(job.project.root, index + '.ts'), 'done\n')
       }
@@ -93,45 +94,54 @@ it('enforces explicit opt-in, acyclic dependencies and a peak provider turn limi
   expect(readySteps(steps, 3)).toEqual([0])
   expect(readySteps(steps, 12)).toEqual([0, 1])
 })
-it('integrates parallel steps, persists a gate across restart and applies only the final reviewed revision', async () => {
-  await maps.command(project, {
-    action: 'start',
-    confirm: true,
-    plan: { ...plan, steps: plan.steps.map((s, i) => ({ ...s, checkpoint: i === 1 })) },
-  })
-  const gate = await finish()
-  expect(gate.message).toMatch(/Approval checkpoint/)
-  expect(gate.steps.map((s) => s.state)).toEqual(['integrated', 'integrated', 'pending'])
-  await close()
-  open()
-  await command('resume', gate)
-  const ready = await finish()
-  expect(ready.status, ready.message).toBe('ready')
-  expect(ready.tokens).toBeGreaterThan(0)
-  expect(vi.mocked(runCli).mock.calls.filter(([j]) => j.session.team?.role === 'Builder')).toHaveLength(3)
-  await expect(readFile(join(root, '1.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
-  const copy = join(home, 'restored')
-  restoreProfile(backupProfile(store), copy)
-  const restored = new Store(copy)
-  try {
-    expect(restored.session(ready.steps[0].leadId!).team?.roadmap?.id).toBe(ready.id)
-    expect(restored.db.prepare("SELECT name FROM sqlite_master WHERE name='roadmaps'").get()).toBeUndefined()
-  } finally {
-    restored.db.close()
-  }
-  const result = await maps.review(ready)
-  const apply = {
-    action: 'apply' as const,
-    confirm: true as const,
-    id: ready.id,
-    revision: ready.revision,
-    applyRevision: result.applyRevision!,
-  }
-  await expect(maps.command(project, { ...apply, applyRevision: 'a'.repeat(64) })).rejects.toThrow(/Refresh/)
-  await maps.command(project, apply)
-  for (const n of [1, 2, 3]) expect(await readFile(join(root, n + '.ts'), 'utf8')).toBe('done\n')
-  expect(maps.get(project)?.status).toBe('applied')
-}, 50000)
+it.each(['true', 'false'])(
+  'integrates parallel steps, restarts and applies the reviewed revision with core.autocrlf=%s',
+  async (crlf) => {
+    execFileSync('git', ['config', 'core.autocrlf', crlf], { cwd: root })
+    await maps.command(project, {
+      action: 'start',
+      confirm: true,
+      plan: { ...plan, steps: plan.steps.map((s, i) => ({ ...s, checkpoint: i === 1 })) },
+    })
+    const gate = await finish()
+    expect(gate.message).toMatch(/Approval checkpoint/)
+    expect(gate.steps.map((s) => s.state)).toEqual(['integrated', 'integrated', 'pending'])
+    await close()
+    open()
+    await command('resume', gate)
+    const ready = await finish()
+    expect(ready.status, ready.message).toBe('ready')
+    expect(ready.tokens).toBeGreaterThan(0)
+    expect(vi.mocked(runCli).mock.calls.filter(([j]) => j.session.team?.role === 'Builder')).toHaveLength(3)
+    await expect(readFile(join(root, '1.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
+    const copy = join(home, 'restored')
+    restoreProfile(backupProfile(store), copy)
+    const restored = new Store(copy)
+    try {
+      expect(restored.session(ready.steps[0].leadId!).team?.roadmap?.id).toBe(ready.id)
+      expect(
+        restored.db.prepare("SELECT name FROM sqlite_master WHERE name='roadmaps'").get(),
+      ).toBeUndefined()
+    } finally {
+      restored.db.close()
+    }
+    const result = await maps.review(ready)
+    const apply = {
+      action: 'apply' as const,
+      confirm: true as const,
+      id: ready.id,
+      revision: ready.revision,
+      applyRevision: result.applyRevision!,
+    }
+    await expect(maps.command(project, { ...apply, applyRevision: 'a'.repeat(64) })).rejects.toThrow(
+      /Refresh/,
+    )
+    await maps.command(project, apply)
+    for (const n of [1, 2, 3]) expect(await readFile(join(root, n + '.ts'), 'utf8')).toMatch(/^done\r?\n$/)
+    expect(maps.get(project)?.status).toBe('applied')
+  },
+  50000,
+)
 it('stops active work and rejects stale commands', async () => {
   vi.mocked(runCli).mockImplementation(
     async (job) =>
@@ -185,7 +195,7 @@ it.each([true, false])(
       expect(result.status, result.message).toBe(checkpoint ? 'ready' : 'applied')
       expect(check.mock.calls.length).toBeGreaterThanOrEqual(2)
       if (checkpoint) await expect(readFile(join(root, '1.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
-      else expect(await readFile(join(root, '1.ts'), 'utf8')).toBe('done\n')
+      else expect(await readFile(join(root, '1.ts'), 'utf8')).toMatch(/^done\r?\n$/)
     } finally {
       check.mockRestore()
     }
