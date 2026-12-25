@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { active, type Session, type Status, type Usage } from '../../../packages/shared/src/model'
 import type { Roadmap } from '../../../packages/shared/src/roadmap'
 import { StatusIcon } from './icons'
+import { filterNeedsAttention } from './roadmapAttention'
+import { RoadmapAttentionToolbar } from './RoadmapAttentionToolbar'
 import './roadmapProgress.css'
 
 const stepLabel = {
@@ -72,16 +75,25 @@ function stepTeam(step: Roadmap['steps'][number], sessions: readonly Session[], 
     .sort((a, b) => (a.team?.index ?? 99) - (b.team?.index ?? 99) || a.id.localeCompare(b.id))
 }
 
-export function RoadmapProgress({
-  map,
-  sessions,
-  streams,
-  onOpen,
-}: {
+export type RoadmapProgressProps = {
   streams: Map<string, string>
   map: Roadmap
   sessions: readonly Session[]
   onOpen: (leadId: string) => void
+}
+
+export function RoadmapProgressView({
+  map,
+  sessions,
+  streams,
+  onOpen,
+  needsAttention,
+  onNeedsAttention,
+  onAllSteps,
+}: RoadmapProgressProps & {
+  needsAttention: boolean
+  onNeedsAttention: () => void
+  onAllSteps: () => void
 }) {
   const total = map.steps.length
   const integrated = map.steps.reduce((count, step) => count + (step.state === 'integrated' ? 1 : 0), 0)
@@ -90,6 +102,10 @@ export function RoadmapProgress({
     (session) => session.projectId === map.projectId && belongs(session, ids) && active(session),
   ).length
   const percent = percentLabel(integrated, total)
+  const listed = needsAttention
+    ? filterNeedsAttention(map.steps, sessions, map.projectId).steps
+    : map.steps.map((step, index) => ({ number: index + 1, step }))
+  const empty = needsAttention && listed.length === 0
 
   return (
     <section className="roadmap-progress" aria-label="Roadmap progress">
@@ -111,98 +127,120 @@ export function RoadmapProgress({
           />
         )}
       </header>
-      <ol className="roadmap-progress-steps" aria-label="Roadmap steps">
-        {map.steps.map((step, index) => {
-          const number = index + 1
-          const leadId = step.leadId
-          const team = stepTeam(step, sessions, map.projectId)
-          const files = step.files ?? []
-          const report = step.report
-          const handoff = !!(report || files.length)
-          const stepActive = team.filter(active).length
-          const state = stepLabel[step.state] ?? step.state
-          return (
-            <li
-              key={number}
-              className={'roadmap-progress-step ' + step.state}
-              aria-current={step.state === 'running' ? 'step' : undefined}
-            >
-              <div className="roadmap-progress-step-head">
-                <span className="roadmap-progress-index">{number}</span>
-                <p className="roadmap-progress-text">{step.text}</p>
-                <span className={'roadmap-progress-state ' + step.state}>{state}</span>
-                {leadId && (
-                  <button
-                    type="button"
-                    className="btn sm roadmap-progress-open"
-                    aria-label={'Open step ' + number}
-                    onClick={() => onOpen(leadId)}
-                  >
-                    Open
-                  </button>
-                )}
-              </div>
-              <p className="roadmap-progress-deps">
-                {step.after.length ? 'After ' + step.after.join(', ') : 'No earlier steps'}
-                {team.length ? ' · ' + stepActive + ' active' : ''}
-              </p>
-              {!!team.length && (
-                <ul className="roadmap-progress-team" aria-label={'Step ' + number + ' team'}>
-                  {team.map((member) => {
-                    const usage = memberUsage(member)
-                    const stream = active(member) ? streams.get(member.id)?.trim().slice(-240) : ''
-                    const file = member.changedFiles?.at(-1)
-                    return (
-                      <li key={member.id} className="roadmap-progress-member">
-                        <StatusIcon status={member.status} />
-                        {member.team?.role && (
-                          <strong className="roadmap-progress-role">{member.team.role}</strong>
-                        )}
-                        <span className={'roadmap-progress-member-state ' + member.status}>
-                          {sessionLabel[member.status] ?? member.status}
-                        </span>
-                        {usage && <span className="roadmap-progress-usage">{usage}</span>}
-                        {file && (
-                          <span className="roadmap-file" title={file}>
-                            {file}
-                          </span>
-                        )}
-                        {stream && (
-                          <span className="roadmap-stream" dir="auto">
-                            {stream}
-                          </span>
-                        )}
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-              {handoff && (
-                <details className="roadmap-progress-handoff">
-                  <summary>
-                    Handoff for step {number}
-                    <ChevronRight size={14} aria-hidden />
-                  </summary>
-                  {report && (
-                    <pre className="roadmap-progress-report" dir="ltr">
-                      {report}
-                    </pre>
+      <RoadmapAttentionToolbar
+        pressed={needsAttention}
+        onNeedsAttention={onNeedsAttention}
+        onAllSteps={onAllSteps}
+      />
+      {empty ? (
+        <p className="roadmap-progress-empty" role="status">
+          No steps need attention.
+        </p>
+      ) : (
+        <ol className="roadmap-progress-steps" aria-label="Roadmap steps">
+          {listed.map(({ number, step }) => {
+            const leadId = step.leadId
+            const team = stepTeam(step, sessions, map.projectId)
+            const files = step.files ?? []
+            const report = step.report
+            const handoff = !!(report || files.length)
+            const stepActive = team.filter(active).length
+            const state = stepLabel[step.state] ?? step.state
+            return (
+              <li
+                key={number}
+                className={'roadmap-progress-step ' + step.state}
+                aria-current={step.state === 'running' ? 'step' : undefined}
+              >
+                <div className="roadmap-progress-step-head">
+                  <span className="roadmap-progress-index">{number}</span>
+                  <p className="roadmap-progress-text">{step.text}</p>
+                  <span className={'roadmap-progress-state ' + step.state}>{state}</span>
+                  {leadId && (
+                    <button
+                      type="button"
+                      className="btn sm roadmap-progress-open"
+                      aria-label={'Open step ' + number}
+                      onClick={() => onOpen(leadId)}
+                    >
+                      Open
+                    </button>
                   )}
-                  {!!files.length && (
-                    <ul className="roadmap-progress-files">
-                      {files.map((name, fileIndex) => (
-                        <li key={fileIndex} dir="ltr">
-                          {name}
+                </div>
+                <p className="roadmap-progress-deps">
+                  {step.after.length ? 'After ' + step.after.join(', ') : 'No earlier steps'}
+                  {team.length ? ' · ' + stepActive + ' active' : ''}
+                </p>
+                {!!team.length && (
+                  <ul className="roadmap-progress-team" aria-label={'Step ' + number + ' team'}>
+                    {team.map((member) => {
+                      const usage = memberUsage(member)
+                      const stream = active(member) ? streams.get(member.id)?.trim().slice(-240) : ''
+                      const file = member.changedFiles?.at(-1)
+                      return (
+                        <li key={member.id} className="roadmap-progress-member">
+                          <StatusIcon status={member.status} />
+                          {member.team?.role && (
+                            <strong className="roadmap-progress-role">{member.team.role}</strong>
+                          )}
+                          <span className={'roadmap-progress-member-state ' + member.status}>
+                            {sessionLabel[member.status] ?? member.status}
+                          </span>
+                          {usage && <span className="roadmap-progress-usage">{usage}</span>}
+                          {file && (
+                            <span className="roadmap-file" title={file}>
+                              {file}
+                            </span>
+                          )}
+                          {stream && (
+                            <span className="roadmap-stream" dir="auto">
+                              {stream}
+                            </span>
+                          )}
                         </li>
-                      ))}
-                    </ul>
-                  )}
-                </details>
-              )}
-            </li>
-          )
-        })}
-      </ol>
+                      )
+                    })}
+                  </ul>
+                )}
+                {handoff && (
+                  <details className="roadmap-progress-handoff">
+                    <summary>
+                      Handoff for step {number}
+                      <ChevronRight size={14} aria-hidden />
+                    </summary>
+                    {report && (
+                      <pre className="roadmap-progress-report" dir="ltr">
+                        {report}
+                      </pre>
+                    )}
+                    {!!files.length && (
+                      <ul className="roadmap-progress-files">
+                        {files.map((name, fileIndex) => (
+                          <li key={fileIndex} dir="ltr">
+                            {name}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )}
     </section>
+  )
+}
+
+export function RoadmapProgress(props: RoadmapProgressProps) {
+  const [needsAttention, setNeedsAttention] = useState(false)
+  return (
+    <RoadmapProgressView
+      {...props}
+      needsAttention={needsAttention}
+      onNeedsAttention={() => setNeedsAttention((on) => !on)}
+      onAllSteps={() => setNeedsAttention(false)}
+    />
   )
 }

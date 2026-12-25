@@ -1,0 +1,577 @@
+import AxeBuilder from '@axe-core/playwright'
+import {expect, test, type Locator, type Page} from '@playwright/test'
+import {execFileSync, spawn, type ChildProcess} from 'node:child_process'
+import {mkdir, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {isAbsolute, join, resolve} from 'node:path'
+import {sanitizedGitEnv} from '../apps/server/src/gitEnv'
+import type {Project, Snapshot} from '../packages/shared/src/model'
+import type {Roadmap} from '../packages/shared/src/roadmap'
+import {codexServerEnv, protocolLog, removeTree, stopChild, writeCodexStub} from './codex-fixture'
+
+const PROJECT = 'Attention Fixture'
+const MARKER = 'NEUTRAL_MARKER_MISSION_ATTENTION'
+const STEP_BLOCK = MARKER + ' STEP-BLOCK first step'
+const STEP_WAIT = MARKER + ' STEP-WAIT first step'
+const STEP_HOLD = MARKER + ' STEP-HOLD first step'
+const STEP_LATER = MARKER + ' later step'
+const GOAL_BLOCK = MARKER + ' STEP-BLOCK roadmap'
+const GOAL_WAIT = MARKER + ' STEP-WAIT roadmap'
+const GOAL_HOLD = MARKER + ' STEP-HOLD roadmap'
+const CHECK = 'NEUTRAL_MARKER_CHECK'
+const LEAD = 'NEUTRAL_MARKER_LEAD'
+const WAIT_REASON = 'STUB-APPROVAL-REASON'
+const WAIT_COMMAND = 'STUB-SYNTHETIC-COMMAND'
+const PATCH = 'export const attention = true\n'
+
+const STUB = `'use strict'
+const {createInterface}=require('node:readline')
+const {existsSync,writeFileSync}=require('node:fs')
+const {join}=require('node:path')
+const controlDir=process.env.CODEX_STUB_CONTROL
+const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
+${protocolLog}
+let holdTimer
+const stopHold=()=>{if(holdTimer){clearInterval(holdTimer);holdTimer=undefined}}
+const finish=(text)=>{
+  send({method:'item/agentMessage/delta',params:{itemId:'team',delta:text}})
+  send({method:'item/completed',params:{item:{id:'team',type:'agentMessage',text}}})
+  send({method:'turn/completed',params:{turn:{status:'completed'}}})
+}
+const holdUntil=(flag, answer)=>{
+  if(controlDir)writeFileSync(join(controlDir,'ready-'+flag),'1')
+  const advancePath=controlDir?join(controlDir,'advance-'+flag):''
+  holdTimer=setInterval(()=>{
+    if(!advancePath||!existsSync(advancePath))return
+    stopHold()
+    finish(answer)
+  },20)
+}
+createInterface({input:process.stdin}).on('line',line=>{
+  const m=JSON.parse(line);log(m)
+  if(m.method==='initialize')send({id:m.id||1})
+  else if(m.method==='thread/start'||m.method==='thread/resume'){
+    send({id:m.id||2,result:{thread:{id:(m.params||{}).threadId||('thr-'+process.pid+'-'+Date.now())}}})
+  }else if(m.method==='turn/start'){
+    const text=(((m.params||{}).input||[])[0]||{}).text||''
+    send({id:m.id||3,result:{turn:{id:'turn-1'}}})
+    if(text.includes('read-only lead of a local development milestone')){
+      finish('Builder: Add a flag\\nVerifier: Inspect defaults\\nReviewer: Verify the flag')
+      return
+    }
+    if(text.includes('team worker with role Builder')){
+      if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
+      if(text.includes('STEP-WAIT')){
+        if(controlDir)writeFileSync(join(controlDir,'ready-wait'),'1')
+        send({id:10,method:'item/commandExecution/requestApproval',params:{reason:${JSON.stringify(WAIT_REASON)},command:${JSON.stringify(WAIT_COMMAND)}}})
+        return
+      }
+      writeFileSync(join(process.cwd(),'attention.ts'),${JSON.stringify(PATCH)})
+      if(text.includes('STEP-HOLD')){
+        holdUntil('hold', 'Flag implemented')
+        return
+      }
+      finish('Flag implemented')
+      return
+    }
+    if(text.includes('team worker with role Verifier')){
+      finish(${JSON.stringify(CHECK)})
+      return
+    }
+    if(text.includes('Restate your findings on the same patch')){
+      finish('APPROVED\\nClarified flag review.')
+      return
+    }
+    if(text.includes('team worker with role Reviewer')){
+      if(!text.includes('+export const attention = true') || !text.includes(${JSON.stringify(CHECK)}))throw Error('Missing evidence')
+      if(text.includes('STEP-BLOCK')){
+        finish('CHANGES_REQUESTED\\nKeep the attention flag isolated.')
+        return
+      }
+      finish('APPROVED\\nDefault verified from the patch.')
+      return
+    }
+    if(text.includes('You are the team lead')){
+      finish(${JSON.stringify(LEAD)})
+      return
+    }
+    finish('STUB-SINGLE')
+  }else if(m.method==='turn/interrupt'){
+    stopHold()
+    send({method:'turn/completed',params:{turn:{status:'interrupted'}}})
+  }else if(!m.method&&m.id===10){
+    holdUntil('wait', 'STUB-ALLOWED')
+  }
+})
+process.stdin.once('end',stopHold)
+process.on('exit',stopHold)
+`
+
+let server: ChildProcess | undefined
+let fixtureHome = ''
+let projectRoot = ''
+let projectTemp = ''
+let vaultRoot = ''
+let stubDir = ''
+let stubPath = ''
+let logPath = ''
+let controlDir = ''
+let appUrl = ''
+let origin = ''
+let token = ''
+let projectId = ''
+
+type Totals = {
+  live: string
+  meterMax: string | null
+  meterValue: string | null
+  meterLabel: string | null
+}
+
+function readAppUrl(child: ChildProcess): Promise<string> {
+  const stdout = child.stdout
+  if (!stdout) return Promise.reject(new Error('server stdout is not piped'))
+  return new Promise((resolveUrl, reject) => {
+    let buffer = '', settled = false
+    const finish = (error?: Error, url?: string): void => {
+      if (settled) return
+      settled = true
+      stdout.off('data', onData)
+      if (error) reject(error)
+      else if (url) resolveUrl(url)
+    }
+    const onData = (chunk: Buffer | string): void => {
+      buffer += chunk.toString()
+      const end = buffer.indexOf('\n')
+      if (end < 0) return
+      const line = buffer.slice(0, end).trim()
+      if (!/^https?:\/\//.test(line) || !line.includes('#token=')) finish(new Error('server did not print an authenticated URL'))
+      else finish(undefined, line)
+    }
+    stdout.on('data', onData)
+    child.once('error', error => finish(error))
+    child.once('exit', code => finish(new Error('server exited before printing a URL (' + String(code) + ')')))
+  })
+}
+
+async function api<T>(path: string, body?: object): Promise<T> {
+  const res = await fetch(origin + path, {
+    method: body ? 'POST' : 'GET',
+    headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw new Error(path + ' failed with ' + res.status)
+  return await res.json() as T
+}
+
+async function workspace(): Promise<Snapshot> {
+  return await api<Snapshot>('/api/workspace')
+}
+
+async function currentRoadmap(): Promise<Roadmap | null> {
+  return await api<Roadmap | null>('/api/roadmap/' + projectId)
+}
+
+async function stopSession(id: string): Promise<void> {
+  await api('/api/sessions/' + id + '/stop', {}).catch(() => undefined)
+}
+
+async function stopLiveSessions(): Promise<void> {
+  const snap = await workspace()
+  await Promise.all(snap.sessions.filter(session => session.status === 'running' || session.status === 'waiting').map(session => stopSession(session.id)))
+  await expect.poll(async () => {
+    const next = await workspace()
+    return next.sessions.filter(session => session.status === 'running' || session.status === 'waiting').length
+  }).toBe(0)
+}
+
+async function cancelRoadmap(): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const map = await currentRoadmap()
+    if (!map || map.status === 'cancelled' || map.status === 'applied') return
+    try {
+      if (map.status === 'running') {
+        await api('/api/roadmap/' + projectId, {action: 'pause', confirm: true, id: map.id, revision: map.revision})
+        continue
+      }
+      if (map.status === 'paused' || map.status === 'ready') {
+        await api('/api/roadmap/' + projectId, {action: 'cancel', confirm: true, id: map.id, revision: map.revision})
+        continue
+      }
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 200))
+    }
+  }
+  const leftover = await currentRoadmap()
+  if (leftover && leftover.status !== 'cancelled' && leftover.status !== 'applied') {
+    throw new Error('Could not cancel roadmap (' + leftover.status + ')')
+  }
+}
+
+async function resetControlDir(): Promise<void> {
+  if (!controlDir) return
+  await removeTree(controlDir)
+  await mkdir(controlDir, {recursive: true})
+}
+
+async function waitForControlFile(name: string): Promise<void> {
+  const path = join(controlDir, name)
+  await expect.poll(async () => {
+    try {
+      return (await readFile(path, 'utf8')).trim().length > 0
+    } catch {
+      return false
+    }
+  }, {timeout: 20_000}).toBe(true)
+}
+
+async function isolateCodex(page: Page): Promise<void> {
+  await page.route('**/api/workspace', async route => {
+    const response = await route.fetch()
+    const data = await response.json() as Snapshot
+    await route.fulfill({response, json: {...data, providers: {codex: true, grok: false, opencode: false}}})
+  })
+  await page.route('**/api/teams', async route => {
+    const body = route.request().postDataJSON() as {provider?: string}
+    if (body.provider !== 'codex') {
+      await route.abort()
+      return
+    }
+    await route.continue()
+  })
+  await page.route('**/api/sessions', async route => {
+    if (route.request().method() !== 'POST') {
+      await route.continue()
+      return
+    }
+    const body = route.request().postDataJSON() as {provider?: string}
+    if (body.provider !== 'codex') {
+      await route.abort()
+      return
+    }
+    await route.continue()
+  })
+}
+
+async function ensureSidebar(page: Page): Promise<void> {
+  const open = page.getByRole('button', {name: 'Open sidebar'})
+  if (await open.isVisible()) await open.click()
+}
+
+async function openWorkspace(page: Page): Promise<string[]> {
+  const errors: string[] = []
+  page.on('pageerror', error => {errors.push(error.message)})
+  await isolateCodex(page)
+  await page.goto(appUrl)
+  await expect(page.locator('.topbar-crumb')).toBeVisible()
+  await expect(page.getByText('Loading workspace…')).toHaveCount(0)
+  await ensureSidebar(page)
+  await expect(page.getByLabel('Project', {exact: true})).toBeEnabled()
+  await page.getByLabel('Project', {exact: true}).selectOption(projectId)
+  await expect(page.locator('.topbar-crumb')).toContainText(PROJECT)
+  return errors
+}
+
+function mission(page: Page) {
+  return page.getByRole('dialog', {name: 'Mission Control'})
+}
+
+async function openMission(page: Page): Promise<Locator> {
+  await ensureSidebar(page)
+  await page.getByRole('button', {name: 'Mission Control', exact: true}).click()
+  const dialog = mission(page)
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('Loading…')).toHaveCount(0)
+  await expect(dialog.getByText('Loading roadmap…')).toHaveCount(0)
+  return dialog
+}
+
+async function openEditor(page: Page): Promise<Locator> {
+  const dialog = await openMission(page)
+  const start = dialog.getByRole('button', {name: 'Start roadmap'})
+  await expect(start.or(dialog.getByRole('button', {name: 'New roadmap'}))).toBeVisible()
+  if (!(await start.isVisible())) {
+    await dialog.getByRole('button', {name: 'New roadmap'}).click()
+  }
+  await expect(start).toBeVisible()
+  await expect(dialog.getByLabel('What should the team build?')).toBeVisible()
+  return dialog
+}
+
+async function startTwoStepRoadmap(page: Page, goal: string, firstStep: string): Promise<Locator> {
+  const dialog = await openEditor(page)
+  await dialog.getByLabel('What should the team build?').fill(goal)
+  await dialog.getByLabel('Step 1', {exact: true}).fill(firstStep)
+  await dialog.getByRole('button', {name: 'Add step'}).click()
+  await dialog.getByLabel('Step 2', {exact: true}).fill(STEP_LATER)
+  await dialog.getByLabel('Step 2 after step 1').press('Space')
+  await dialog.getByLabel('Repairs per step').selectOption('0')
+  await dialog.getByRole('button', {name: 'Start roadmap'}).click()
+  await dialog.getByRole('button', {name: 'Confirm start'}).click()
+  await expect(dialog.getByRole('region', {name: 'Roadmap progress'})).toBeVisible({timeout: 20_000})
+  return dialog
+}
+
+async function initRepo(): Promise<void> {
+  const git = (...args: string[]) => execFileSync('git', [
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+    '-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...args,
+  ], {cwd: projectRoot, env: sanitizedGitEnv()})
+  git('init', '-q')
+  git('add', 'README.md')
+  git('commit', '--allow-empty', '-qm', 'Attention baseline')
+}
+
+function progress(dialog: Locator) {
+  return dialog.getByRole('region', {name: 'Roadmap progress'})
+}
+
+function steps(dialog: Locator) {
+  return progress(dialog).locator('.roadmap-progress-step')
+}
+
+async function recordTotals(dialog: Locator): Promise<Totals> {
+  const live = progress(dialog).locator('.roadmap-progress-live')
+  const meter = progress(dialog).locator('.roadmap-progress-meter')
+  await expect(live).toBeVisible()
+  await expect(meter).toBeVisible()
+  return {
+    live: await live.innerText(),
+    meterMax: await meter.getAttribute('max'),
+    meterValue: await meter.getAttribute('value'),
+    meterLabel: await meter.getAttribute('aria-label'),
+  }
+}
+
+async function expectTotals(dialog: Locator, totals: Totals): Promise<void> {
+  expect(await recordTotals(dialog)).toEqual(totals)
+}
+
+async function activateNeedsAttention(page: Page, dialog: Locator): Promise<void> {
+  const toggle = dialog.getByRole('button', {name: 'Needs attention'})
+  await toggle.focus()
+  await expect(toggle).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+}
+
+async function restoreAllSteps(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', {name: 'All steps'}).click()
+  await expect(dialog.getByRole('button', {name: 'Needs attention'})).toHaveAttribute('aria-pressed', 'false')
+}
+
+async function expectNoHorizontalOverflow(target: Locator): Promise<void> {
+  await expect.poll(() => target.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+}
+
+async function expectKeyboardReachable(target: Locator): Promise<void> {
+  await target.scrollIntoViewIfNeeded()
+  await expect(target).toBeVisible()
+  await target.focus()
+  await expect(target).toBeFocused()
+}
+
+async function auditMission(page: Page): Promise<void> {
+  const result = await new AxeBuilder({page}).include('[role="dialog"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(result.violations.map(v => ({
+    rule: v.id, impact: v.impact, targets: v.nodes.map(n => n.target),
+  }))).toEqual([])
+}
+
+async function expectFullList(dialog: Locator, firstStep: string): Promise<void> {
+  await expect(steps(dialog)).toHaveCount(2)
+  await expect(progress(dialog).getByText(firstStep)).toBeVisible()
+  await expect(progress(dialog).getByText(STEP_LATER)).toBeVisible()
+  await expect(progress(dialog).locator('.roadmap-progress-index')).toHaveText(['1', '2'])
+  await expect(dialog.getByText('No steps need attention.')).toHaveCount(0)
+}
+
+test.use({viewport: {width: 1536, height: 864}})
+
+test.afterEach(async ({page}) => {
+  await page.unrouteAll({behavior: 'wait'})
+})
+
+test.beforeAll(async () => {
+  test.setTimeout(60_000)
+  fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-mission-attention-'))
+  projectTemp = await mkdtemp(join(tmpdir(), 'synapse-mission-attention-project-'))
+  vaultRoot = await mkdtemp(join(tmpdir(), 'synapse-mission-attention-vault-'))
+  stubDir = await mkdtemp(join(tmpdir(), 'synapse-mission-attention-stub-'))
+  projectRoot = projectTemp
+  await writeFile(join(projectRoot, 'README.md'), 'Synthetic attention fixture.\n')
+  stubPath = await writeCodexStub(stubDir, STUB)
+  if (!isAbsolute(stubPath) || !isAbsolute(fixtureHome) || !isAbsolute(projectTemp)) {
+    throw new Error('fixture paths must be absolute')
+  }
+  logPath = resolve(join(stubDir, 'in.jsonl'))
+  controlDir = resolve(join(stubDir, 'control'))
+  await writeFile(logPath, '')
+  await mkdir(controlDir, {recursive: true})
+  server = spawn(process.execPath, ['dist/server.mjs'], {
+    cwd: process.cwd(),
+    env: codexServerEnv({home: fixtureHome, stub: stubPath, logPath, extra: {CODEX_STUB_CONTROL: controlDir}}),
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+  server.stderr?.resume()
+  appUrl = await readAppUrl(server)
+  const parsed = new URL(appUrl)
+  origin = parsed.origin
+  token = parsed.hash.replace(/^#token=/, '')
+  const created = await api<Project>('/api/projects', {
+    name: PROJECT,
+    description: '',
+    root: projectTemp,
+    vault: vaultRoot,
+    remote: '',
+    remotePath: '',
+  })
+  projectId = created.id
+  projectRoot = await realpath(created.root)
+  await initRepo()
+})
+
+test.afterAll(async () => {
+  const child = server
+  if (child && child.exitCode === null && appUrl) {
+    await cancelRoadmap().catch(() => undefined)
+    await stopLiveSessions().catch(() => undefined)
+  }
+  server = undefined
+  await stopChild(child)
+  await removeTree(fixtureHome)
+  await removeTree(projectTemp)
+  await removeTree(vaultRoot)
+  await removeTree(stubDir)
+  fixtureHome = ''
+  projectRoot = ''
+  projectTemp = ''
+  vaultRoot = ''
+  stubDir = ''
+  stubPath = ''
+  controlDir = ''
+})
+
+test.beforeEach(async () => {
+  await cancelRoadmap()
+  await stopLiveSessions()
+  await resetControlDir()
+})
+
+test('filters a blocked step from the keyboard and restores every step in one click', async ({page}) => {
+  test.setTimeout(90_000)
+  const errors = await openWorkspace(page)
+  const dialog = await startTwoStepRoadmap(page, GOAL_BLOCK, STEP_BLOCK)
+  await expect(progress(dialog).locator('.roadmap-progress-step.blocked')).toHaveCount(1, {timeout: 30_000})
+  await expect(progress(dialog).getByText('Blocked', {exact: true})).toBeVisible()
+  await expectFullList(dialog, STEP_BLOCK)
+  const totals = await recordTotals(dialog)
+  expect(totals.live).toContain('0 of 2 integrated')
+  expect(totals.meterMax).toBe('2')
+  await activateNeedsAttention(page, dialog)
+  await expect(steps(dialog)).toHaveCount(1)
+  await expect(progress(dialog).locator('.roadmap-progress-index')).toHaveText(['1'])
+  await expect(progress(dialog).getByText(STEP_BLOCK)).toBeVisible()
+  await expect(progress(dialog).getByText(STEP_LATER)).toHaveCount(0)
+  await expect(progress(dialog).getByText('Blocked', {exact: true})).toBeVisible()
+  await expectTotals(dialog, totals)
+  await auditMission(page)
+  await restoreAllSteps(dialog)
+  await expectFullList(dialog, STEP_BLOCK)
+  await expectTotals(dialog, totals)
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('filters a waiting-approval step from the keyboard and restores every step in one click', async ({page}) => {
+  test.setTimeout(90_000)
+  const errors = await openWorkspace(page)
+  const dialog = await startTwoStepRoadmap(page, GOAL_WAIT, STEP_WAIT)
+  await waitForControlFile('ready-wait')
+  await expect(progress(dialog).getByText('Approval needed')).toBeVisible({timeout: 20_000})
+  await expectFullList(dialog, STEP_WAIT)
+  const totals = await recordTotals(dialog)
+  expect(totals.live).toContain('0 of 2 integrated')
+  expect(totals.meterMax).toBe('2')
+  await activateNeedsAttention(page, dialog)
+  await expect(steps(dialog)).toHaveCount(1)
+  await expect(progress(dialog).locator('.roadmap-progress-index')).toHaveText(['1'])
+  await expect(progress(dialog).getByText(STEP_WAIT)).toBeVisible()
+  await expect(progress(dialog).getByText(STEP_LATER)).toHaveCount(0)
+  await expect(progress(dialog).getByText('Approval needed')).toBeVisible()
+  await expectTotals(dialog, totals)
+  await auditMission(page)
+  await restoreAllSteps(dialog)
+  await expectFullList(dialog, STEP_WAIT)
+  await expectTotals(dialog, totals)
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('shows the empty attention state and keeps the filter usable at 390 by 844', async ({page}) => {
+  test.setTimeout(120_000)
+  const errors = await openWorkspace(page)
+  let dialog = await startTwoStepRoadmap(page, GOAL_WAIT, STEP_WAIT)
+  await waitForControlFile('ready-wait')
+  await expect(progress(dialog).getByText('Approval needed')).toBeVisible({timeout: 20_000})
+  await page.setViewportSize({width: 390, height: 844})
+  await expect(dialog).toBeVisible()
+  const toolbar = dialog.locator('.roadmap-attention-toolbar')
+  const needs = dialog.getByRole('button', {name: 'Needs attention'})
+  const all = dialog.getByRole('button', {name: 'All steps'})
+  await expect(toolbar).toBeVisible()
+  await expectKeyboardReachable(needs)
+  await expectKeyboardReachable(all)
+  await expectNoHorizontalOverflow(dialog)
+  await expectNoHorizontalOverflow(toolbar)
+  const filteredTotals = await recordTotals(dialog)
+  await activateNeedsAttention(page, dialog)
+  const list = progress(dialog).getByRole('list', {name: 'Roadmap steps'})
+  await expect(list).toBeVisible()
+  await expect(steps(dialog)).toHaveCount(1)
+  await expect(progress(dialog).getByText(STEP_LATER)).toHaveCount(0)
+  await expectTotals(dialog, filteredTotals)
+  await expectNoHorizontalOverflow(dialog)
+  await expectNoHorizontalOverflow(toolbar)
+  await expectNoHorizontalOverflow(list)
+  await expectKeyboardReachable(needs)
+  await expectKeyboardReachable(all)
+  await auditMission(page)
+  await restoreAllSteps(dialog)
+  await expectFullList(dialog, STEP_WAIT)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await cancelRoadmap()
+  await stopLiveSessions()
+  await resetControlDir()
+  await page.setViewportSize({width: 1536, height: 864})
+  dialog = await startTwoStepRoadmap(page, GOAL_HOLD, STEP_HOLD)
+  await waitForControlFile('ready-hold')
+  await expect(progress(dialog).locator('.roadmap-progress-step.running')).toHaveCount(1, {timeout: 20_000})
+  await expectFullList(dialog, STEP_HOLD)
+  await page.setViewportSize({width: 390, height: 844})
+  await expect(dialog).toBeVisible()
+  const emptyTotals = await recordTotals(dialog)
+  expect(emptyTotals.live).toContain('0 of 2 integrated')
+  await activateNeedsAttention(page, dialog)
+  const empty = dialog.locator('.roadmap-progress-empty')
+  await expect(empty).toHaveText('No steps need attention.')
+  await expect(progress(dialog).getByRole('list', {name: 'Roadmap steps'})).toHaveCount(0)
+  await expectTotals(dialog, emptyTotals)
+  await expect(toolbar).toBeVisible()
+  await expectNoHorizontalOverflow(dialog)
+  await expectNoHorizontalOverflow(toolbar)
+  await expectNoHorizontalOverflow(empty)
+  await expectKeyboardReachable(needs)
+  await expectKeyboardReachable(all)
+  await auditMission(page)
+  await page.keyboard.press(' ')
+  await expect(needs).toHaveAttribute('aria-pressed', 'false')
+  await activateNeedsAttention(page, dialog)
+  await restoreAllSteps(dialog)
+  await expectFullList(dialog, STEP_HOLD)
+  await expectTotals(dialog, emptyTotals)
+  await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
