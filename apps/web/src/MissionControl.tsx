@@ -294,6 +294,12 @@ export default function MissionControl({
               </select>
             </label>
           </div>
+          {plan.tokenBudget > 0 && (
+            <small className="muted">
+              Resume renews this allowance. Reports include cached input and may arrive after a turn finishes,
+              so active agents can exceed the limit.
+            </small>
+          )}
           <label className="mission-permission">
             <input
               type="checkbox"
@@ -343,7 +349,7 @@ export default function MissionControl({
               )}
               <small>
                 Only run trusted projects. Tools use a read-only checkout, temporary storage and an isolated
-                network. Custom checks accept node, python3 or cargo with simple arguments. Visual checks save
+                network. TypeScript also runs changed .spec files in Playwright. Choose Playwright for the full suite. Custom checks accept node, python3 or cargo with simple arguments. Visual checks save
                 desktop and mobile images locally.
               </small>
             </div>
@@ -368,7 +374,9 @@ export default function MissionControl({
             <span>{map.runtimeMinutes} min per run</span>
             <span>
               {map.tokens ? map.tokens.toLocaleString() + ' tokens total' : 'No token report yet'}
-              {map.tokenBudget ? ' · ' + map.tokenBudget.toLocaleString() + ' per run' : ''}
+              {map.tokenBudget > 0 && map.runStartTokens !== undefined && (
+                <> · {Math.max(0, map.tokens - map.runStartTokens).toLocaleString()} / {map.tokenBudget.toLocaleString()} this run</>
+              )}
             </span>
             <span>
               {Math.floor(map.elapsed / 60000)}m {Math.floor(map.elapsed / 1000) % 60}s
@@ -457,6 +465,9 @@ export default function MissionControl({
                     ? 'Start ' + plan.steps.length + ' steps with ' + names[plan.provider] + '? '
                     : 'Resume unfinished work and renew the time and reported token allowance? ') +
                   'Writers edit separate checkouts. Approved steps are committed only in detached worktrees. ' +
+                  ((confirm === 'start' ? plan : map)?.runChecks && (confirm === 'start' ? checks : map?.checksToRun ?? ['typescript']).includes('typescript')
+                    ? 'Changed .spec files will run in Playwright. '
+                    : '') +
                   ((confirm === 'start' ? plan : map)?.autoApply
                     ? 'The verified result will be applied to this project automatically.'
                     : 'Applying to this project needs your confirmation.')}

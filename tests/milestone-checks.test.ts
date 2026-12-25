@@ -36,3 +36,28 @@ it.skipIf(!supported)('checks a read-only tree with isolated environment, fixed 
     expect(result.summary).not.toContain('private details')
   } finally {await rm(root,{recursive:true,force:true})}
 })
+
+it.skipIf(!supported)('requires real changed Playwright coverage and rejects skipped, missing and failing specs',async(context)=>{
+  const {chromium}=await import('@playwright/test')
+  const {existsSync}=await import('node:fs')
+  if(!existsSync(chromium.executablePath()))context.skip('Chromium is unavailable')
+  const checkout=await mkdtemp(join(tmpdir(),'synapse-browser-'))
+  const check=(files:string[])=>milestoneChecks(process.cwd(),checkout,files,new AbortController().signal)
+  try {
+    await writeFile(join(checkout,'tsconfig.json'),JSON.stringify({compilerOptions:{types:[],skipLibCheck:true},files:['src.ts']}))
+    await writeFile(join(checkout,'src.ts'),'export const ok=true')
+    const testFile='case[1].spec.ts'
+    const spec=(test:string)=>"import {test, expect} from '@playwright/test'\n"+test
+    await writeFile(join(checkout,testFile),spec("test('real',async({page})=>{await page.setContent('<button>Test</button>');await expect(page.getByRole('button')).toBeVisible()})"))
+    await writeFile(join(checkout,'other.spec.ts'),spec("test('other',()=>{throw Error('private fixture output')})"))
+    const selected=await check([testFile])
+    expect(selected.status,selected.summary).toBe('passed')
+    expect(selected.summary).toContain('Playwright specs passed')
+    const failed=await check(['other.spec.ts'])
+    expect(failed.status).toBe('failed')
+    expect(failed.summary).not.toContain('private fixture output')
+    expect((await check([testFile,'missing.spec.ts'])).status).toBe('failed')
+    await writeFile(join(checkout,testFile),spec("test.skip('skipped',()=>{})"))
+    expect((await check([testFile])).status).toBe('failed')
+  }finally{await rm(checkout,{recursive:true,force:true})}
+},90000)

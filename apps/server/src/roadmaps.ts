@@ -227,6 +227,7 @@ export class Roadmaps {
       done: Promise.resolve(),
     }
     const tokens = this.usage(map)
+    map.runStartTokens = tokens
     map.status = 'running'
     map.message = 'Preparing teams'
     this.save(map)
@@ -240,6 +241,13 @@ export class Roadmaps {
       else if (map.tokenBudget && map.tokens - tokens >= map.tokenBudget)
         this.stop(job, 'Reported token limit reached. Resume for another allowance.')
     }
+    // Check between provider calls as well as on the timer. A complete
+    // worker and its reviewer can otherwise start within the same tick.
+    const unregister = this.runs.watchRoadmap(map.id, () => {
+      checkBudget()
+      if (job.abort.signal.aborted) return 0
+      return map.tokenBudget ? Math.max(0, map.tokenBudget - (map.tokens - tokens)) : undefined
+    })
     const timer = setInterval(checkBudget, 1000)
     job.done = this.drive(job, checkBudget)
       .catch(async (error) => {
@@ -249,6 +257,7 @@ export class Roadmaps {
         map.status = 'paused'
       })
       .finally(() => {
+        unregister()
         clearInterval(timer)
         map.tokens = this.usage(map)
         map.elapsed = job.elapsed + Date.now() - job.started

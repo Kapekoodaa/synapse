@@ -40,6 +40,7 @@ export interface Roadmap extends Omit<RoadmapPlan, 'steps'> {
   snapshot?: { id: string; head: string; location: string }
   checks?: string
   visualReady?: boolean
+  runStartTokens?: number
   tokens: number
   elapsed: number
   revision: number

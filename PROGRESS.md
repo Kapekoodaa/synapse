@@ -1,5 +1,20 @@
 # Synapse development
 
+## Alpha 13 maintenance · Attention filter and verification
+
+Integrated the first three reviewed roadmap steps and corrected the final
+Playwright fixture. It waits for the editor, toggles the dependency by keyboard,
+uses the exact status label and sets the setup timeout inside the hook.
+Changed Playwright specs run as part of the isolated TypeScript selection.
+The runner checks the actual report for coverage and fails closed on omissions.
+Grok receives explicit tool constraints and bounded turns. Roadmap dispatch
+checks the shared allowance at each provider handoff. Reports may arrive late.
+
+Linux verification passed 826 Vitest tests and 106 Playwright tests. The
+desktop shell toggled both filters with a disposable profile. A scripted
+Grok stand-in using the bundled Node runtime submitted a failing browser
+test, then repaired it. Real Chromium verified the repair and combined patch.
+
 ## Alpha 13 · Mission Control
 
 The roadmap coordinator schedules bounded waves of milestone teams. Independent

@@ -1485,7 +1485,7 @@ export default function App() {
           {checkpoint.recovery && <p>{checkpoint.recovery}</p>}
           <p>Continue from “{phaseLabel[checkpoint.step]}” with {names[openSession.provider]}. Completed assignments are kept.
             The next turns use your provider quota.</p>
-          {checkpoint.runChecks && <p>Resume also authorizes isolated TypeScript and changed Vitest checks on the Builder patch.</p>}
+          {checkpoint.runChecks && <p>Resume also authorizes isolated TypeScript checks and changed Vitest and Playwright files on the Builder patch.</p>}
           {checkpoint.parallelTests && <p>Test Builder can also edit its own worktree. The combined patch stays in Builder’s checkout.</p>}
           {!!checkpoint.retryLimit && <p>Up to {checkpoint.retryLimit} Grok continuations per agent, including earlier attempts.</p>}
           {!!checkpoint.runtimeMinutes && <p>New time allowance of {checkpoint.runtimeMinutes} minutes.</p>}

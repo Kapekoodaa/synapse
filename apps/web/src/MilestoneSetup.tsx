@@ -35,8 +35,8 @@ export function MilestoneSetup({canRunChecks,limits,setLimits,provider, allowed,
         onChange={e=>setLimits({...limits,parallelTests:e.target.checked})}/>Add a Test Builder in another worktree</label>
       <p>Writers share the same interface plan. Synapse combines edits in Builder’s checkout and pauses on conflicts.</p>
       {canRunChecks && <><label><input type="checkbox" checked={limits.runChecks}
-        onChange={e=>setLimits({...limits,runChecks:e.target.checked})}/>Run TypeScript and changed Vitest unit tests before review</label>
-      <p>Trusted projects only. Runs project code in Linux bubblewrap using installed dependencies, without network or write access to your project. Requires a tsconfig.json. Browser tests stay manual.</p></>}
+        onChange={e=>setLimits({...limits,runChecks:e.target.checked})}/>Run TypeScript and changed Vitest and Playwright files before review</label>
+      <p>Trusted projects only. Runs project code in Linux bubblewrap using installed dependencies, without network or write access to your project. Requires a tsconfig.json. Changed .spec files require Playwright and Chromium.</p></>}
       <div>
         {provider==='grok' && limit('retryLimit','Incomplete Grok turns',[[0,'Pause'],[1,'Retry once per agent'],[2,'Retry twice per agent']])}
         {repair && limit('repairLimit','Repair limit',[[1,'1 pass'],[2,'2 passes'],[3,'3 passes'],[5,'5 passes']])}

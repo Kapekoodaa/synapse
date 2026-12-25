@@ -179,6 +179,7 @@ export interface Hooks {
   permission:(description:string)=>Promise<boolean>
 }
 export interface Job {
+  remainingTokens?: number
   session:Session
   project:Project
   prompt:string

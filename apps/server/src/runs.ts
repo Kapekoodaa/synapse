@@ -34,6 +34,11 @@ type Live = {
 export class Runs {
   readonly balancer = new Balancer()
   private live = new Map<string, Live>()
+  private roadmapBudgets = new Map<string, () => number | undefined>()
+  watchRoadmap(id: string, remaining: () => number | undefined) {
+    this.roadmapBudgets.set(id, remaining)
+    return () => this.roadmapBudgets.delete(id)
+  }
   private pending = new Map<string, { entryId: number; resolve: (allow: boolean) => void }>()
 
   constructor(private store: Store, private emit: (signal: Signal) => void) {}
@@ -302,7 +307,9 @@ export class Runs {
       let counted = 0
       const source = this.store.project(session.projectId)
       let project = source
-      const snapshot=session.team && !session.writable && this.store.session(session.team.leadId).team?.roadmap?.snapshot
+      const roadmap=session.team && this.store.session(session.team.leadId).team?.roadmap
+      const remaining=roadmap && this.roadmapBudgets.get(roadmap.id)
+      const snapshot=!session.writable && roadmap?.snapshot
       if(snapshot){
         const verified=await verifyTeamWorktree(this.store.folder, source.root,snapshot.id,snapshot.head,abort.signal)
         if(verified.head!==snapshot.head)throw new Error('Roadmap snapshot moved.')
@@ -315,6 +322,9 @@ export class Runs {
         if (root !== session.location) throw new Error('The worker’s checkout changed. Verify its location.')
         project = {...project, root}
       }
+      abort.signal.throwIfAborted()
+      const remainingTokens = remaining ? remaining() : budget?.remaining
+      if (remainingTokens !== undefined && remainingTokens <= 0) throw new Error('Roadmap allowance exhausted.')
       abort.signal.throwIfAborted()
       drop = () => this.dropStream(session.id, abort)
       abort.signal.addEventListener('abort', drop, { once: true })
@@ -331,6 +341,7 @@ export class Runs {
           }
           current.usage = session.usage = usage
           this.save(current)
+          remaining?.()
         },
         changed: path => {
           if (!this.owned(session.id, abort)) return
@@ -370,7 +381,7 @@ export class Runs {
         },
         permission: description => this.permission(session, description, abort.signal),
       }
-      const job: Job = { session, project, prompt, hooks, signal: abort.signal }
+      const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens }
       try {
         if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
         else disconnected = (await runCli(job)) === 'disconnected'

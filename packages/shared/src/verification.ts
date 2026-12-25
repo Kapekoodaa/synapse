@@ -1,5 +1,5 @@
 export const tools = {
-  typescript: 'TypeScript + changed Vitest units',
+  typescript: 'TypeScript + changed Vitest and Playwright files',
   eslint: 'ESLint on changed source files',
   vite: 'Vite production build',
   playwright: 'Playwright tests',

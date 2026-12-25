@@ -226,3 +226,17 @@ it('holds approved patches outside the project when combined checks fail', async
     check.mockRestore()
   }
 }, 30000)
+
+it('stops within the lead turn before workers dispatch and renews only on resume',async()=>{
+  await maps.command(project,{action:'start',confirm:true,plan:{...plan,steps:[step('One')],tokenBudget:4}})
+  const paused=await finish()
+  expect(paused.status).toBe('paused')
+  expect(paused.tokens).toBe(4)
+  expect(paused.runStartTokens).toBe(0)
+  expect(vi.mocked(runCli)).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(runCli).mock.calls[0][0].remainingTokens).toBe(4)
+  await command('resume',paused)
+  const next=await finish()
+  expect(next.runStartTokens).toBe(4)
+  expect(next.tokens).toBeGreaterThanOrEqual(8)
+},30000)

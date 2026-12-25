@@ -9,7 +9,7 @@ import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
 import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
+type State = { tools?: number; completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -121,7 +121,13 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
   if (type === 'tool_call') {
     state.afterTool = true
     if (obj.subtype === 'completed') return
-    job.hooks.event('tool', grokToolLabel(obj))
+    const label = grokToolLabel(obj)
+    if (managedGrok(job)) {
+      if (label === 'shell') throw new Error('Shell unavailable to this Grok assignment. Use isolated checks in Synapse.')
+      state.tools = (state.tools ?? 0) + 1
+      if (state.tools > 2 * grokTurns(job)) throw new Error('Grok tool limit reached. Inspect the worktree and narrow the assignment before resuming.')
+    }
+    job.hooks.event('tool', label)
     return
   }
   if (type === 'result') {
@@ -171,14 +177,36 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
   else if (partType === 'tool_use' || type === 'tool_use') job.hooks.event('tool', str(part.tool) || str(part.name) || 'tool')
 }
 
+function managedGrok(job: Job) {
+  return job.session.planningRoadmap || job.session.team?.workflow === 'milestone'
+}
+
+// Grok can report an entire tool loop only at exit. Limit the loop itself
+// and shorten it near exhaustion. This is a dispatch heuristic, not billing.
+function grokTurns(job: Job) {
+  const max = job.session.writable ? 24 : 16
+  return job.remainingTokens === undefined ? max : Math.max(1, Math.min(max, Math.floor(job.remainingTokens / 16000)))
+}
+
+function grokPrompt(job: Job) {
+  const tools = job.session.writable ? 'Read, Glob, Grep, Edit and Write' : 'Read, Glob and Grep'
+  return [
+    'Execution constraints for this assignment: only ' + tools + ' are available.',
+    'No shell, command runner, package installation, browser or delegation is available. Never attempt them or search for alternatives.',
+    'Synapse runs configured checks separately. If asked to run tests, write requested test files only when authorized, then report what remains unverified. Never claim a test passed without supplied results.',
+    'Read only necessary files. Finish with the requested output format within ' + grokTurns(job) + ' turns.',
+    job.prompt,
+  ].join('\n')
+}
+
 function grokArgs(job: Job): string[] {
-  const milestone = job.session.planningRoadmap || job.session.team?.workflow === 'milestone'
+  const milestone = managedGrok(job)
   const mode = job.session.writable ? 'default' : milestone ? 'dontAsk' : 'plan'
   const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', mode]
   if (milestone) {
     // Plan mode may end at a plan approval in a noninteractive session.
     // Use an explicit read-only tool set for non-writers instead.
-    args.push('--no-plan', '--tools', job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
+    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
   }
   // Headless Grok can't prompt for an edit. Only grant file edits relative to
   // a verified, opted-in worker checkout. Never auto-approve shell commands.
@@ -273,7 +301,7 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
     job.signal.addEventListener('abort', stop, {once: true})
     stdin.on('error', () => undefined)
     if (job.signal.aborted) stop()
-    else stdin.end(job.prompt)
+    else stdin.end(provider === 'grok' && managedGrok(job) ? grokPrompt(job) : job.prompt)
   })
   rl.close()
   // The provider may close before its tools. Do not release the session early.

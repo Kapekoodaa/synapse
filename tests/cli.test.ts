@@ -6,7 +6,7 @@ import type { Hooks, Job, Project, Session } from '../packages/shared/src/model'
 
 type SpawnCall = { file: string; args: string[]; cwd: string; detached: boolean; shell: boolean; windowsHide: boolean }
 type Script = { stdout?: string; stderr?: string; code: number | null; hang?: boolean }
-type FakeChild = { pid?: number; exitCode: number | null; signalCode: NodeJS.Signals | null; killed: boolean; killCalls: number }
+type FakeChild = { prompt?:string; pid?: number; exitCode: number | null; signalCode: NodeJS.Signals | null; killed: boolean; killCalls: number }
 
 const spawnState = vi.hoisted(() => ({
   calls: [] as SpawnCall[],
@@ -56,6 +56,10 @@ vi.mock('node:child_process', async (importOriginal) => {
       },
     })
     spawnState.children.push(child as unknown as FakeChild)
+    stdin.on('data', data => {
+      const fixture=child as unknown as FakeChild
+      fixture.prompt=(fixture.prompt??'')+data.toString()
+    })
     stdin.once('finish', () => {
       if (script.hang) return
       if (script.stderr) stderr.write(script.stderr)
@@ -499,4 +503,27 @@ it('never accepts a Grok milestone response cut off before the terminal event',a
   const {h,messages}=hooks()
   await runCli(job({hooks:h,session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:0,role:'Lead',brief:''}})}))
   expect(messages).toEqual([])
+})
+
+describe('bounded Grok milestone assignments',()=>{
+  const managed=(writable:boolean)=>session({writable,team:{workflow:'milestone',leadId:'s1',index:1,role:'Builder',brief:''}})
+  it.each([[true,undefined,24],[false,undefined,16],[true,48000,3]] as const)(
+    'limits provider turns and states the actual tool boundary (%s, %s)',async (writer,remainingTokens,turns)=>{
+      spawnState.scripts.push({stdout:'{"type":"system","session_id":"x"}\n',code:0})
+      await runCli(job({hooks:hooks().h,session:managed(writer),remainingTokens}))
+      const args=spawnState.calls[0].args
+      expect(args[args.indexOf('--max-turns')+1]).toBe(String(turns))
+      expect(args[args.indexOf('--tools')+1]).toBe(writer?'Read,Glob,Grep,Edit,Write':'Read,Glob,Grep')
+      expect(spawnState.children[0].prompt).toContain('No shell')
+      expect(spawnState.children[0].prompt).toMatch(/hello$/)
+    })
+  it.each(['shell','read'])('ends an unavailable or excessive %s tool loop without accepting a verdict',async name=>{
+    spawnState.scripts.push({stdout:[{type:'system',session_id:'x'},
+      ...Array.from({length:3},()=>({type:'tool_call',subtype:'started',name})),
+      {type:'result',session_id:'x',result:'APPROVED'}].map(value=>JSON.stringify(value)).join('\n')+'\n',code:0})
+    const {h,events,messages}=hooks()
+    await runCli(job({hooks:h,session:managed(false),remainingTokens:16000}))
+    expect(messages).toEqual([])
+    expect(events.some(e=>e.type==='error'&&/Shell unavailable|tool limit/.test(e.text))).toBe(true)
+  })
 })

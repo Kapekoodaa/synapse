@@ -1,3 +1,4 @@
+import {browserCheck} from './browserCheck'
 import {homedir} from 'node:os'
 import type {Verification,VisualEvidence} from '../../../packages/shared/src/verification'
 import {visualProbe} from './visualProbe'
@@ -6,7 +7,7 @@ import {lstat} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export type CheckResult = {status:'passed'|'failed'|'unavailable'; summary:string}
-type Command = {name:string; args:string[]; executable?:string; browser?:boolean; frames?:VisualEvidence[]}
+type Command = {name:string; args:string[]; executable?:string; browser?:boolean; playwright?:boolean; frames?:VisualEvidence[]}
 
 // Only explicit argument vectors, never shell strings or the caller's environment.
 // Never give tests a writable checkout or retry outside the sandbox.
@@ -34,13 +35,18 @@ async function execute(command:Command, checkout:string, modules:string, signal:
     child.stdout.on('data',read)
     child.stderr.on('data',read)
     const stop = () => { child.kill('SIGKILL') }
-    const timer = setTimeout(stop, 90000)
+    const timer = setTimeout(stop, command.playwright?600000:90000)
     signal.addEventListener('abort',stop,{once:true})
     child.once('error',()=>resolve({status:'unavailable',summary:command.name+' sandbox unavailable'}))
     child.once('close',code=>{
       clearTimeout(timer)
       signal.removeEventListener('abort',stop)
       let success = code===0
+      const count=command.playwright?output.match(/^SYNAPSE_PLAYWRIGHT_PASSED ([1-9]\d{0,6})$/m)?.[1]:undefined
+      if(command.playwright&&!count)success=false
+      const failed=command.playwright&&output.match(/^SYNAPSE_PLAYWRIGHT_FAILED (\d{1,7}) (\d{1,7}) (\d{1,7})$/m)
+      const details=failed?[failed[1]+' failed, '+failed[2]+' skipped, '+failed[3]+' flaky']:
+        command.playwright&&output.includes('SYNAPSE_PLAYWRIGHT_MISSING')?['A changed spec did not run.']:[]
       if(command.frames){
         for(const line of output.split('\n')){
           if(!line.startsWith('SYNAPSE_FRAME ')||command.frames.length>=2)continue
@@ -63,13 +69,25 @@ async function execute(command:Command, checkout:string, modules:string, signal:
         : []
       const status = unavailable ? 'unavailable' : success ? 'passed' : 'failed'
       const evidence=command.frames?.map(f=>f.width+'px '+f.errors+' errors '+(f.violations===null?'axe unavailable':f.violations+' serious accessibility issues')+(f.overflow?' overflow':''))??[]
-      resolve({status,summary:[command.name,status,...codes,...locations,...evidence].join(' ')})
+      resolve({status,summary:[command.name,status,...count?['('+count+' tests)']:[],...details,...codes,...locations,...evidence].join(' ')})
     })
   })
 }
 
-export async function milestoneChecks(root:string, checkout:string, paths:string[], signal:AbortSignal):Promise<CheckResult> {
+function changedSpecs(paths:string[]){
+  return paths.filter(path=>/\.spec\.[cm]?[jt]sx?$/.test(path))
+}
+
+async function browserTests(checkout:string,modules:string,signal:AbortSignal,files:string[],full=false){
+  if(process.platform!=='linux'||!modules||!(await lstat(join(modules,'@playwright/test/cli.js')).catch(()=>null))?.isFile())
+    return {status:'unavailable' as const,summary:'Playwright unavailable. Install @playwright/test and Chromium.'}
+  return execute({name:full?'Playwright':'Changed Playwright specs',browser:true,playwright:true,
+    args:['-e',browserCheck,'--',full?'full':'changed',...files]},checkout,modules,signal)
+}
+
+export async function milestoneChecks(root:string, checkout:string, paths:string[], signal:AbortSignal,fullBrowser=false):Promise<CheckResult> {
   const modules = join(root,'node_modules')
+  const specs=changedSpecs(paths)
   const tests = paths.filter(path=>/\.test\.[cm]?[jt]sx?$/.test(path))
   const unavailable:CheckResult = {status:'unavailable',summary:'Checks unavailable. Requires Linux, bubblewrap, local TypeScript, tsconfig.json and Vitest for changed unit tests.'}
   if (process.platform !== 'linux' || !(await lstat(modules).catch(()=>null))?.isDirectory() ||
@@ -83,6 +101,10 @@ export async function milestoneChecks(root:string, checkout:string, paths:string
   const results:CheckResult[] = []
   for (const command of commands) {
     results.push(await execute(command,checkout,modules,signal))
+    signal.throwIfAborted()
+  }
+  if(specs.length&&!fullBrowser&&results.every(r=>r.status==='passed')){
+    results.push(await browserTests(checkout,modules,signal,specs))
     signal.throwIfAborted()
   }
   return {
@@ -106,19 +128,19 @@ export async function verifySelection(root:string, checkout:string, paths:string
   const installed=(await lstat(modules).catch(()=>null))?.isDirectory()
   const results:CheckResult[]=[]
   for(const tool of tools){
-    if(tool==='typescript'){results.push(await milestoneChecks(root,checkout,paths,signal));continue}
+    if(tool==='typescript'){results.push(await milestoneChecks(root,checkout,paths,signal,tools.includes('playwright')));continue}
+    if(tool==='playwright'){results.push(await browserTests(checkout,installed?modules:'',signal,changedSpecs(paths),true));signal.throwIfAborted();continue}
     const source=paths.filter(path=>/\.[cm]?[jt]sx?$/.test(path)).map(p=>'./'+p)
-    const commands:Record<Exclude<Verification,'typescript'>,Command|undefined>={
+    const commands:Record<Exclude<Verification,'typescript'|'playwright'>,Command|undefined>={
       eslint:source.length?{name:'ESLint',args:['/node_modules/eslint/bin/eslint.js',...source]}:undefined,
       vite:{name:'Vite build',args:['/node_modules/vite/bin/vite.js','build','--configLoader','native','--outDir','/tmp/build']},
-      playwright:{name:'Playwright',browser:true,args:['/node_modules/@playwright/test/cli.js','test','--workers=1','--output=/tmp/tests','--reporter=line']},
       python:{name:'pytest',executable:'/usr/bin/python3',args:['-B','-m','pytest','-q','-p','no:cacheprovider']},
       rust:{name:'Cargo',executable:'/usr/bin/cargo',args:['test','--locked','--offline','--target-dir','/tmp/target']},
       visual:{name:'Visual check',browser:true,frames,args:['-e',visualProbe]},
       custom:customArgs(custom)?{name:'Custom check',...customArgs(custom)!}:undefined,
     }
     const command=commands[tool]
-    const needsModules=['eslint','vite','playwright','visual'].includes(tool)
+    const needsModules=['eslint','vite','visual'].includes(tool)
     const required=tool==='visual'?['vite/dist/node/index.js','@playwright/test/package.json']:command?.args.slice(0,1)??[]
     const available=!needsModules||installed&&(await Promise.all(required.map(file=>
       lstat(join(modules,file.replace(/^\/node_modules\//,''))).then(stat=>stat.isFile(),()=>false)))).every(Boolean)
