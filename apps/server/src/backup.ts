@@ -1,3 +1,4 @@
+import {milestoneLimits} from './milestoneLimits'
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -17,12 +18,13 @@ const phases = z.enum(['preparing', 'planning', 'workers', 'reviewing', 'repairi
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
 const milestone = z.strictObject({
   workflow: z.literal('milestone'),
+  retries: z.number().int().min(0).max(2).optional(),
   priorTokens: z.number().int().nonnegative().optional(),
-  repairs: z.union([z.literal(0), z.literal(1)]).optional(),
+  repairs: z.number().int().min(0).max(5).optional(),
   reviewRevision: digest.optional(),
   verdict: z.enum(['approved','changes','unverified']).optional(),
   checkpoint: z.strictObject({
-    step: phases, autoRepair:z.boolean(), commit:z.string().regex(TEAM_SHA).optional(), goalHash:digest,
+    step: phases, ...milestoneLimits.shape, commit:z.string().regex(TEAM_SHA).optional(), goalHash:digest,
     references:z.array(z.strictObject({path:z.string().max(500), revision:digest})).max(50),
   }).optional(),
 })

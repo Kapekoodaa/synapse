@@ -1,4 +1,4 @@
-# Synapse 0.1.0-alpha.9
+# Synapse 0.1.0-alpha.10
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -6,13 +6,19 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 
 1. Open a local Git repository with at least one commit. In **New session**, select **Milestone** and describe a change and its acceptance criteria. You can also choose **Project goal → Use next milestone**.
 2. Select a signed-in provider. **Prompt Engineer** can refine the request first. Accepting a draft clears edit permissions. Accepting suggested workers switches to a custom team.
-3. Allow Builder to edit a separate Git worktree. Optionally authorize one repair and a second review. Select **Run milestone**. The four roles use the same provider for up to five turns, or seven with repair enabled.
+3. Allow Builder to edit a separate Git worktree. Optionally allow repairs and re-review. Expand **Parallel work and limits** to add a Test Builder or set limits. Select **Run milestone**.
 4. Watch the **Agent wall**. Lead plans the work. Builder edits a checkout of the latest commit while Verifier examines the starting project. Reviewer receives the proposed patch and Verifier’s checklist. Lead summarizes what happened.
 5. Open **Review** on Builder to inspect the diff. Only **Apply to project** changes the original checkout through Synapse. Review the patch yourself even after agent approval. An agent verdict does not demonstrate that tests passed.
 
+With **Test Builder** enabled, two writers work concurrently in separate checkouts while Verifier prepares a checklist. Synapse combines compatible test changes in Builder’s checkout for one review. Conflicts pause the run and preserve both copies. Grok milestone agents can search and read files. Writers can also edit and write inside their worktrees. Run the tests yourself before applying changes.
+
+Repairs require permission. Choose up to five rounds of changes and re-review. Grok retries are off by default. Allow one or two retries per agent to continue an incomplete turn or a missing patch in the same session. Provider errors and cancellations stop the attempt.
+
+The optional team timer stops the run. The reported token budget pauses new turns once usage reaches the limit. Parallel turns can exceed it and providers may omit usage. Confirming **Resume** renews time and token allowances.
+
 The worktree excludes uncommitted changes. Readers see the original checkout, including local edits. Provider permissions still apply. Only run trusted projects. Selected notes go to the team. Automatic review skips empty, unsupported, oversized or potentially sensitive patches. Review those manually.
 
-Drag a divider or focus it and use the arrow keys to resize panes. Open a single conversation for full history or acceptance checks. Use **Agent wall** to return. The resource display shows host CPU and RAM and provider-reported tokens. Check quota on demand for Codex or Grok. OpenCode may not report quota.
+Drag a divider or focus it and use the arrow keys to resize panes. Use **Focus Builder** on a wide wall, or expand any pane and press Escape to return. A quiet indicator means 90 seconds without a log entry. Open a single conversation for full history or acceptance checks. Use **Agent wall** to return. The resource display shows host CPU and RAM and provider-reported tokens and costs when available. Check quota on demand for Codex or Grok. OpenCode may not report quota.
 
 After a stop or restart, open the lead and choose **Resume** to confirm the saved checkpoint. No work restarts automatically. Completed assignments are retained. If the commit, notes or saved goal no longer match, inspect the existing worktree before starting again.
 
@@ -37,17 +43,21 @@ Direct Codex is the default. Choose automatic routing or prefer an account. Befo
 
 **Undo patch** is available for patches applied during the current server lifetime. It checks the worker revision, project commit, staged changes and destination file contents before reversing. Keep the worktree until review is complete.
 
+## Packages
+
+Download the archive for your platform and the matching checksum from the [Alpha 10 prerelease](https://github.com/Kapekoodaa/synapse/releases/tag/v0.1.0-alpha.10).
+
 ## Run on Windows x64
 
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.9-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.10-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.9-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.10-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -55,11 +65,11 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 
 ## Install on Linux x86_64
 
-Download the archive and checksum from the [Alpha 9 prerelease](https://github.com/Kapekoodaa/synapse/releases/tag/v0.1.0-alpha.9). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
+Download the archive and checksum from the [Alpha 10 prerelease](https://github.com/Kapekoodaa/synapse/releases/tag/v0.1.0-alpha.10). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.9-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.9-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.10-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.10-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

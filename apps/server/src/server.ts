@@ -1,3 +1,4 @@
+import {milestoneLimits} from './milestoneLimits'
 import {saveComposer} from './composerDrafts'
 import {briefRoutes} from './briefs'
 import Fastify from 'fastify'
@@ -50,7 +51,7 @@ const turn=z.object({
   expected:z.array(z.object({path,revision})).max(50).optional()
 })
 const group = turn.extend({projectId:id, provider:z.enum(providers), model})
-const milestone = group.extend({allowEdits:z.literal(true), autoRepair:z.boolean()}).strict()
+const milestone = group.extend({allowEdits:z.literal(true), ...milestoneLimits.shape}).strict()
 const team = group.extend({
   workers:z.array(z.strictObject({
     provider:z.enum(providers).optional(),
@@ -328,7 +329,7 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
      && await patchFingerprint(project.root,git).catch(()=>null)===receipt.fingerprint ? receipt.revision : undefined
    const worker = store.session(r.params.id)
    const lead = worker.team?.workflow && store.session(worker.team.leadId).team
-   const verdict = !lead ? undefined : lead.reviewRevision && lead.reviewRevision !== reviewRevision(worker.id, base, git)
+   const verdict = !lead || worker.team?.index !== 1 ? undefined : lead.reviewRevision && lead.reviewRevision !== reviewRevision(worker.id, base, git)
      ? 'stale' : lead.verdict
    return {git,...review,undoRevision,verdict}
  })

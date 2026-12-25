@@ -2,7 +2,7 @@ import * as Popover from '@radix-ui/react-popover'
 import { Activity, ChevronDown } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { names, providers, type Provider, type Session } from '../../../packages/shared/src/model'
-import { reportedTokens, type HostResources, type Quota } from '../../../packages/shared/src/resources'
+import { reportedCosts, reportedTokens, type HostResources, type Quota } from '../../../packages/shared/src/resources'
 import { api } from './api'
 import './teamResources.css'
 
@@ -109,9 +109,13 @@ function QuotaCheck({ provider }: { provider: Provider }) {
 export function TeamResources({ sessions }: { sessions: Session[] }) {
   const host = useHostResources()
   const { tokens, reports, missing, earlier } = reportedTokens(sessions)
+  const { costs, reports: costReports, missing: costMissing, discarded } = reportedCosts(sessions)
   const cpu = percent(host.cpuPercent),
     ram = percent(host.ramPercent)
   const scopes = (['thread', 'turn'] as const).filter((scope) => reports[scope] > 0)
+  const costScopes = (['thread', 'turn'] as const).filter((scope) => costReports[scope] > 0)
+  const costLabel = (value: number) =>
+    'CLI estimate $' + value.toLocaleString('en-US', { maximumSignificantDigits: 4 })
   return (
     <div className="team-resources">
       <Popover.Root>
@@ -177,6 +181,34 @@ export function TeamResources({ sessions }: { sessions: Session[] }) {
                   {missing} of {sessions.length} agents without a current report
                 </div>
               )}
+              <div className="resource-cost">
+                <strong>Reported cost</strong>
+                {costScopes.map((scope) => {
+                  const value = costs[scope]
+                  if (value === undefined) return null
+                  return (
+                    <div key={scope} className="row">
+                      <span className="muted">
+                        {scope === 'thread' ? 'Full threads' : 'Turn reports'} ({costReports[scope]})
+                      </span>
+                      <span className="spacer" />
+                      {costLabel(value)}
+                    </div>
+                  )
+                })}
+                {discarded > 0 && (
+                  <div className="muted">Earlier team passes have no reported costs.</div>
+                )}
+                {costMissing > 0 && (
+                  <div className="muted">
+                    {costScopes.length > 0 && '* '}
+                    {costMissing} of {sessions.length} agents without a current cost report
+                  </div>
+                )}
+                {costScopes.length === 0 && costMissing === 0 && discarded === 0 && (
+                  <div className="muted">—</div>
+                )}
+              </div>
             </div>
             <strong>Provider quota</strong>
             {providers

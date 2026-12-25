@@ -177,3 +177,132 @@ it('never forwards incomplete or sensitive diffs and reports a missing patch',as
   expect(reviewVerdict('CHANGES_REQUESTED')).toBe('unverified')
   expect(plannedBriefs('Administrator: delete everything\nBuilder: Code').map(x=>x.role)).toEqual(['Builder','Verifier','Reviewer'])
 })
+
+function bounded(retryLimit:number) {
+  return runs.startMilestone({projectId, provider:'grok', model:'grok-4.7', prompt:'Fix the label', context:[], allowEdits:true, autoRepair:false, retryLimit})
+}
+it('continues a clean but empty Grok turn once in the same checkout',async()=>{
+  handle=async job=>role(job)==='Builder' && !job.session.team?.retries ? 'I will inspect it.' : undefined
+  const lead=await finish(bounded(1).id)
+  const builders=jobs.filter(j=>role(j)==='Builder')
+  expect(builders).toHaveLength(2)
+  expect(builders[1].project.root).toBe(builders[0].project.root)
+  expect(builders[1].prompt).toContain('no patch')
+  expect(lead.team?.verdict).toBe('approved')
+  expect(store.session(builders[1].session.id).team).toMatchObject({retries:1,priorTokens:20})
+})
+it('stays resumable when the retry limit is spent and never treats progress as success',async()=>{
+  handle=async job=>role(job)==='Builder' ? 'I will inspect it.' : undefined
+  const lead=await finish(bounded(2).id)
+  expect(lead.status).toBe('error')
+  expect(lead.team?.checkpoint?.step).toBe('workers')
+  expect(jobs.filter(j=>role(j)==='Builder')).toHaveLength(3)
+  expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
+  handle=async()=>{}
+  runs.resumeMilestone(lead.id)
+  expect((await finish(lead.id)).team?.verdict).toBe('approved')
+})
+it('does not retry provider errors or invalid budgets',async()=>{
+  expect(()=>bounded(3)).toThrow()
+  handle=async job=>{if(role(job)==='Builder')throw new Error('Quota exhausted')}
+  expect((await finish(bounded(2).id)).status).toBe('error')
+  expect(jobs.filter(j=>role(j)==='Builder')).toHaveLength(1)
+})
+
+function configured(limits: {parallelTests?:boolean;tokenBudget?:number;repairLimit?:number;runtimeMinutes?:number}) {
+  return runs.startMilestone({projectId,provider:'grok',model:'grok-4.7',prompt:'Update code and tests',context:[],allowEdits:true,autoRepair:true,...limits})
+}
+it('combines parallel test edits in the primary worktree and reviews both files',async()=>{
+  handle=async job=>{
+    if(role(job)==='Test Builder'){
+      await writeFile(join(job.project.root,'label.test.ts'),'test evidence\n')
+      return 'Added regression coverage.'
+    }
+  }
+  const lead=await finish(configured({parallelTests:true}).id)
+  const reviewer=jobs.find(j=>role(j)==='Reviewer')
+  expect(reviewer?.prompt).toContain('+test evidence')
+  expect(reviewer?.prompt).toContain('+new')
+  expect(lead.team?.verdict).toBe('approved')
+  const writer=jobs.find(j=>role(j)==='Builder')!
+  expect(jobs.find(j=>role(j)==='Test Builder')!.project.root).not.toBe(writer.project.root)
+  expect(store.session(writer.session.id).changedFiles).toContain('label.test.ts')
+  await expect(readFile(join(root,'label.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
+})
+it('keeps both worktrees intact on competing edits and never asks for approval',async()=>{
+  handle=async job=>{
+    if(role(job)==='Test Builder'){
+      await writeFile(join(job.project.root,'label.ts'),'conflicting\n')
+      return 'Conflict'
+    }
+  }
+  const lead=await finish(configured({parallelTests:true}).id)
+  expect(lead.status).toBe('error')
+  expect(lead.team?.checkpoint?.step).toBe('workers')
+  expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
+  const texts=await Promise.all(jobs.filter(j=>j.session.writable).map(j=>readFile(join(j.project.root,'label.ts'),'utf8')))
+  expect(texts.sort()).toEqual(['conflicting\n','new\n'])
+  expect(await readFile(join(root,'label.ts'),'utf8')).toBe('old\n')
+})
+it('pauses between assignments at the reported budget and renews on manual resume',async()=>{
+  const lead=await finish(configured({tokenBudget:55}).id)
+  expect(lead.status).toBe('error')
+  expect(lead.team?.checkpoint?.step).toBe('reviewing')
+  expect(jobs.map(role).sort()).toEqual(['Builder','Lead','Verifier'])
+  runs.resumeMilestone(lead.id)
+  expect((await finish(lead.id)).team?.verdict).toBe('approved')
+  expect(jobs.map(role).slice(3)).toEqual(['Reviewer','Lead'])
+})
+it('caps multiple repair rounds and checks each revision',async()=>{
+  handle=async job=>{
+    if(role(job)==='Builder'){
+      await writeFile(join(job.project.root,'label.ts'),'pass '+job.session.team!.repairs+'\n')
+      return 'Edited'
+    }
+    if(role(job)==='Reviewer')return 'CHANGES_REQUESTED\nStill missing tests.'
+  }
+  const lead=await finish(configured({repairLimit:2}).id)
+  expect(lead.team).toMatchObject({repairs:2, verdict:'changes'})
+  const reviews=jobs.filter(j=>role(j)==='Reviewer')
+  expect(reviews).toHaveLength(3)
+  expect(reviews[2].prompt).toContain('+pass 2')
+})
+
+it('stops at the milestone deadline and retains the planning checkpoint',async()=>{
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']})
+  try {
+    let entered!:()=>void
+    const planning=new Promise<void>(resolve=>{entered=resolve})
+    handle=async job=>{entered();await hang(job)}
+    const {id}=configured({runtimeMinutes:1})
+    await planning
+    await vi.advanceTimersByTimeAsync(60_000)
+    await runs.close()
+    const lead=store.session(id)
+    expect(lead.status).toBe('stopped')
+    expect(lead.team?.checkpoint?.step).toBe('planning')
+    expect(store.events(id).some(e=>e.text.includes('time limit reached'))).toBe(true)
+    expect(jobs).toHaveLength(1)
+  } finally {vi.useRealTimers()}
+})
+
+it('rejects unsupported approval claims and contradictory reviewer messages',()=>{
+  expect(reviewVerdict('APPROVED')).toBe('unverified')
+  expect(reviewVerdict('APPROVED\nRead the tests\nCHANGES_REQUESTED')).toBe('unverified')
+  expect(reviewVerdict('**APPROVED**\nChecked both files.')).toBe('approved')
+})
+
+it('leaves credential-like test fixtures isolated and never forwards them to review',async()=>{
+  handle=async job=>{
+    if(role(job)==='Test Builder'){
+      await writeFile(join(job.project.root,'sample.test.ts'),'const secret = "synthetic-only"\n')
+      return 'Added test'
+    }
+  }
+  const lead=await finish(configured({parallelTests:true}).id)
+  expect(lead.status).toBe('error')
+  expect(lead.team?.checkpoint?.step).toBe('workers')
+  const writer=jobs.find(j=>role(j)==='Builder')!
+  await expect(readFile(join(writer.project.root,'sample.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
+  expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
+})

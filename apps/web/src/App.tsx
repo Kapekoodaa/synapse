@@ -1470,8 +1470,12 @@ export default function App() {
           <strong>{openSession.title}</strong>
           <p>Continue from “{phaseLabel[checkpoint.step]}” with {names[openSession.provider]}. Completed assignments are kept.
             The next turns use your provider quota.</p>
+          {checkpoint.parallelTests && <p>Test Builder can also edit its own worktree. The combined patch stays in Builder’s checkout.</p>}
+          {!!checkpoint.retryLimit && <p>Up to {checkpoint.retryLimit} Grok continuations per agent, including earlier attempts.</p>}
+          {!!checkpoint.runtimeMinutes && <p>New time allowance of {checkpoint.runtimeMinutes} minutes.</p>}
+          {!!checkpoint.tokenBudget && <p>New allowance of {checkpoint.tokenBudget.toLocaleString()} reported tokens. Concurrent turns can exceed it.</p>}
           <p>Builder can continue in its separate worktree. {checkpoint.autoRepair
-            ? 'The original one-repair limit still applies.' : 'Automatic repairs are off.'} You still decide what to apply.</p>
+            ? 'The original repair limit (' + (checkpoint.repairLimit ?? 1) + ') still applies.' : 'Automatic repairs are off.'} You still decide what to apply.</p>
           <div className="row">
             <button type="button" className="btn" onClick={()=>setResumeId('')}>Cancel</button>
             <button type="button" className="btn primary" onClick={()=>{

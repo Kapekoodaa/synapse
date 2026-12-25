@@ -1,3 +1,4 @@
+import { grokToolLabel } from './grokTool'
 import { spawn } from 'node:child_process'
 import { stopProviderProcess } from './providerProcess'
 import { accessSync, constants, statSync } from 'node:fs'
@@ -8,7 +9,7 @@ import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
 import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
+type State = { completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -108,6 +109,7 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
       // The CLI's result concatenates every public message. Only the final
       // response after tool use is the report or review verdict.
       if (state.afterTool && state.text) {
+        state.progress = (state.progress ?? '') + state.text
         job.hooks.event('info', state.text)
         state.text = ''
       }
@@ -119,9 +121,7 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
   if (type === 'tool_call') {
     state.afterTool = true
     if (obj.subtype === 'completed') return
-    const key = rec(obj.tool_call) ? Object.keys(obj.tool_call).find(k=>/^[a-zA-Z]{1,32}ToolCall$/.test(k)) : undefined
-    const name = key?.replace(/ToolCall$/, '').replace(/[A-Z]/g, c=>' '+c.toLowerCase())
-    job.hooks.event('tool', str(obj.name) || str(obj.tool_name) || name || 'tool')
+    job.hooks.event('tool', grokToolLabel(obj))
     return
   }
   if (type === 'result') {
@@ -129,8 +129,20 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
     identify(job,state,str(obj.session_id))
     const usage = grokTurnUsage(obj, state.session)
     if (usage) job.hooks.usage?.(usage)
-    if (obj.is_error === true) job.hooks.event('error', result || 'Grok reported an error')
-    else if (result && !state.seen) takeText(job, state, result)
+    if (obj.is_error === true || (obj.subtype && obj.subtype !== 'success')) {
+      job.hooks.event('error', 'Grok did not finish successfully. Check the provider session.')
+      return
+    }
+    state.completed = true
+    if (state.afterTool || !state.seen) {
+      // Some CLI versions put the last answer only in result. Strip the
+      // exact public transcript prefix, never replay a pre-tool status.
+      const prefix = (state.progress ?? '') + state.text
+      if (state.text) job.hooks.event('info', state.text)
+      state.text = ''
+      if (result.startsWith(prefix)) takeText(job, state, result.slice(prefix.length))
+      state.afterTool = false
+    }
     return
   }
   if (type === 'error') job.hooks.event('error', str(obj.message) || str(obj.error) || 'Grok error')
@@ -160,7 +172,14 @@ function openLine(job: Job, state: State, obj: Record<string, unknown>): void {
 }
 
 function grokArgs(job: Job): string[] {
-  const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', job.session.writable ? 'default' : 'plan']
+  const milestone = job.session.team?.workflow === 'milestone'
+  const mode = job.session.writable ? 'default' : milestone ? 'dontAsk' : 'plan'
+  const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', mode]
+  if (milestone) {
+    // Plan mode may end at a plan approval in a noninteractive session.
+    // Use an explicit read-only tool set for non-writers instead.
+    args.push('--no-plan', '--tools', job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
+  }
   // Headless Grok can't prompt for an edit. Only grant file edits relative to
   // a verified, opted-in worker checkout. Never auto-approve shell commands.
   if (job.session.writable && job.session.team?.base && job.session.team.index > 0) {
@@ -265,7 +284,12 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
   }
   if(protocolError)throw protocolError
   if (code === 0 && !state.session)throw new Error('No session ID was returned. Check provider sign-in and version.')
-  if (state.text && state.session) job.hooks.message(state.text)
+  if (state.text && state.session) {
+    if (provider === 'grok' && (state.afterTool || (!state.completed && job.session.team?.workflow === 'milestone'))) {
+      job.hooks.event('info', state.text)
+    }
+    else job.hooks.message(state.text)
+  }
   if (remote && (code === 255 || code === null)) {
     const reason = err.trim() || 'The SSH connection ended unexpectedly.'
     const identified = Boolean(state.session || job.session.externalId)

@@ -62,6 +62,12 @@ createInterface({input:process.stdin}).on('line',line=>{
       finish('Flag implemented')
       return
     }
+    if(text.includes('team worker with role Test Builder')){
+      if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
+      writeFileSync(join(process.cwd(),'flag.test.ts'),'// Regression check for the test flag')
+      finish('Test implemented')
+      return
+    }
     if(text.includes('team worker with role Verifier')){
       finish('Check the flag default')
       return
@@ -696,8 +702,40 @@ test('runs a milestone, shows all four conversations and requires manual applica
   const start = await split.getAttribute('aria-valuenow')
   await split.press('ArrowRight')
   expect(await split.getAttribute('aria-valuenow')).not.toBe(start)
+  const resized = await split.getAttribute('aria-valuenow')
+  const rows = wall.getByRole('separator',{name:'Resize rows'})
+  const rowStart = await rows.getAttribute('aria-valuenow')
+  const focus = wall.getByRole('button',{name:'Focus Builder',exact:true})
+  await expect(focus).toBeVisible()
+  await expect(focus).toHaveAttribute('aria-pressed','false')
+  const grid = wall.locator('.wall-grid')
+  const builderPane = wall.locator('.wall-pane').filter({has:page.getByRole('heading',{name:'Builder',exact:true})})
+  await focus.click()
+  await expect(focus).toHaveAttribute('aria-pressed','true')
+  for(const name of ['Lead','Builder','Verifier','Reviewer']){
+    await expect(wall.getByRole('region',{name:name+' conversation'})).toBeInViewport()
+  }
+  await expect.poll(async () => {
+    const focusedGrid = await grid.boundingBox()
+    const focusedBuilder = await builderPane.boundingBox()
+    if(!focusedGrid || !focusedBuilder) return 0
+    return Math.min(focusedBuilder.width / focusedGrid.width, focusedBuilder.height / focusedGrid.height)
+  }).toBeGreaterThan(0.55)
+  const full = wall.getByRole('button',{name:'Full screen Builder',exact:true})
+  await full.click()
+  await expect.poll(()=>page.evaluate(()=>document.fullscreenElement?.className)).toBe('wall-pane')
+  await wall.getByRole('button',{name:'Exit full screen'}).click()
+  await expect.poll(()=>page.evaluate(()=>!!document.fullscreenElement)).toBe(false)
+  const focusedCols = await split.getAttribute('aria-valuenow')
+  await split.press('ArrowLeft')
+  expect(await split.getAttribute('aria-valuenow')).not.toBe(focusedCols)
+  await focus.click()
+  await expect(focus).toHaveAttribute('aria-pressed','false')
+  await expect.poll(() => split.getAttribute('aria-valuenow')).toBe(resized)
+  await expect.poll(() => rows.getAttribute('aria-valuenow')).toBe(rowStart)
   await wall.getByRole('button',{name:/Team resources and quota/}).click()
   await expect(page.getByText('Provider quota')).toBeVisible()
+  await expect(page.getByText('Reported cost',{exact:true})).toBeVisible()
   await page.keyboard.press('Escape')
   await auditTeam(page)
   await page.reload()
@@ -710,6 +748,9 @@ test('runs a milestone, shows all four conversations and requires manual applica
     await page.setViewportSize({width,height:700})
     await expect(wall).toBeVisible()
     await expect.poll(()=>wall.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+    const focusToggle = wall.getByRole('button',{name:'Focus Builder',exact:true})
+    if(width === 400) await expect(focusToggle).toHaveCount(0)
+    else await expect(focusToggle).toBeVisible()
   }
   await wall.getByRole('button',{name:'Review changes from Builder'}).click()
   const dialog=page.getByRole('dialog')
@@ -720,5 +761,39 @@ test('runs a milestone, shows all four conversations and requires manual applica
   await dialog.getByRole('button',{name:'Apply to project'}).click()
   await expect(dialog).toContainText('Applied 1 file')
   expect((await readFile(path,'utf8')).trim()).toBe('export const flag = true')
+  expect(errors).toEqual([])
+})
+
+test('parallel milestone combines both worktrees for review with explicit limits',async({page})=>{
+  test.setTimeout(60_000)
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.com',
+    '-c','commit.gpgsign=false','-c','core.hooksPath='+(process.platform==='win32'?'NUL':'/dev/null'),...args],
+    {cwd:projectRoot,env:sanitizedGitEnv()})
+  git('init','-q')
+  git('add','README.md')
+  git('commit','--allow-empty','-qm','Parallel baseline')
+  const errors=await openWorkspace(page)
+  await openNewSession(page)
+  await page.getByRole('button',{name:'Milestone',exact:true}).click()
+  await page.getByLabel('Prompt',{exact:true}).fill('Add and test a feature flag')
+  await page.getByLabel('Allow Builder to edit',{exact:false}).check()
+  await page.getByLabel('Allow one repair',{exact:false}).check()
+  await page.getByText('Parallel work and limits').click()
+  await page.getByLabel('Add a Test Builder',{exact:false}).check()
+  await page.getByLabel('Repair limit').selectOption('2')
+  await page.getByLabel('Time limit').selectOption('15')
+  await page.getByLabel('Reported tokens').selectOption('100000')
+  await expect(page.getByText('Up to 10 Codex turns')).toBeVisible()
+  await page.getByRole('button',{name:'Run milestone',exact:true}).click()
+  const wall=page.getByRole('region',{name:'Agent wall',exact:true})
+  await expect(wall).toContainText('Review approved',{timeout:20_000})
+  await expect(wall.locator('.wall-pane')).toHaveCount(5)
+  await expect(wall.locator('.wall-activity')).toHaveCount(5)
+  await expect(wall.getByText('Review the combined patch in Builder.')).toBeVisible()
+  await expect(wall.getByRole('button',{name:'Review changes from Test Builder'})).toHaveCount(0)
+  await expect(wall.getByRole('button',{name:'Focus Builder'})).toHaveCount(0)
+  await wall.getByRole('button',{name:'Review changes from Builder',exact:true}).click()
+  await expect(page.getByRole('dialog')).toContainText('flag.test.ts')
+  await expect(readFile(join(projectRoot,'flag.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
   expect(errors).toEqual([])
 })

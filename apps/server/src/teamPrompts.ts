@@ -58,7 +58,7 @@ export function leadPrompt(goal: string, notes: Note[], reports: WorkerReport[],
     'Check claims against the evidence available to you. Be honest about incomplete reports and anything you could not verify.',
     ...(review ? [
       'Synapse review result: ' + review,
-      'You have reports, not the patch. Distinguish the review from actual test runs. No changes were applied to the project.',
+      'Use the supplied worker reports. Your checkout excludes their edits. Do not search for the patch there. Distinguish review from actual test runs. No changes were applied to the project.',
       'Summarize what changed, outstanding risks and the next step for the user in a few sentences.',
     ] : writable ? ['Your checkout and the readers’ checkout include local edits. Writer edits are absent here. You have a list of source paths, not their diffs. Never describe a writer’s patch as independently verified or already applied.'] : []),
     ...(writable ? ['Writable workers used separate worktrees. Do not merge or modify those worktrees.'] : []),

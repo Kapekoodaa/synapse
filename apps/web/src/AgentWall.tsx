@@ -1,5 +1,6 @@
+import {AgentActivity} from './AgentActivity'
 import {memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
-import {ArrowDown, Braces, ChevronRight, FileDiff, ListChecks, Maximize2, ScanSearch, Square, Terminal, Workflow} from 'lucide-react'
+import {ArrowDown, Braces, ChevronRight, FileDiff, Fullscreen, ListChecks, Maximize2, Minimize, ScanSearch, Square, Terminal, Workflow} from 'lucide-react'
 import {active, names, type Entry, type Session, type WorkerDraft} from '../../../packages/shared/src/model'
 import {phaseLabel} from '../../../packages/shared/src/team'
 import {MessageBody} from './MessageBody'
@@ -37,6 +38,11 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
   const total = members.length + queued.length
   const summary = phase ? phaseLabel[phase] : lead.status === 'complete' && verdict ? verdicts[verdict] : statuses[lead.status]
   const prompt = events[lead.id]?.find(e => e.type === 'user')?.text
+  const panes = 1 + members.length + queued.length
+  const milestone = lead.team?.workflow === 'milestone' && panes === 4
+  const [gridWidth, setGridWidth] = useState(0)
+  const [focusBuilder, setFocusBuilder] = useState(false)
+  const showFocus = milestone && gridWidth >= 540
   return <section className="agent-wall" aria-label="Agent wall">
     <header className="wall-toolbar">
       <div className="wall-progress" role="status">
@@ -44,13 +50,16 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
         {!!total && <span>{done}/{total} workers complete</span>}
       </div>
       <span className="spacer"/>
+      {showFocus && <button type="button" className="btn sm wall-focus" aria-pressed={focusBuilder}
+        onClick={() => setFocusBuilder(on => !on)}>Focus Builder</button>}
       {resources}
       {onResume && <button type="button" className="btn sm" onClick={onResume}>Resume</button>}
     </header>
-    <WallGrid>
+    <WallGrid focus={showFocus && focusBuilder} onWidth={setGridWidth}>
       {[
         ...[lead, ...members].map(member =>
           <Conversation key={member.id} member={member} assignment={member.team!}
+            combined={member.team?.index===4 && !!lead.team?.workflow && !!lead.team.reviewRevision}
             provider={names[member.provider]} entries={events[member.id] ?? empty}
             stream={active(member) ? streams[member.id] : undefined}
             prompt={member === lead ? undefined : prompt} {...actions}/>),
@@ -66,19 +75,38 @@ interface ConversationProps extends Actions {
   member?: Session
   assignment: WorkerDraft
   queued?: boolean
+  combined?: boolean
   provider: string
   entries: Entry[]
   stream?: string
   prompt?: string
 }
 
-function Conversation({member, assignment, provider, queued, entries, stream, prompt,
+function Conversation({member, assignment, provider, queued, combined, entries, stream, prompt,
   onOpen, onStop, onReview, onApprove}: ConversationProps) {
   const {role, brief} = assignment
   const title = useId()
+  const pane = useRef<HTMLElement>(null)
+  const [full,setFull] = useState(false)
+  const [blocked,setBlocked] = useState(false)
+  useLayoutEffect(() => {
+    const changed = () => setFull(document.fullscreenElement === pane.current)
+    document.addEventListener('fullscreenchange', changed)
+    return () => document.removeEventListener('fullscreenchange', changed)
+  }, [])
+  async function toggleFull() {
+    try {
+      if (full) await document.exitFullscreen()
+      else await pane.current?.requestFullscreen()
+    } catch { setBlocked(true) }
+  }
+  function leaveFull(action:()=>void) {
+    if (full) void document.exitFullscreen().then(action, action)
+    else action()
+  }
   const live = !!member && active(member)
   const files = member?.changedFiles ?? []
-  const review = member?.team?.base && !live
+  const review = member?.team?.base && !live && !combined
   const history = useMemo(() => timeline(entries), [entries])
   const approval = member?.status === 'waiting' ? history.approval : undefined
   const log = useRef<HTMLDivElement>(null)
@@ -99,11 +127,12 @@ function Conversation({member, assignment, provider, queued, entries, stream, pr
 
   const stop = member?.team?.phase ? 'Stop team' : 'Stop ' + role
   const Mark = role === 'Lead' ? Workflow : role === 'Verifier' ? ListChecks : role === 'Reviewer' ? ScanSearch : Braces
-  return <section className="wall-pane" aria-labelledby={title}>
+  return <section ref={pane} className="wall-pane" aria-labelledby={title}>
     <header className="wall-head">
       <Mark className="wall-mark" size={17} aria-hidden/>
       <h2 id={title} title={role}>{role}</h2>
       <span className="wall-provider" title={member?.model || provider}>{provider}</span>
+      {member && <AgentActivity member={member} entries={entries}/>}
       <span className="spacer"/>
       <span className={'wall-state ' + (member?.status ?? '')}>
         {member && <StatusIcon status={member.status}/>}
@@ -118,11 +147,14 @@ function Conversation({member, assignment, provider, queued, entries, stream, pr
         {live && <button type="button" className="icon wall-stop" aria-label={stop} title={stop}
           onClick={() => onStop(member.id)}><Square size={13} aria-hidden/></button>}
         {review && <button type="button" className="wall-review" aria-label={'Review changes from ' + role}
-          title={'Review changes from ' + role} onClick={() => onReview(member.id)}>
+          title={'Review changes from ' + role} onClick={() => leaveFull(()=>onReview(member.id))}>
           <FileDiff size={15} aria-hidden/><span>Review</span>
         </button>}
+        {document.fullscreenEnabled && !blocked && <button type="button" className="icon wall-full"
+          aria-label={full ? 'Exit full screen' : 'Full screen ' + role} title={full ? 'Exit full screen' : 'Full screen'}
+          onClick={toggleFull}>{full ? <Minimize size={15} aria-hidden/> : <Fullscreen size={15} aria-hidden/>}</button>}
         <button type="button" className="icon" aria-label={'Open ' + role} title={'Open ' + role}
-          onClick={() => onOpen(member.id)}><Maximize2 size={15} aria-hidden/></button>
+          onClick={() => leaveFull(()=>onOpen(member.id))}><Maximize2 size={15} aria-hidden/></button>
       </>}
     </header>
     <div className="wall-log scroll" tabIndex={0} role="region" aria-label={role + ' conversation'}
@@ -131,6 +163,7 @@ function Conversation({member, assignment, provider, queued, entries, stream, pr
         following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 12
         setAway(!following.current)
       }}>
+      {combined && <div className="wall-info">Review the combined patch in Builder.</div>}
       {brief && <Prompt text={brief}/>}
       {history.rows.map((row, i) => {
         if (row.type === 'tools') return <Tools key={row.entries[0].id} entries={row.entries}/>
@@ -190,10 +223,11 @@ function Tools({entries}: {entries:Entry[]}) {
 
 const gutter = 10
 
-function WallGrid({children}: {children:ReactNode[]}) {
+function WallGrid({children, focus = false, onWidth}: {children:ReactNode[]; focus?:boolean; onWidth?:(width:number)=>void}) {
   const ref = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({width:0, height:0})
-  const [splits, setSplits] = useState<Record<string, number>>({})
+  const normal = useState<Record<string, number>>({})
+  const focused = useState<Record<string, number>>({x21:40,y21:60})
   useLayoutEffect(() => {
     const grid = ref.current!
     const measure = () => setSize({width:grid.clientWidth, height:grid.clientHeight})
@@ -202,7 +236,14 @@ function WallGrid({children}: {children:ReactNode[]}) {
     observer.observe(grid)
     return () => observer.disconnect()
   }, [])
+  useLayoutEffect(() => { onWidth?.(size.width) }, [size.width, onWidth])
   const count = children.length
+  const applyFocus = focus && size.width >= 540 && count === 4
+  const [splits,setSplits] = applyFocus ? focused : normal
+  const resetFocus = focused[1]
+  useLayoutEffect(() => {
+    if (!applyFocus) resetFocus({x21:40,y21:60})
+  }, [applyFocus,resetFocus])
   const cols = size.width < 540 || count === 1 ? 1 : count === 5 && size.width >= 880 ? 3 : 2
   const rows = Math.ceil(count / cols)
   const tallLead = cols > 1 && count === cols * 2 - 1

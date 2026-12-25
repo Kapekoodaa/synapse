@@ -6,7 +6,7 @@ import { readCodex } from '../apps/server/src/discover'
 import { Balancer } from '../apps/server/src/balancer'
 import { resolveCli } from '../apps/server/src/cli'
 import { resources, teamQuota } from '../apps/server/src/resources'
-import { reportedTokens } from '../packages/shared/src/resources'
+import { reportedCosts, reportedTokens } from '../packages/shared/src/resources'
 
 vi.mock('../apps/server/src/discover', () => ({ readCodex:vi.fn() }))
 vi.mock('../apps/server/src/cli', () => ({ resolveCli: vi.fn() }))
@@ -63,6 +63,40 @@ it('counts prior team passes once, preserving zero reports, missing usage and di
     reports: { thread: 1, turn: 3 },
     missing: 2,
     earlier: 14n,
+  })
+})
+
+it('sums only finite reported costs by scope and never treats missing costs as zero', () => {
+  const team = { leadId: 'lead', role: 'Lead', brief: '', index: 0, priorTokens: 7 }
+  expect(
+    reportedCosts([
+      { team, usage: { scope: 'thread', inputTokens: 80, outputTokens: 20, costUsd: 1.25 } },
+      { team, usage: { scope: 'turn', inputTokens: 10, outputTokens: 3, costUsd: 0.02 } },
+      { team, usage: { scope: 'turn', inputTokens: 4, outputTokens: 1 } },
+      { usage: { scope: 'turn', inputTokens: 2, outputTokens: 2, costUsd: 0 } },
+      { usage: { scope: 'thread', inputTokens: 5, outputTokens: 5, costUsd: -1 } },
+      { usage: { scope: 'turn', inputTokens: 1, outputTokens: 1, costUsd: Number.NaN } },
+      { usage: { scope: 'turn', inputTokens: 1, outputTokens: 1, costUsd: Number.POSITIVE_INFINITY } },
+      { team },
+      {},
+    ]),
+  ).toEqual({
+    costs: { thread: 1.25, turn: 0.02 },
+    reports: { thread: 1, turn: 1 },
+    missing: 7,
+    discarded: 3,
+  })
+  expect(
+    reportedCosts([
+      { usage: { scope: 'turn', inputTokens: 1, outputTokens: 1 } },
+      { usage: { scope: 'thread', inputTokens: 8, outputTokens: 2, costUsd: 0 } },
+      {},
+    ]),
+  ).toEqual({
+    costs: {},
+    reports: { thread: 0, turn: 0 },
+    missing: 3,
+    discarded: 0,
   })
 })
 

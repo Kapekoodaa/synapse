@@ -466,3 +466,37 @@ describe('CLI stop', () => {
     }
   })
 })
+
+describe('Grok milestone terminal boundaries',()=>{
+  it.each([
+    [undefined, []],
+    ['Reading', []],
+    ['ReadingAPPROVED\nChecked the diff.', ['APPROVED\nChecked the diff.']],
+  ] as const)('does not promote a pre-tool message on exit (%s)',async (result,expected)=>{
+    spawnState.scripts.push({
+      stdout: [
+        {type:'system',session_id:'review'},
+        {type:'assistant',message:{content:[{type:'text',text:'Reading'}]}},
+        {type:'tool_call',subtype:'started',name:'Read'},
+        ...(result ? [{type:'result',session_id:'review',result}] : []),
+      ].map(item=>JSON.stringify(item)).join('\n')+'\n', code:0,
+    })
+    const {h,messages}=hooks()
+    const event=vi.spyOn(h,'event')
+    await runCli(job({hooks:h,session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:0,role:'Lead',brief:''}})}))
+    expect(messages).toEqual(expected)
+    expect(event).toHaveBeenCalledWith('info','Reading')
+    expect(spawnState.calls[0].args).toContain('Read,Glob,Grep')
+  })
+})
+
+it('never accepts a Grok milestone response cut off before the terminal event',async()=>{
+  spawnState.scripts.push({
+    stdout:[{type:'system',session_id:'partial'},
+      {type:'assistant',message:{content:[{type:'text',text:'APPROVED\nStill looking.'}]}}
+    ].map(item=>JSON.stringify(item)).join('\n')+'\n', code:0,
+  })
+  const {h,messages}=hooks()
+  await runCli(job({hooks:h,session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:0,role:'Lead',brief:''}})}))
+  expect(messages).toEqual([])
+})

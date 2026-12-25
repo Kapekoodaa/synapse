@@ -8,12 +8,14 @@ export const MAX_ROLE = 32
 export const MAX_BRIEF = 1200
 
 // The server owns the roster and access level. The planner can refine only the briefs.
-export function milestoneWorkers(): Assignment[] {
-  return [
+export function milestoneWorkers(parallelTests = false): Assignment[] {
+  const workers = [
     {role: 'Builder', brief: 'Implement the milestone and add focused tests in a separate worktree.', writable: true},
     {role: 'Verifier', brief: 'Check the starting code for risks and identify concrete acceptance tests.', writable: false},
     {role: 'Reviewer', brief: 'Review the proposed patch against the milestone and the verification checklist.', writable: false},
   ]
+  if (parallelTests) workers.push({role:'Test Builder', brief:'Write focused regression tests in test files only. Work independently of Builder.', writable:true})
+  return workers
 }
 
 export const phaseLabel = {

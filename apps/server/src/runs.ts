@@ -24,6 +24,8 @@ type Live = {
   streamRedacted?: boolean
   timer?: ReturnType<typeof setTimeout>
   timeout?: ReturnType<typeof setTimeout>
+  deadline?: ReturnType<typeof setTimeout>
+  budget?: {remaining:number; threads:Map<string,number>}
   closed?: boolean
   stopping?: boolean
 }
@@ -86,6 +88,22 @@ export class Runs {
     const {lead, prompt, notes} = plan
     this.save(lead)
     this.open(lead, resume ? null : prompt, notes, async slot => {
+      // Limits renew per explicit start/resume. In-flight work may still report more usage.
+      const limits = lead.team?.checkpoint
+      if (limits?.runtimeMinutes) {
+        slot.deadline = setTimeout(() => {
+          if (!this.owned(lead.id, slot.abort)) return
+          this.log(lead.id, 'info', 'Milestone time limit reached. Resume from the saved checkpoint.')
+          this.stop(lead.id)
+        }, limits.runtimeMinutes * 60_000)
+      }
+      if (limits?.tokenBudget) {
+        const threads = new Map<string,number>()
+        for (const {id,usage} of [lead,...plan.workers.map(w=>w.session)]) {
+          if (usage?.scope === 'thread') threads.set(id, usage.inputTokens + usage.outputTokens)
+        }
+        slot.budget = {remaining:limits.tokenBudget, threads}
+      }
       const supervisor: Supervisor = {
         signal: slot.abort.signal,
         store: this.store,
@@ -248,6 +266,7 @@ export class Runs {
   }
 
   private release(id: string, slot: Live): void {
+    clearTimeout(slot.deadline)
     if (slot.timeout !== undefined) {
       clearTimeout(slot.timeout)
       slot.timeout = undefined
@@ -269,6 +288,9 @@ export class Runs {
     let disconnected = false
     let drop: (() => void) | undefined
     try {
+      const budget = session.team?.workflow && this.live.get(session.team.leadId)?.budget
+      if (budget && budget.remaining <= 0) throw new Error('Reported token budget reached. Resume to authorize another budget.')
+      let counted = 0
       const source = this.store.project(session.projectId)
       let project = source
       if (session.team && session.writable) {
@@ -285,6 +307,13 @@ export class Runs {
         usage: usage => {
           if (!this.owned(session.id, abort)) return
           const current = this.store.session(session.id)
+          if (budget) {
+            const total = usage.inputTokens + usage.outputTokens
+            const prior = usage.scope === 'thread' ? budget.threads.get(session.id) ?? 0 : counted
+            budget.remaining -= Math.max(0, total - prior)
+            if (usage.scope === 'thread') budget.threads.set(session.id, Math.max(total, prior))
+            else counted = Math.max(total, prior)
+          }
           current.usage = session.usage = usage
           this.save(current)
         },
@@ -331,16 +360,36 @@ export class Runs {
         if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
         else disconnected = (await runCli(job)) === 'disconnected'
         if (session.team && !abort.signal.aborted && !failed && !disconnected) {
-          if (!answered) throw new Error('The provider finished without a final answer.')
+          let emptyPatch = false
           if (session.team.base) {
             const verified = await verifyTeamWorktree(this.store.folder, source.root, session.id, session.team.base, abort.signal)
             if (verified.checkout !== project.root) throw new Error('The worker’s checkout changed while it was running.')
             const files = await teamFileNames(verified)
             if (this.owned(session.id, abort)) {
               const current = this.store.session(session.id)
+              emptyPatch = files.length === 0 && session.team.workflow === 'milestone' &&
+                !!this.store.session(session.team.leadId).team?.checkpoint
               current.changedFiles = files
               this.save(current)
             }
+          }
+          if (emptyPatch || !answered) {
+            const reason = emptyPatch ? 'Builder returned no patch.' : 'The provider finished without a final answer.'
+            const checkpoint = session.team.workflow && this.store.session(session.team.leadId).team?.checkpoint
+            if (checkpoint && (!budget || budget.remaining > 0) && session.provider === 'grok' && session.externalId &&
+                (session.team.retries ?? 0) < (checkpoint.retryLimit ?? 0)) {
+              session.team.retries = (session.team.retries ?? 0) + 1
+              this.log(session.id, 'info', reason + ' Continuing in the same session (' + session.team.retries + '/' + checkpoint.retryLimit + ').')
+              this.nextPass(session)
+              this.save(session)
+              this.dropStream(session.id, abort)
+              // Keep the original deadline and cancellation signal across retries.
+              if (drop) abort.signal.removeEventListener('abort', drop)
+              return await this.run(session, reason + ' Continue the existing assignment now. ' +
+                (emptyPatch ? 'Implement the requested edits in the existing worktree. ' : '') +
+                'Finish with the requested final report. Do not repeat progress notes.', abort, planning)
+            }
+            throw new Error(reason)
           }
         }
       } catch (error) {

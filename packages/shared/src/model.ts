@@ -60,12 +60,18 @@ export interface TeamMember {
   checkpoint?: {
     step: TeamPhase
     autoRepair: boolean
+    retryLimit?: number
+    repairLimit?: number
+    parallelTests?: boolean
+    runtimeMinutes?: number
+    tokenBudget?: number
     references: Pick<Note, 'path' | 'revision'>[]
     commit?: string
     goalHash: string
   }
-  /** One repair pass at most. A worker records which pass it started. */
+  /** A worker records which pass it started. */
   repairs?: number
+  retries?: number
   priorTokens?: number
   verdict?: ReviewVerdict
   reviewRevision?: string

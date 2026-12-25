@@ -114,6 +114,11 @@
   padding-block: 12px;
   border-block: 1px solid var(--line);
 }
+.resource-cost {
+  display: grid;
+  gap: 5px;
+  margin-top: 7px;
+}
 .resource-quota {
   margin-top: 8px;
 }

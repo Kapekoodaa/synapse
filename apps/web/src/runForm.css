@@ -303,3 +303,11 @@
   .composer-foot:has(.milestone-option) .compose-option.location-option { max-width:35px; flex:none }
 }
 .new-thread:has(.milestone-setup) { padding-top:clamp(18px, 10dvh - 25px, 90px); padding-bottom:0 }
+
+.milestone-limits { border-top:1px solid var(--line); padding-top:8px }
+.milestone-limits summary { cursor:pointer; font-weight:550 }
+.milestone-limits[open] summary { margin-bottom:10px }
+.milestone-limits > div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr)); gap:8px; margin:10px 0 }
+.milestone-limits > div label { display:grid; gap:4px; font-size:var(--type-caption); color:var(--muted) }
+.milestone-limits select { width:100%; min-width:0; color:var(--text); background-color:var(--panel); border:1px solid var(--line-strong); padding:6px 29px 6px 8px; border-radius:6px }
+.milestone-limits p { font-size:var(--type-caption); margin-top:5px }

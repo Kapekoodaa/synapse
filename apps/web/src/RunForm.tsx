@@ -15,7 +15,7 @@ import {attach, MAX_INPUT, references} from '../../../packages/shared/src/contex
 import {api, ApiError} from './api'
 import {assignmentIssue, initialWorkers, MAX_BRIEF, MAX_ROLE, MAX_TEAM_INPUT, MAX_WORKERS, MIN_WORKERS} from '../../../packages/shared/src/team'
 import {TeamSetup} from './TeamSetup'
-import {MilestoneSetup} from './MilestoneSetup'
+import {MilestoneSetup, defaults} from './MilestoneSetup'
 import {Flag} from 'lucide-react'
 import './runForm.css'
 
@@ -331,6 +331,7 @@ export function RunForm({
     restored?.milestone ? 'milestone' : (restored?.workers ?? initialTeam) ? 'team' : 'solo')
   const [allowEdits, setAllowEdits] = useState(false)
   const [autoRepair, setAutoRepair] = useState(false)
+  const [limits,setLimits] = useState(defaults)
   const [workers, setWorkers] = useState<Assignment[]>(() =>
     (restored?.workers ?? initialTeam?.workers)?.map(w => ({...w, writable: false})) ?? initialWorkers()
   )
@@ -344,6 +345,7 @@ export function RunForm({
   function resetPermissions() {
     setAllowEdits(false)
     setAutoRepair(false)
+    setLimits(defaults)
     setWriteFor(undefined)
     setWorkers(prev => prev.some(w => w.writable) ? prev.map(w => ({...w, writable: false})) : prev)
   }
@@ -485,7 +487,12 @@ export function RunForm({
         prompt: prompt.trim(),
         model,
         provider: current,
-        ...(milestone ? {allowEdits, autoRepair} : team ? {workers} : {writable})
+        ...(milestone ? {allowEdits, autoRepair,
+          ...(limits.parallelTests && {parallelTests:true}),
+          ...(autoRepair && limits.repairLimit>1 && {repairLimit:limits.repairLimit}),
+          ...(limits.runtimeMinutes && {runtimeMinutes:limits.runtimeMinutes}),
+          ...(limits.tokenBudget && {tokenBudget:limits.tokenBudget}),
+          ...(current==='grok' && limits.retryLimit && {retryLimit:limits.retryLimit})} : team ? {workers} : {writable})
       })
       const pending = readRunDraft(draftId)
       if (pending?.prompt === prompt && pending.provider === current &&
@@ -764,7 +771,7 @@ export function RunForm({
       </div>
       {customTeam && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} installed={installed} disabled={busy}/>}
       {milestone && current && <MilestoneSetup provider={current} allowed={allowEdits} repair={autoRepair}
-        onAllow={setAllowEdits} onRepair={setAutoRepair} disabled={busy}/>}
+        limits={limits} setLimits={setLimits} onAllow={setAllowEdits} onRepair={setAutoRepair} disabled={busy}/>}
       {teamError && <p className="run-form-error" role="alert">{teamError}</p>}
       {writable && current && <p className="compose-warning" role="status">{names[current]} can request edits in this project.</p>}
       {!current && <div className="agent-unavailable">
@@ -776,7 +783,8 @@ export function RunForm({
       </p>}
       {error && <p className="run-form-error" id={errorId} role="alert">{error}</p>}
       {team && current && <div className="team-submit">
-        <span>Up to {milestone ? autoRepair ? 7 : 5 : workers.length + 1} {customTeam && mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}</span>
+        <span>Up to {milestone ? 5 + Number(limits.parallelTests) + (autoRepair ? limits.repairLimit*2 : 0)
+          + (current==='grok' ? limits.retryLimit * (limits.parallelTests ? 5 : 4) : 0) : workers.length + 1} {customTeam && mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}</span>
         <button type="submit" className="btn primary" disabled={!canSend}
           title={milestone ? 'Run milestone (Ctrl+Enter)' : 'Run team (Ctrl+Enter)'} aria-keyshortcuts="Control+Enter Meta+Enter">
           {busy ? <LoaderCircle size={16} aria-hidden/> : <ArrowUp size={16} strokeWidth={2.2} aria-hidden/>}

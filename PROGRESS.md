@@ -1,5 +1,19 @@
 # Synapse development
 
+## Alpha 10 — milestone reliability and agent wall
+
+Milestones check for a final Grok response and actual writer changes. Optional
+same-session retries, repair rounds, time limits and reported token budgets
+bound work. A fifth agent can write tests in a separate checkout. The combined
+patch stays in Builder’s checkout pending explicit review and application.
+
+Synapse ran three live Grok milestones for Builder focus, resource costs and
+activity timers. All three reached reviewer approval, including a timer fix
+after re-review. A fourth exercised two writers on Grok tool summaries. A test
+fixture triggered the sensitive-content guard. The lead reviewed and corrected
+that change manually. Treat blocked patches as unverified. Run local tests
+independently of model verdicts.
+
 ## Alpha 9 — integrated milestone workspace
 
 The merged workspace combines prompt review and acceptance evidence with a
