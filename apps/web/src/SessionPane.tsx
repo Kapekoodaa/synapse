@@ -1,4 +1,5 @@
 import {memoryProposal} from './projectMemory'
+import {Verification} from './PromptEngineer'
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent} from 'react'
 import {Activity, ChevronDown, ExternalLink, FileDiff, Paperclip, NotebookText, ArrowUp, Search, ShieldQuestion, Square} from 'lucide-react'
 import {active, names, type Entry, type Note, type Session} from '../../../packages/shared/src/model'
@@ -442,6 +443,10 @@ export function SessionPane({
             <Transcript history={history} provider={session.provider} worktree={!!session.team?.base}
               pendingId={pendingId} deciding={waiting && busy} copied={copied}
               onCopy={copyText} onDecision={decide} onFile={onFile} onMemory={onMemory}/>
+            <Verification session={session} events={events} insert={resumable&&!busy&&!prompt&&!awaitingLead?text=>{
+              persist(text,context)
+              requestAnimationFrame(()=>composer.current?.focus())
+            }:undefined}/>
             {suggestion && !notes.some(n=>n.kind==='memory' && n.source===session.id && n.body.trim()===suggestion.trim()) &&
               <MemoryReview key={session.id+':'+events.at(-1)?.id} suggestion={suggestion} onSave={onMemory}/>}
             {files.length>0 && onFile && !history.latestDiff && <div className="thread-files row">

@@ -30,11 +30,12 @@ export function chooseAccount(rows: Account[], preferred: string | null) {
   const pinned = ready.find((row) => row.accountId === preferred)
   const best = ready.sort(
     (a, b) =>
-      Number(b.primaryRemainingPercent != null) - Number(a.primaryRemainingPercent != null) ||
+      Number(b.primaryRemainingPercent != null || b.secondaryRemainingPercent != null) -
+        Number(a.primaryRemainingPercent != null || a.secondaryRemainingPercent != null) ||
       remaining(b) - remaining(a),
   )[0]
   if (!best) throw new Error('No eligible Codex LB account. Check quotas in Settings.')
-  return pinned && (remaining(pinned) > 5 || remaining(best) <= remaining(pinned)) ? pinned : best
+  return pinned && (remaining(pinned) > 10 || remaining(best) <= remaining(pinned)) ? pinned : best
 }
 
 // Only the desktop operator can configure the server. Never accept a URL or

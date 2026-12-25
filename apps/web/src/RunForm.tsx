@@ -1,5 +1,9 @@
 import {memoryIndex, recall} from './projectMemory'
 import {ProjectPlan} from './WorkspaceTools'
+import {Sparkles} from 'lucide-react'
+import {command} from '../../../packages/shared/src/brief'
+import {lazy,Suspense} from 'react'
+import './engineer.css'
 import {composerStore} from './composerDrafts'
 import {useEffect, useId, useLayoutEffect, type ReactNode, useImperativeHandle, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref} from 'react'
 import * as Popover from '@radix-ui/react-popover'
@@ -13,6 +17,7 @@ import {assignmentIssue, initialWorkers, MAX_BRIEF, MAX_ROLE, MAX_TEAM_INPUT, MA
 import {TeamSetup} from './TeamSetup'
 import './runForm.css'
 
+const PromptEngineer=lazy(()=>import('./PromptEngineer').then(m=>({default:m.PromptEngineer})))
 const MAX_PROMPT = 40000
 const MAX_NOTES = 50
 const kinds: Array<Kind | 'all'> = ['all', 'note', 'task', 'memory']
@@ -310,6 +315,8 @@ export function RunForm({
   const current = available.includes(provider) ? provider : available[0]
   const [openCodeModel, setOpenCodeModel] = useState(restored?.openCodeModel ?? initialTeam?.model ?? '')
   const [prompt, setPrompt] = useState(restored?.prompt ?? initialPrompt ?? '')
+  const [engineer,setEngineer]=useState(false)
+  const reviewed=useRef<string|undefined>(undefined)
   const [selected, setSelected] = useState(() =>
     initialNotes(restored?.selected ?? [], handoffId && restored ? [] : initialContext, projectNotes)
   )
@@ -451,6 +458,8 @@ export function RunForm({
   }
 
   async function start() {
+    if(engineer)return
+    if(command(prompt)&&reviewed.current!==prompt){setEngineer(true);return}
     if (submitting.current || busy || tooLarge || teamError || !current || !prompt.trim()) return
     submitting.current = true
     setBusy(true)
@@ -503,6 +512,22 @@ export function RunForm({
   }
 
   return (
+    <>
+    {engineer&&<Suspense fallback={<span role="status">Opening prompt review…</span>}><PromptEngineer project={project.id} prompt={prompt} provider={current} model={model}
+      notes={attachments} sessions={sessions??[]} remote={remote} team={team} close={()=>setEngineer(false)}
+      accept={(text,roles,single)=>{
+        reviewed.current=text
+        resetPermissions()
+        if(roles){setWorkers(roles);setTeamMode(true)}
+        else if(single)setTeamMode(false)
+        setPrompt(text)
+        setEngineer(false)
+        requestAnimationFrame(()=>{
+          promptRef.current?.focus()
+          promptRef.current?.setSelectionRange(0,0)
+          if(promptRef.current)promptRef.current.scrollTop=0
+        })
+      }}/></Suspense>}
     <form className="run-form" onSubmit={onSubmit} onKeyDown={onSendKey} aria-busy={busy}>
       {draftRestored && (
         <div className="run-form-draft">
@@ -528,12 +553,17 @@ export function RunForm({
             onClick={()=>toggle(note.id)}>Attach memory</button>
         </div>)}
       </details>}
+      <div className="brief-tools">
       <ProjectPlan key={project.id} project={project.id} notes={projectNotes} selected={selected} disabled={busy} attach={toggle}
         insert={text=>{
           const next=[prompt,text].filter(Boolean).join('\n\n')
           if(next.length>MAX_PROMPT){setError('Shorten the prompt before inserting this goal.');return}
           setPrompt(next);promptRef.current?.focus()
         }}/>
+      <button type="button" className="engineer-trigger" aria-label="Prompt Engineer" title="Review your prompt and suggest assignments" disabled={busy} onClick={()=>setEngineer(true)}>
+        <Sparkles size={14} aria-hidden/><span>Prompt Engineer</span>
+      </button>
+      </div>
       <div className="run-composer">
         {attachments.length > 0 && (
           <ul className="run-form-chips scroll" aria-label="Selected context">
@@ -736,5 +766,6 @@ export function RunForm({
         </div>
       )}
     </form>
+    </>
   )
 }

@@ -1,4 +1,4 @@
-import {useMemo,useState, type FormEvent} from 'react'
+import {useEffect,useMemo,useState, type FormEvent} from 'react'
 import {Archive, ArchiveRestore, Brain, CheckSquare, ChevronRight, FileCode2, FlaskConical, ArrowUpRight, CodeXml, Ellipsis, FileDiff, FileText, GitBranch, Link2, Network, PanelRightClose, Pin, Repeat2, Search, UsersRound, X} from 'lucide-react'
 import {active,names,type Note,type Session} from '../../../packages/shared/src/model'
 import {ProviderIcon,StatusIcon} from './icons'
@@ -55,13 +55,23 @@ export function SessionIndex({sessions,streams,onOpen,onManage,onLink}:SelectSes
 }){
   const [query,setQuery]=useState('')
   const [archived,setArchived]=useState(false)
+  const [progress,setProgress]=useState<Record<string,{verified:number;total:number}>>({})
+  const [outstanding,setOutstanding]=useState(false)
+  const project=sessions[0]?.projectId
+  const live=sessions.some(active)
+  useEffect(()=>{
+    let current=true
+    if(project)api<typeof progress>('progress/'+encodeURIComponent(project))
+      .then(data=>{if(current)setProgress(data)}).catch(()=>{if(current)setProgress({})})
+    return ()=>{current=false}
+  },[project,live,sessions.length])
   const rows=useMemo(()=>{
     const q=query.trim().toLowerCase()
     return sessions.filter(s=>!active(s)&&!!s.archived===archived&&
+      (!outstanding||progress[s.id]?.verified<progress[s.id]?.total)&&
       (!q||[s.title,names[s.provider],s.status,s.team?.role ?? '',s.team?.brief ?? '',...(s.changedFiles??[])].some(label=>label.toLowerCase().includes(q))))
       .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||b.updated-a.updated)
-  },[sessions,archived,query])
-  const live=sessions.some(active)
+  },[sessions,archived,query,outstanding,progress])
   return <div className="list-pane session-index scroll">
     <div className="list-head row">
       <h2>Sessions</h2><span className="spacer"/>
@@ -73,12 +83,16 @@ export function SessionIndex({sessions,streams,onOpen,onManage,onLink}:SelectSes
         <label className="filter-field"><Search size={15}/><input aria-label="Filter session history" type="search" placeholder="Find by title, agent or file" value={query} onChange={e=>setQuery(e.currentTarget.value)}/></label>
         <button className="btn sm" aria-pressed={archived} onClick={()=>setArchived(v=>!v)}><Archive size={14}/>Archived</button>
       </div>
+      {(outstanding||Object.keys(progress).length>0)&&<button type="button" className="btn sm" aria-pressed={outstanding} onClick={()=>setOutstanding(!outstanding)}>
+        <CheckSquare size={14}/>Outstanding checks
+      </button>}
       <h3 className="rail-caption">{archived?'Archive':live?'Earlier sessions':'History'}</h3>
       {rows.length===0&&<div className="empty">{query?'No matching sessions':archived?'No archived sessions':'No earlier sessions'}</div>}
       {rows.map(s=><div key={s.id} className="history-item">
         <button className="list-row" onClick={()=>onOpen(s.id)}>
           {s.team?.index === 0 ? <UsersRound size={16} aria-label="Team"/> : <ProviderIcon provider={s.provider}/>}<span className="history-name">{s.title}</span>
           {s.pinned&&<Pin size={13} aria-label="Pinned"/>}
+          {progress[s.id]&&<span className="muted" title="Verified acceptance checks">{progress[s.id].verified}/{progress[s.id].total} checks</span>}
           <span className="spacer"/><span className="muted history-provider">{names[s.provider]}</span>
           <span className={'session-state '+s.status}>{s.status}</span>
           <time dateTime={new Date(s.updated).toISOString()}>{new Date(s.updated).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</time>

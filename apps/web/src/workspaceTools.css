@@ -128,3 +128,9 @@
   margin: 5px 0;
   color: var(--muted);
 }
+.project-usage {font-size:13px;overflow-wrap:anywhere}
+.project-usage summary {cursor:pointer;color:var(--text);font-weight:550}
+.project-usage section {padding:8px 0;border-top:1px solid var(--line)}
+.project-usage section div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;margin-top:5px;font-variant-numeric:tabular-nums}
+.project-usage b {font-weight:500;color:var(--text)}
+.project-usage p {font-size:12px;line-height:1.55;color:var(--muted)}

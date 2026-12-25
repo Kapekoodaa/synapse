@@ -1,5 +1,22 @@
 # Synapse development
 
+## Alpha 9 — prompt review and checkpoints
+
+Prompt Engineer compares a local, rule-based brief with the request. An
+optional provider rewrite runs separately. Suggested assignments are editable
+and accepting a draft clears edit permissions. Global and project instructions
+persist in the profile. Goal checkpoints require user evidence and become
+stale on a follow-up. Sessions can filter outstanding checks. Project usage
+separates provider snapshots by scope. Codex LB shows reset countdowns and
+prefers a better eligible account at 10% remaining on either window.
+
+Local validation: TypeScript, production build, 606 unit tests and 94 browser
+tests passed on the final build. An earlier browser run overlapped a web
+rebuild and failed one reload test. Reviewed Chromium screenshots, including
+compact layouts, and ran the new runtime in the Linux desktop shell under Xvfb.
+The prompt review passed its scoped accessibility scan. Provider rewrites and
+quota routing used fixtures. No live subscription percentages were available.
+
 ## Alpha 8 — local preview
 
 Project plans persist milestones and pinned memory references. Disconnected

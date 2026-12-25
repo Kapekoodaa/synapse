@@ -44,12 +44,14 @@ const row = (id: string, primary: number, secondary: number) => ({
 })
 it('honors preference until either window is low and excludes paused or depleted accounts', () => {
   const rows = [
-    row('A', 80, 6),
+    row('A', 80, 11),
     row('B', 40, 60),
     row('C', 0, 100),
     { ...row('D', 95, 100), status: 'paused' },
   ]
   expect(chooseAccount(rows, 'A').accountId).toBe('A')
+  expect(chooseAccount([row('A',80,10),...rows.slice(1)],'A').accountId).toBe('B')
+  expect(chooseAccount([{...row('unknown',100,100),primaryRemainingPercent:null,secondaryRemainingPercent:null},row('known',32,65)],null).accountId).toBe('known')
   expect(chooseAccount(rows, null).accountId).toBe('B')
   expect(() => chooseAccount(rows.slice(2), null)).toThrow('No eligible')
 })

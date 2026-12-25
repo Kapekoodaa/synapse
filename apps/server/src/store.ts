@@ -1,3 +1,4 @@
+import {readChecks} from '../../../packages/shared/src/brief'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, statSync } from 'node:fs'
@@ -125,6 +126,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS composers(key TEXT PRIMARY KEY, version TEXT NOT NULL, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS projectPlans(project TEXT PRIMARY KEY, revision INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS checkpoints(session TEXT PRIMARY KEY, version INTEGER NOT NULL, turn INTEGER NOT NULL, evidence TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, version TEXT NOT NULL, data TEXT NOT NULL);
       PRAGMA user_version=2;
       COMMIT;
@@ -330,6 +332,13 @@ export class Store {
     text=redact(text)
     const saved=text.length>120000?text.slice(0,120000)+'\n… truncated':text
     const id=Number(this.db.prepare('INSERT INTO events(sessionId,time,type,text) VALUES(?,?,?,?)').run(sessionId,time,type,saved).lastInsertRowid)
+    if(type==='user'){
+      const checks=readChecks(saved)
+      if(checks.length && this.db.prepare("SELECT min(id) AS first FROM events WHERE sessionId=? AND type='user'").get(sessionId)?.first===id){
+        this.db.prepare('INSERT OR IGNORE INTO checkpoints(session,version,turn,evidence) VALUES(?,0,?,?)')
+          .run(sessionId,id,JSON.stringify(checks.map(()=>'')))
+      }
+    }
     return {id,time,sessionId,type,text:saved}
   }
   events(id:string):Entry[]{

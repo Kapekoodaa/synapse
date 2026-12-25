@@ -1,4 +1,5 @@
 import {saveComposer} from './composerDrafts'
+import {briefRoutes} from './briefs'
 import Fastify from 'fastify'
 import type {Socket} from 'node:net'
 import websocket from '@fastify/websocket'
@@ -154,6 +155,7 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if(changed)emit({type:'update'})
    return installed
  })
+ briefRoutes(app,store)
  app.get<{Params:{id:string}}>('/api/plan/:id',r=>{
    const project=store.project(id.parse(r.params.id))
    const row=store.db.prepare('SELECT revision,data FROM projectPlans WHERE project=?').get(project.id)

@@ -1,5 +1,4 @@
 import {flushComposers} from './composerDrafts'
-import {PoolSettings} from './WorkspaceTools'
 import {lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
@@ -67,6 +66,7 @@ import {RecentSessions,SessionIndex,SessionWorkspace,ManageSession} from './Work
 import {handoffBrief} from './sessionWorkspace'
 
 const NotePane = lazy(() => import('./NotePane').then(module => ({default: module.NotePane})))
+const Usage = lazy(()=>import('./Usage'))
 const SessionPane = lazy(() => import('./SessionPane').then(module => ({default: module.SessionPane})))
 const SourcePicker = lazy(() => import('./SourcePicker').then(module => ({default: module.SourcePicker})))
 const ChangeReview = lazy(() => import('./Changes').then(module => ({default: module.Changes})))
@@ -1391,7 +1391,7 @@ export default function App() {
             </div>
             <button type="button" className="btn sm" onClick={()=>setSetupOpen(true)}>Set up agents</button>
           </div>
-          <PoolSettings/>
+          <Suspense fallback={<span>Loading usage…</span>}><Usage sessions={projectSessions}/></Suspense>
           <div className="settings-group">
             <strong>Appearance</strong>
             <label className="row">

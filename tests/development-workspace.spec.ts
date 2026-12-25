@@ -661,6 +661,57 @@ test('keyboard navigation and accessible controls across the development workspa
 })
 
 
+test('prompt review preserves the original, stages a read-only team and works in compact windows',async({workspace:page})=>{
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  const prompt=page.getByLabel('Prompt',{exact:true})
+  const original='Upgrade my prompt: Redesign the dashboard and API without changing prices.'
+  await prompt.fill(original)
+  await prompt.press('Control+Enter')
+  const dialog=page.getByRole('dialog',{name:'Prompt Engineer'})
+  await expect(dialog.getByLabel('Original request')).toHaveValue(original)
+  await expect(dialog.getByLabel('Proposed prompt')).toHaveValue(/without changing prices/)
+  await dialog.getByLabel(/Set up a team/).check()
+  await expect(dialog.getByText('Frontend',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('Backend',{exact:true})).toBeVisible()
+  const audit=await new AxeBuilder({page}).include('.engineer').analyze()
+  expect(audit.violations.map(v=>v.id)).toEqual([])
+  for(const [width,height] of [[1280,800],[960,680],[390,760],[320,568]] as const){
+    await page.setViewportSize({width,height})
+    await expect(dialog.getByRole('button',{name:'Use draft'})).toBeInViewport({ratio:1})
+    expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThan(2)
+  }
+  await page.keyboard.press('Escape')
+  await expect(prompt).toHaveValue(original)
+  await page.getByRole('button',{name:'Prompt Engineer'}).click()
+  await dialog.getByLabel(/Set up a team/).check()
+  await dialog.getByRole('button',{name:'Use draft'}).click()
+  await expect(prompt).toHaveValue(/## Acceptance checks/)
+  await expect(page.getByLabel('Role for worker 3')).toHaveValue('Verification')
+  await expect(page.getByLabel('Allow edits in a separate worktree for worker 1')).not.toBeChecked()
+  await page.reload()
+  await expect(page.getByLabel('Role for worker 1')).toHaveValue('Frontend')
+  await expect(prompt).toHaveValue(/without changing prices/)
+})
+
+test('plan first stages a single read-only draft and honors the project profile',async({workspace:page})=>{
+  await page.getByRole('button',{name:'New session',exact:true}).click()
+  const prompt=page.getByLabel('Prompt',{exact:true})
+  await prompt.fill('Plan first: change the parser')
+  await page.getByRole('button',{name:'Team',exact:true}).click()
+  await page.getByLabel('Allow edits in a separate worktree for worker 1').check()
+  await page.getByRole('button',{name:'Run team',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'Prompt Engineer'})
+  await expect(dialog.getByLabel('Prompt mode')).toHaveValue('Plan first')
+  await dialog.getByRole('button',{name:'Instruction profile'}).click()
+  await dialog.getByLabel('Operating instructions').fill('Keep the parser API stable.')
+  await dialog.getByText('Save instructions').click()
+  await expect(dialog.getByLabel('Proposed prompt')).toHaveValue(/Keep the parser API stable/)
+  await dialog.getByText('Use draft').click()
+  await expect(prompt).toHaveValue(/Wait for explicit approval/)
+  await expect(page.getByRole('button',{name:'Team',exact:true})).toHaveAttribute('aria-pressed','false')
+  await expect(page.getByRole('button',{name:/Permissions · Read only/})).toBeVisible()
+})
+
 test('Codex LB settings separate connecting from routing and expose accessible quota gauges',async({workspace:page})=>{
   let approved=false
   await page.route('**/api/balancer/device',route=>{
