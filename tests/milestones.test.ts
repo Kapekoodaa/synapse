@@ -450,6 +450,7 @@ it('routes failed checks to repair even when the reviewer approved, then checks 
 })
 
 it('hands merged tests to the repair worker and rechecks the combined revision',async()=>{
+  let merged = ''
   handle=async job=>{
     if (role(job)==='Test Builder') {
       await writeFile(join(job.project.root,'label.test.ts'),'initial test\n')
@@ -457,13 +458,15 @@ it('hands merged tests to the repair worker and rechecks the combined revision',
     }
     if (role(job)==='Reviewer' && !job.session.team?.repairs) return 'CHANGES_REQUESTED\nCorrect the fixture.'
     if (role(job)==='Builder' && job.session.team?.repairs) {
-      expect(job.prompt).toContain('including the merged tests')
-      expect(await readFile(join(job.project.root,'label.test.ts'),'utf8')).toBe('initial test\n')
+      merged = await readFile(join(job.project.root,'label.test.ts'),'utf8')
       await writeFile(join(job.project.root,'label.test.ts'),'corrected fixture\n')
       return 'Fixed the fixture'
     }
   }
   const lead=await finish(configured({parallelTests:true}).id)
+  expect(jobs.filter(j=>role(j)==='Builder')[1].prompt).toContain('including the merged tests')
+  expect(merged).toMatch(/^initial test\r?\n$/)
+  expect(lead.status).toBe('complete')
   expect(lead.team?.verdict).toBe('approved')
   expect(jobs.filter(j=>role(j)==='Reviewer')[1].prompt).toContain('+corrected fixture')
   expect(jobs.filter(j=>role(j)==='Test Builder')).toHaveLength(1)
