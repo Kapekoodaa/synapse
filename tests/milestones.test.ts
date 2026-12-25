@@ -306,3 +306,65 @@ it('leaves credential-like test fixtures isolated and never forwards them to rev
   await expect(readFile(join(writer.project.root,'sample.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
   expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
 })
+
+const ambiguous = 'CHANGES_REQUESTED\nFix the label.\n**UNVERIFIED**\nTests were not run.'
+it('clarifies contradictory headings once, repairs and checks the new revision', async () => {
+  const replies = [ambiguous, 'CHANGES_REQUESTED\nFix the label.', 'APPROVED\nLabel corrected.']
+  handle = async job => role(job) === 'Reviewer' ? replies.shift() : undefined
+  const lead = await finish(start(true).id)
+  const reviews = jobs.filter(j => role(j) === 'Reviewer')
+  expect(reviews).toHaveLength(3)
+  expect(reviews[1].session.id).toBe(reviews[0].session.id)
+  expect(reviews[1].prompt).toContain('Restate your findings')
+  expect(reviews[1].session.writable).toBe(false)
+  expect(reviews[2].prompt).toContain('+better')
+  expect(lead.team).toMatchObject({verdict:'approved',repairs:1})
+})
+
+it.each([
+  ['UNVERIFIED\nMissing evidence.',1,'unverified',true],
+  ['UNVERIFIED',1,'unverified',true],
+  [ambiguous,2,'unverified',true],
+  ['APPROVED\nLooks fine\n## CHANGES_REQUESTED',2,'unverified',true],
+  ['bad format',2,'changes',false],
+] as const)('bounds clarification for %s',async (reply,count,verdict,repair) => {
+  let calls = 0
+  handle = async job => role(job) === 'Reviewer' ?
+    (++calls === 2 && !repair ? 'CHANGES_REQUESTED\nFix label.' : reply) : undefined
+  const lead = await finish(start(repair).id)
+  expect(lead.team?.verdict).toBe(verdict)
+  expect(calls).toBe(count)
+  expect(jobs.filter(j=>role(j)==='Builder')).toHaveLength(1)
+})
+
+it('rejects patch changes during clarification',async()=>{
+  let dir = ''
+  handle = async job => {
+    if(role(job)==='Builder') dir = job.project.root
+    if(role(job)!=='Reviewer') return
+    if(!job.session.team?.clarifying) return ambiguous
+    await writeFile(join(dir,'label.ts'),'different\n')
+    return 'APPROVED\nLooks good.'
+  }
+  const lead = await finish(start(true).id)
+  expect(lead.status).toBe('error')
+  expect(lead.team?.verdict).toBeUndefined()
+  expect(lead.team?.checkpoint?.step).toBe('reviewing')
+})
+
+it('respects token limits before clarification and recovers the pending turn after restart',async()=>{
+  handle = async job => role(job) === 'Reviewer' && !job.session.team?.clarifying ? ambiguous : undefined
+  const {id} = configured({tokenBudget:80})
+  const paused = await finish(id)
+  expect(paused.status).toBe('error')
+  expect(paused.team?.checkpoint?.step).toBe('reviewing')
+  expect(jobs.filter(j=>role(j)==='Reviewer')).toHaveLength(1)
+  await runs.close()
+  store.db.close()
+  init()
+  runs.resumeMilestone(id)
+  const lead = await finish(id)
+  expect(lead.team?.verdict).toBe('approved')
+  expect(jobs.slice(4).map(role)).toEqual(['Reviewer','Lead'])
+  expect(jobs[4].prompt).toContain('Restate your findings')
+})

@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import {references} from '../../../packages/shared/src/context'
 import {active, type Note, type Project, type Session, type TeamPhase} from '../../../packages/shared/src/model'
 import {milestoneWorkers} from '../../../packages/shared/src/team'
-import {plannedBriefs, planningPrompt, repairPrompt, reviewPrompt, reviewVerdict} from './milestonePrompts'
+import {clarifyReview, parseReview, plannedBriefs, planningPrompt, repairPrompt, reviewPrompt, reviewVerdict} from './milestonePrompts'
 import {applyTeamChanges, inspectApply, reviewRevision} from './teamApply'
 import {leadPrompt, workerPrompt} from './teamPrompts'
 import {inspectTeamChanges} from './teamReview'
@@ -85,13 +85,14 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
   function answer(session: Session) {
     return store.finalAnswer(session.id)
   }
-  async function run(worker: typeof builder, instruction: string, label: string, pass = 0, revision?: string) {
+  async function run(worker: typeof builder, instruction: string, label: string, pass = 0, revision?: string, clarifying = false) {
     signal.throwIfAborted()
     const {session} = worker
     if (session.status === 'complete' && session.team!.repairs === pass &&
-        session.team!.reviewRevision === revision && answer(session).trim()) return
+        session.team!.reviewRevision === revision && !!session.team!.clarifying === clarifying && answer(session).trim()) return
     session.team!.repairs = pass
     session.team!.reviewRevision = revision
+    session.team!.clarifying = clarifying || undefined
     await runner.start(session, instruction, label)
     signal.throwIfAborted()
     worker.session = store.session(session.id)
@@ -187,10 +188,25 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
           'Builder returned no patch. No changes were reviewed or applied.')
         break
       }
-      info('Reviewer received the complete patch for ' + current.files + (current.files === 1 ? ' file.' : ' files.'))
-      await run(reviewer, request, team.repairs ? 'Review the revised patch.' : 'Review the patch against the milestone and verification checklist.', team.repairs, current.revision)
-      if ((await patch(plan, runner)).revision !== current.revision) {
-        throw new Error('The patch changed during review. Resume to review the latest version.')
+      const revision = current.revision
+      const prior = reviewer.session.team!
+      const continuing = prior.clarifying && prior.reviewRevision === revision && prior.repairs === (team.repairs ?? 0)
+      async function review(instruction: string, label: string, clarify = false) {
+        await run(reviewer, instruction, label, team.repairs, revision, clarify)
+        if ((await patch(plan, runner)).revision !== revision) {
+          throw new Error('The patch changed during review. Resume to review the latest version.')
+        }
+      }
+      if (!continuing) {
+        info('Reviewer received the complete patch for ' + current.files + (current.files === 1 ? ' file.' : ' files.'))
+        await review(request, team.repairs ? 'Review the revised patch.' : 'Review the patch against the milestone and verification checklist.')
+      }
+      if (continuing || parseReview(answer(reviewer.session)) === null) {
+        info('Ambiguous review. Asking Reviewer for one clear verdict on the same patch.')
+        await review(clarifyReview, 'Clarify the review verdict and evidence.', true)
+      }
+      if (parseReview(answer(reviewer.session)) === null) {
+        info('Reviewer still gave no clear verdict. Inspect the patch manually.')
       }
       team.reviewRevision = current.revision
       team.verdict = reviewVerdict(answer(reviewer.session))

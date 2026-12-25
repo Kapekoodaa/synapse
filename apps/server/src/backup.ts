@@ -22,6 +22,7 @@ const milestone = z.strictObject({
   priorTokens: z.number().int().nonnegative().optional(),
   repairs: z.number().int().min(0).max(5).optional(),
   reviewRevision: digest.optional(),
+  clarifying: z.boolean().optional(),
   verdict: z.enum(['approved','changes','unverified']).optional(),
   checkpoint: z.strictObject({
     step: phases, ...milestoneLimits.shape, commit:z.string().regex(TEAM_SHA).optional(), goalHash:digest,

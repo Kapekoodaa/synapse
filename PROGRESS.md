@@ -1,5 +1,18 @@
 # Synapse development
 
+## Alpha 11 — reviewer clarification and team activity
+
+An ambiguous review gets one read-only follow-up on the same revision.
+Resume preserves the pending clarification. Explicit uncertainty remains
+unverified, and a repair still requires permission. The browser fixture
+replays the contradictory review headings seen during the Alpha 10 trial.
+
+A five-role Grok milestone ran through the updated Synapse runner against
+an isolated copy of the Alpha 10 Agent Wall proposal. Separate implementation
+and test patches fixed elapsed time across turns and the queued reviewer count.
+The combined patch received reviewer approval. Integration separates stopped
+and disconnected sessions from failures and removes duplicate worker totals.
+
 ## Alpha 10 — milestone reliability and agent wall
 
 Milestones check for a final Grok response and actual writer changes. Optional

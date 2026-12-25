@@ -1,10 +1,11 @@
 import {AgentActivity} from './AgentActivity'
-import {memo, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {ArrowDown, Braces, ChevronRight, FileDiff, Fullscreen, ListChecks, Maximize2, Minimize, ScanSearch, Square, Terminal, Workflow} from 'lucide-react'
 import {active, names, type Entry, type Session, type WorkerDraft} from '../../../packages/shared/src/model'
 import {phaseLabel} from '../../../packages/shared/src/team'
 import {MessageBody} from './MessageBody'
 import {StatusIcon} from './icons'
+import {teamActivity} from './teamActivity'
 import {timeline} from './timeline'
 import './agentWall.css'
 
@@ -31,11 +32,30 @@ const statuses = {
 }
 const empty: Entry[] = []
 
+function TeamActivity({lead, members, events}: {lead:Session; members:Session[]; events:Record<string, Entry[]>}) {
+  const [now, setNow] = useState(() => Date.now())
+  const {running, completed, waiting, failed, stopped, disconnected, quiet, elapsed, live} = teamActivity(lead, members, events, now)
+  useEffect(() => {
+    if (!live) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [live, lead.id])
+  return <div className="wall-team" role="group" aria-label="Team activity">
+    <span>{running} running</span>
+    <span>{completed} completed</span>
+    <span>{waiting} waiting</span>
+    <span>{failed} failed</span>
+    {stopped > 0 && <span>{stopped} stopped</span>}
+    {disconnected > 0 && <span>{disconnected} disconnected</span>}
+    <span title="Active agents with no log entry for 90 seconds">{quiet} quiet</span>
+    <span role="timer" aria-label={'Team elapsed ' + elapsed} aria-live="off">Elapsed {elapsed}</span>
+  </div>
+}
+
 export function AgentWall({lead, members, events, streams, resources, onResume, ...actions}: WallProps) {
   const {phase, verdict, pendingAssignments = []} = lead.team!
   const queued = pendingAssignments.filter(a => !members.some(m => m.team?.role === a.role))
-  const done = members.filter(m => m.status === 'complete').length
-  const total = members.length + queued.length
   const summary = phase ? phaseLabel[phase] : lead.status === 'complete' && verdict ? verdicts[verdict] : statuses[lead.status]
   const prompt = events[lead.id]?.find(e => e.type === 'user')?.text
   const panes = 1 + members.length + queued.length
@@ -47,8 +67,9 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
     <header className="wall-toolbar">
       <div className="wall-progress" role="status">
         <strong>{summary}</strong>
-        {!!total && <span>{done}/{total} workers complete</span>}
+        {queued.length > 0 && <span>{queued.length} {active(lead) ? 'queued' : 'not started'}</span>}
       </div>
+      <TeamActivity lead={lead} members={members} events={events}/>
       <span className="spacer"/>
       {showFocus && <button type="button" className="btn sm wall-focus" aria-pressed={focusBuilder}
         onClick={() => setFocusBuilder(on => !on)}>Focus Builder</button>}

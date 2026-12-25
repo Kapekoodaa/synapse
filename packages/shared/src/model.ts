@@ -75,6 +75,7 @@ export interface TeamMember {
   priorTokens?: number
   verdict?: ReviewVerdict
   reviewRevision?: string
+  clarifying?: boolean
   /** Recover setup failures before there are worker rows. Never carries edit permission. */
   pendingAssignments?: WorkerDraft[]
   /** Preserve the original note selection when a follow-up changes the lead's context. */

@@ -43,6 +43,17 @@ const workerRole=text=>{
   return ''
 }
 const workerAnswer=role=>role==='implementation'?${JSON.stringify(IMPL)}:${JSON.stringify(VERIFY)}
+const holdOrFinish=(role, text, answer)=>{
+  const done=()=>finish(answer)
+  if(!text.includes('MILESTONE-HOLD')){done();return}
+  if(controlDir)writeFileSync(join(controlDir,'ready-'+role),'1')
+  const advancePath=controlDir?join(controlDir,'advance-milestone'):''
+  holdTimer=setInterval(()=>{
+    if(!advancePath||!existsSync(advancePath))return
+    stopHold()
+    done()
+  },20)
+}
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);log(m)
   if(m.method==='initialize')send({id:m.id||1})
@@ -59,7 +70,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     if(text.includes('team worker with role Builder')){
       if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
       writeFileSync(join(process.cwd(),'flag.ts'),'export const flag = true\\n')
-      finish('Flag implemented')
+      holdOrFinish('builder', text, 'Flag implemented')
       return
     }
     if(text.includes('team worker with role Test Builder')){
@@ -69,12 +80,20 @@ createInterface({input:process.stdin}).on('line',line=>{
       return
     }
     if(text.includes('team worker with role Verifier')){
-      finish('Check the flag default')
+      holdOrFinish('verifier', text, 'Check the flag default')
+      return
+    }
+    if(text.includes('Restate your findings on the same patch')){
+      finish('APPROVED\\nClarified flag review.')
       return
     }
     if(text.includes('team worker with role Reviewer')){
       if(!text.includes('+export const flag = true') || !text.includes('Check the flag default'))throw Error('Missing evidence')
-      finish('APPROVED\\nDefault verified from the patch.')
+      if(text.includes('MILESTONE-HOLD')){
+        finish('CHANGES_REQUESTED\\nCheck the flag.\\n**UNVERIFIED**\\nTests not run.')
+        return
+      }
+      holdOrFinish('reviewer', text, 'APPROVED\\nDefault verified from the patch.')
       return
     }
     if(text.includes('You are the team lead')){
@@ -319,6 +338,108 @@ async function auditTeam(page: Page) {
   expect(result.violations.map(v => ({
     rule: v.id, impact: v.impact, targets: v.nodes.map(n => n.target),
   }))).toEqual([])
+}
+
+type Box = {x: number; y: number; width: number; height: number}
+
+function overlap(a: Box, b: Box): boolean {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  return w > 1 && h > 1
+}
+
+function toolbarElapsed(text: string): string | undefined {
+  return text.match(/\b\d+:\d{2}(?::\d{2})?\b/)?.[0]
+}
+
+function toolbarCount(text: string, label: string): number | undefined {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = text.match(new RegExp('(?:^|\\b)(\\d+)\\s*' + escaped + '\\b|\\b' + escaped + '\\s*:?\\s*(\\d+)', 'i'))
+  if (!match) return undefined
+  return Number(match[1] ?? match[2])
+}
+
+function wallToolbar(page: Page) {
+  return page.getByRole('region', {name: 'Agent wall', exact: true}).locator('.wall-toolbar')
+}
+
+async function expectWallToolbarActivity(page: Page): Promise<string> {
+  const toolbar = wallToolbar(page).getByRole('group', {name:'Team activity'})
+  await expect(toolbar).toBeVisible()
+  await expect(toolbar).toContainText(/running/i)
+  await expect(toolbar).toContainText(/completed/i)
+  await expect(toolbar).toContainText(/waiting/i)
+  await expect(toolbar).toContainText(/failed/i)
+  await expect(toolbar).toContainText(/quiet/i)
+  await expect.poll(async () => toolbarElapsed(await toolbar.innerText()) ?? '').toMatch(/^\d+:\d{2}(?::\d{2})?$/)
+  return await toolbar.innerText()
+}
+
+async function expectToolbarClear(page: Page): Promise<void> {
+  const toolbar = wallToolbar(page)
+  const boxes = await toolbar.evaluate(element => {
+    const visible = (node: Element) => {
+      const box = node.getBoundingClientRect()
+      const style = getComputedStyle(node)
+      return box.width > 1 && box.height > 1 && style.visibility !== 'hidden' && style.display !== 'none'
+    }
+    const rect = (node: Element | null | undefined) => {
+      if (!node || !visible(node)) return null
+      const box = node.getBoundingClientRect()
+      return {x: box.x, y: box.y, width: box.width, height: box.height}
+    }
+    const resume = [...element.querySelectorAll('button')].find(node => (node.textContent || '').trim() === 'Resume')
+    return {
+      summary: rect(element.querySelector('.wall-team')),
+      focus: rect(element.querySelector('button.wall-focus')),
+      resources: rect(element.querySelector('.resource-strip')),
+      resume: rect(resume),
+    }
+  })
+  expect(boxes.summary, 'team activity summary').toBeTruthy()
+  expect(boxes.resources, 'team resources').toBeTruthy()
+  const pairs: Array<[string, Box | null, string, Box | null]> = [
+    ['summary', boxes.summary, 'Focus Builder', boxes.focus],
+    ['summary', boxes.summary, 'resources', boxes.resources],
+    ['summary', boxes.summary, 'Resume', boxes.resume],
+    ['Focus Builder', boxes.focus, 'resources', boxes.resources],
+    ['Focus Builder', boxes.focus, 'Resume', boxes.resume],
+    ['resources', boxes.resources, 'Resume', boxes.resume],
+  ]
+  for (const [leftName, left, rightName, right] of pairs) {
+    if (!left || !right) continue
+    expect(overlap(left, right), leftName + ' overlaps ' + rightName).toBe(false)
+  }
+}
+
+async function initMilestoneRepo(): Promise<void> {
+  const git = (...args: string[]) => execFileSync('git', [
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+    '-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...args,
+  ], {cwd: projectRoot, env: sanitizedGitEnv()})
+  git('init', '-q')
+  git('add', 'README.md')
+  git('commit', '--allow-empty', '-qm', 'Team activity baseline')
+}
+
+async function launchHeldMilestone(page: Page, prompt: string): Promise<void> {
+  await openNewSession(page)
+  await page.getByRole('button', {name: 'Milestone', exact: true}).click()
+  await page.getByLabel('Prompt', {exact: true}).fill(prompt)
+  await page.getByLabel('Allow Builder to edit', {exact: false}).check()
+  await page.getByRole('button', {name: 'Run milestone', exact: true}).click()
+  const wall = page.getByRole('region', {name: 'Agent wall', exact: true})
+  await expect(wall).toBeVisible({timeout: 20_000})
+  for (const name of ['ready-builder', 'ready-verifier']) {
+    const path = join(controlDir, name)
+    await expect.poll(async () => {
+      try {
+        return (await readFile(path, 'utf8')).trim().length > 0
+      } catch {
+        return false
+      }
+    }, {timeout: 20_000}).toBe(true)
+  }
 }
 
 test.use({viewport: {width: 1536, height: 864}})
@@ -795,5 +916,65 @@ test('parallel milestone combines both worktrees for review with explicit limits
   await wall.getByRole('button',{name:'Review changes from Builder',exact:true}).click()
   await expect(page.getByRole('dialog')).toContainText('flag.test.ts')
   await expect(readFile(join(projectRoot,'flag.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
+  expect(errors).toEqual([])
+})
+
+test('shows live team activity in the wall toolbar, freezes it after finish, and keeps controls clear at 400px', async ({page}) => {
+  test.setTimeout(90_000)
+  await initMilestoneRepo()
+  const errors = await openWorkspace(page)
+  await launchHeldMilestone(page, 'MILESTONE-HOLD Add a feature flag')
+  const wall = page.getByRole('region', {name: 'Agent wall', exact: true})
+  const toolbar = wallToolbar(page)
+  const liveText = await expectWallToolbarActivity(page)
+  await expect(toolbar).toContainText('1 queued')
+  expect(toolbarCount(liveText, 'running')).toBe(3)
+  expect(toolbarCount(liveText, 'completed')).toBe(0)
+  expect(toolbarCount(liveText, 'waiting')).toBe(0)
+  expect(toolbarCount(liveText, 'failed')).toBe(0)
+  expect(toolbarCount(liveText, 'quiet')).toBe(0)
+  const ticking = toolbarElapsed(liveText)
+  await expect.poll(async () => toolbarElapsed(await toolbar.innerText()), {timeout: 8000}).not.toBe(ticking)
+  await expect(page.getByRole('button', {name: 'Focus Builder', exact: true})).toBeVisible()
+  await expectToolbarClear(page)
+  await auditTeam(page)
+  await writeFile(join(controlDir, 'advance-milestone'), '1')
+  await expect(wall).toContainText(LEAD, {timeout: 20_000})
+  await expect(wall).toContainText('Review approved')
+  await expect(wall).toContainText('Clarified flag review.')
+  const finishedText = await expectWallToolbarActivity(page)
+  expect(toolbarCount(finishedText, 'running')).toBe(0)
+  expect(toolbarCount(finishedText, 'completed')).toBe(4)
+  const frozen = toolbarElapsed(finishedText)
+  const frozenAt = Date.now()
+  await expect.poll(() => Date.now() - frozenAt, {timeout: 4000}).toBeGreaterThan(1600)
+  expect(toolbarElapsed(await toolbar.innerText())).toBe(frozen)
+  await page.reload()
+  await expect(wall).toContainText(LEAD)
+  await expectWallToolbarActivity(page)
+  await expect.poll(async () => toolbarElapsed(await wallToolbar(page).innerText())).toBe(frozen)
+  await resetControlDir()
+  await launchHeldMilestone(page, 'MILESTONE-HOLD Pause for toolbar layout')
+  await expectWallToolbarActivity(page)
+  await wall.getByRole('button', {name: 'Stop team'}).click()
+  await expect(wall.getByRole('button', {name: 'Stop team'})).toHaveCount(0)
+  await expect(wall.getByRole('button', {name: 'Resume'})).toBeVisible()
+  const stoppedText = await expectWallToolbarActivity(page)
+  expect(toolbarCount(stoppedText, 'running')).toBe(0)
+  const stoppedElapsed = toolbarElapsed(stoppedText)
+  const stoppedAt = Date.now()
+  await expect.poll(() => Date.now() - stoppedAt, {timeout: 4000}).toBeGreaterThan(1600)
+  expect(toolbarElapsed(await toolbar.innerText())).toBe(stoppedElapsed)
+  await page.setViewportSize({width: 400, height: 700})
+  await expect(wall).toBeVisible()
+  await expect.poll(() => wall.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect(wallToolbar(page)).toBeVisible()
+  await expectWallToolbarActivity(page)
+  await expect(wall.getByRole('button', {name: /Team resources and quota/})).toBeVisible()
+  await expect(wall.getByRole('button', {name: 'Resume'})).toBeVisible()
+  const focus = wall.getByRole('button', {name: 'Focus Builder', exact: true})
+  if (await focus.count()) await expect(focus).toBeVisible()
+  await expectToolbarClear(page)
+  await expect(page.locator('.toast.error')).toHaveCount(0)
   expect(errors).toEqual([])
 })

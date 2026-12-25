@@ -1,4 +1,4 @@
-# Synapse 0.1.0-alpha.10
+# Synapse 0.1.0-alpha.11
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
@@ -12,11 +12,15 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 
 With **Test Builder** enabled, two writers work concurrently in separate checkouts while Verifier prepares a checklist. Synapse combines compatible test changes in Builder’s checkout for one review. Conflicts pause the run and preserve both copies. Grok milestone agents can search and read files. Writers can also edit and write inside their worktrees. Run the tests yourself before applying changes.
 
+When the reviewer gives conflicting verdicts or omits evidence, Synapse asks once for a clearer answer on that revision. This read-only turn uses the same time and token limits. An explicit **UNVERIFIED** or another ambiguous answer leaves review to you. Only a clear request for changes can start an authorized repair.
+
 Repairs require permission. Choose up to five rounds of changes and re-review. Grok retries are off by default. Allow one or two retries per agent to continue an incomplete turn or a missing patch in the same session. Provider errors and cancellations stop the attempt.
 
 The optional team timer stops the run. The reported token budget pauses new turns once usage reaches the limit. Parallel turns can exceed it and providers may omit usage. Confirming **Resume** renews time and token allowances.
 
 The worktree excludes uncommitted changes. Readers see the original checkout, including local edits. Provider permissions still apply. Only run trusted projects. Selected notes go to the team. Automatic review skips empty, unsupported, oversized or potentially sensitive patches. Review those manually.
+
+The wall counts the Lead and all started agents. Queued work is separate. A quiet agent also counts as running or waiting. Stopped and disconnected agents are listed separately from errors. The team timer spans multiple turns, including repairs, and freezes when everyone finishes.
 
 Drag a divider or focus it and use the arrow keys to resize panes. Use **Focus Builder** on a wide wall, or expand any pane and press Escape to return. A quiet indicator means 90 seconds without a log entry. Open a single conversation for full history or acceptance checks. Use **Agent wall** to return. The resource display shows host CPU and RAM and provider-reported tokens and costs when available. Check quota on demand for Codex or Grok. OpenCode may not report quota.
 
@@ -45,19 +49,19 @@ Direct Codex is the default. Choose automatic routing or prefer an account. Befo
 
 ## Packages
 
-Download the archive for your platform and the matching checksum from the [Alpha 10 prerelease](https://github.com/Kapekoodaa/synapse/releases/tag/v0.1.0-alpha.10).
+Download the archive for your platform and the matching checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases).
 
 ## Run on Windows x64
 
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.10-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.11-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.10-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.11-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -65,11 +69,11 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 
 ## Install on Linux x86_64
 
-Download the archive and checksum from the [Alpha 10 prerelease](https://github.com/Kapekoodaa/synapse/releases/tag/v0.1.0-alpha.10). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
+Download the archive and checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.10-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.10-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.11-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.11-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 
