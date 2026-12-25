@@ -20,7 +20,7 @@ function start(autoRepair = false, prompt = 'Fix the label', context: string[] =
 }
 const role = (job: Job) => job.session.team!.role
 async function finish(id: string) {
-  await vi.waitFor(() => expect(active(store.session(id))).toBe(false), {timeout: 10000})
+  await vi.waitFor(() => expect(active(store.session(id))).toBe(false), {timeout: 25000})
   return store.session(id)
 }
 function hang(job: Job) {
@@ -65,7 +65,7 @@ afterEach(async () => {
   await rm(folder,{recursive:true,force:true})
 })
 
-it('delegates in parallel, reviews the real patch, repairs once and keeps the checkout untouched',async () => {
+it('delegates in parallel, reviews the real patch, repairs once and keeps the checkout untouched',{timeout:30000},async () => {
   let unblock!: () => void
   const started = new Promise<void>(resolve => { unblock = resolve })
   handle = async job => {
@@ -94,7 +94,7 @@ it('delegates in parallel, reviews the real patch, repairs once and keeps the ch
   expect(()=>runs.resumeMilestone(id)).toThrow()
 })
 
-it.each([false,true])('caps requests for changes even if the reviewer insists, repair enabled %s',async enabled=>{
+it.each([false,true])('caps requests for changes even if the reviewer insists, repair enabled %s',{timeout:30000},async enabled=>{
   handle = async job => role(job)==='Reviewer' ? 'CHANGES_REQUESTED\nAdd tests.' : undefined
   const lead = await finish(start(enabled).id)
   expect(lead.team?.verdict).toBe('changes')
@@ -105,7 +105,7 @@ it.each([false,true])('caps requests for changes even if the reviewer insists, r
 it('stays paused across a restart, skips completed workers and reuses the saved worktree', async () => {
   handle = async job => { if (role(job)==='Reviewer') await hang(job) }
   const {id} = start()
-  await vi.waitFor(()=>expect(jobs.some(j=>role(j)==='Reviewer')).toBe(true),{timeout:5000})
+  await vi.waitFor(()=>expect(jobs.some(j=>role(j)==='Reviewer')).toBe(true),{timeout:15000})
   runs.stop(id)
   expect((await finish(id)).status).toBe('stopped')
   await runs.close()

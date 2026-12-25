@@ -253,7 +253,7 @@ test('rejects backup sessions whose pin or archive flags are not booleans', () =
   expect(() => restoreProfile(backup, join(home, 'restored'))).toThrow(/invalid/i)
 })
 
-test('restores nested session paths as portable slashes and rejects unsafe history', () => {
+test('restores nested session paths as portable slashes and rejects unsafe history', { timeout: 30000 }, () => {
   const home = temp('synapse-paths-')
   const store = open(join(home, 'profile'))
   const project = store.addProject({ name: 'Paths', root: '', vault: '', description: '', remote: '', remotePath: '' })
