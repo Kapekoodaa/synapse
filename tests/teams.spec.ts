@@ -980,8 +980,11 @@ test('shows live team activity in the wall toolbar, freezes it after finish, and
   await launchHeldMilestone(page, 'MILESTONE-HOLD Add a feature flag')
   const wall = page.getByRole('region', {name: 'Agent wall', exact: true})
   const toolbar = wallToolbar(page)
-  const liveText = await expectWallToolbarActivity(page)
+  // The provider fixtures can become ready before the roster socket update.
   await expect(toolbar).toContainText('1 queued')
+  const activity = wallToolbar(page).getByRole('group', {name:'Team activity'})
+  await expect.poll(async () => toolbarCount(await activity.innerText(), 'running')).toBe(3)
+  const liveText = await expectWallToolbarActivity(page)
   expect(toolbarCount(liveText, 'running')).toBe(3)
   expect(toolbarCount(liveText, 'completed')).toBe(0)
   expect(toolbarCount(liveText, 'waiting')).toBe(0)

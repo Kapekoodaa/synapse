@@ -1,6 +1,6 @@
 import {milestoneLimits} from './milestoneLimits'
 import { createHash, randomBytes } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -306,6 +306,24 @@ export function backupProfile(store: Store): string {
     for(const project of store.projects()) store.refresh(project)
     const dbPath = join(tmp, 'synapse.db')
     store.db.exec(`VACUUM INTO '${dbPath.replaceAll("'", "''")}'`)
+    // Windows can spell the profile with a short (8.3) name while Git
+    // worktrees use the native long path. Normalize only the backup copy,
+    // from the trusted live profile. Restore still requires an exact match.
+    if (process.platform === 'win32') {
+      const native = realpathSync.native(folder)
+      const copy = new DatabaseSync(dbPath)
+      try {
+        const update = copy.prepare('UPDATE sessions SET data=? WHERE id=?')
+        for (const session of store.sessions()) {
+          if (!session.team?.base || !TEAM_UUID.test(session.id)) continue
+          const expected = join(native, 'worktrees', session.id.toLowerCase())
+          if (isAbsolute(session.location) && resolve(session.location).toLowerCase() === expected.toLowerCase()) {
+            const location = join(folder, 'worktrees', session.id)
+            if (location !== session.location) update.run(JSON.stringify({...session, location}), session.id)
+          }
+        }
+      } finally { copy.close() }
+    }
     chmodSync(dbPath, 0o600)
     const files: FileHash[] = [{ path: 'synapse.db', sha256: sha(readFileSync(dbPath)) }]
     const skipped: string[] = []
