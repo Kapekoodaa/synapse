@@ -34,7 +34,7 @@ it('keeps the device secret and authorization token out of browser responses', a
   }
 })
 
-const row = (id: string, primary: number, secondary: number) => ({
+const row = (id: string, primary: number | null, secondary: number | null) => ({
   accountId: id,
   displayName: id,
   status: 'active',
@@ -54,6 +54,29 @@ it('honors preference until either window is low and excludes paused or depleted
   expect(chooseAccount([{...row('unknown',100,100),primaryRemainingPercent:null,secondaryRemainingPercent:null},row('known',32,65)],null).accountId).toBe('known')
   expect(chooseAccount(rows, null).accountId).toBe('B')
   expect(() => chooseAccount(rows.slice(2), null)).toThrow('No eligible')
+})
+
+it('ranks measured quota without treating unknown windows as full', () => {
+  expect(chooseAccount([row('partial', 95, null), row('known', 80, 70)], null).accountId).toBe('known')
+  expect(chooseAccount([row('partial', null, 90), row('low', 10, 95)], 'low').accountId).toBe('partial')
+  expect(chooseAccount([row('full', 40, 60), row('partial', null, 90)], null).accountId).toBe('full')
+  expect(chooseAccount([row('partial', null, 90), row('low', 4, 90)], null).accountId).toBe('partial')
+  expect(chooseAccount([row('unknown', null, null), row('low', 4, 90)], null).accountId).toBe('low')
+  expect(chooseAccount([row('unknown', null, null), row('partial', 80, null)], null).accountId).toBe(
+    'partial',
+  )
+  expect(chooseAccount([row('pinned', 4, 90), row('partial', null, 90)], 'pinned').accountId).toBe(
+    'partial',
+  )
+  expect(chooseAccount([row('pinned', 80, 11), row('better', 40, 90)], 'pinned').accountId).toBe('pinned')
+  expect(chooseAccount([row('pinned', null, 90), row('full', 40, 60)], 'pinned').accountId).toBe('pinned')
+  expect(chooseAccount([row('pinned', 5, 90), row('full', 40, 60)], 'pinned').accountId).toBe('full')
+  expect(chooseAccount([row('pinned', null, null), row('full', 40, 60)], 'pinned').accountId).toBe('full')
+  expect(chooseAccount([row('ready', 12, 40), { ...row('paused', 95, 100), status: 'paused' }], null).accountId).toBe(
+    'ready',
+  )
+  expect(() => chooseAccount([row('empty', 0, null), row('gone', null, 0)], null)).toThrow('No eligible')
+  expect(chooseAccount([{ ...row('busy', 9, 20), status: 'in_use' }], null).accountId).toBe('busy')
 })
 
 it('routes at turn boundaries and releases each lease even after provider failure', async () => {

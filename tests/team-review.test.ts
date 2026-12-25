@@ -316,4 +316,27 @@ describe("inspectTeamChanges", { timeout: 30_000 }, () => {
     expect(info.files.length).toBe(150);
     expect(info.truncated).toBe(true);
   });
+
+  it("keeps text edits reviewable when they mention GIT binary patch", async () => {
+    const { worktree, base } = await layout();
+    await writeFile(
+      join(worktree, "tracked.txt"),
+      "committed\nSee GIT binary patch in the Git documentation.\nGIT binary patch\nBinary files a/x and b/x differ\n",
+    );
+    const info = await inspectTeamChanges(worktree, base);
+    expect(info.files).toEqual([{ path: "tracked.txt", status: " M" }]);
+    expect(info.diff).toContain("+See GIT binary patch in the Git documentation.");
+    expect(info.diff).toContain("+GIT binary patch");
+    expect(info.diff).toContain("+Binary files a/x and b/x differ");
+    expect(info.truncated).toBe(false);
+  });
+
+  it("marks the review truncated when a tracked file is binary", async () => {
+    const { worktree, base } = await layout();
+    await writeFile(join(worktree, "tracked.txt"), Buffer.from([0, 1, 2, 3, 9]));
+    const info = await inspectTeamChanges(worktree, base);
+    expect(info.files).toEqual([{ path: "tracked.txt", status: " M" }]);
+    expect(info.diff).toMatch(/Binary files .*tracked\.txt.* differ/);
+    expect(info.truncated).toBe(true);
+  });
 });

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import type { Project, Provider, Session, Status, TeamMember } from '../../../packages/shared/src/model'
 import { assignmentIssue, MAX_BRIEF, MAX_ROLE, MAX_WORKERS } from '../../../packages/shared/src/team'
 import { portableChangedPath } from './sessionPaths'
@@ -12,6 +13,19 @@ const PROVIDERS: Provider[] = ['codex', 'grok', 'opencode']
 const STATUSES: Status[] = ['running', 'waiting', 'complete', 'error', 'stopped', 'disconnected', 'linked']
 const TEAM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const TEAM_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+const phases = z.enum(['preparing', 'planning', 'workers', 'reviewing', 'repairing', 'synthesizing'])
+const digest = z.string().regex(/^[0-9a-f]{64}$/)
+const milestone = z.strictObject({
+  workflow: z.literal('milestone'),
+  priorTokens: z.number().int().nonnegative().optional(),
+  repairs: z.union([z.literal(0), z.literal(1)]).optional(),
+  reviewRevision: digest.optional(),
+  verdict: z.enum(['approved','changes','unverified']).optional(),
+  checkpoint: z.strictObject({
+    step: phases, autoRepair:z.boolean(), commit:z.string().regex(TEAM_SHA).optional(), goalHash:digest,
+    references:z.array(z.strictObject({path:z.string().max(500), revision:digest})).max(50),
+  }).optional(),
+})
 const TEAM_KEYS = new Set(['leadId', 'index', 'role', 'brief', 'base', 'phase', 'pendingAssignments', 'initialContext'])
 
 type FileHash = { path: string; sha256: string }
@@ -146,24 +160,21 @@ function teamUuid(value: unknown): string {
   return value
 }
 
-function isTeamPhase(value: string): value is NonNullable<TeamMember['phase']> {
-  return value === 'preparing' || value === 'workers' || value === 'synthesizing'
-}
-
 function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMember | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail('Backup session record is invalid.')
   const team = value as Record<string, unknown>
-  for (const key of Object.keys(team)) {
-    if (!TEAM_KEYS.has(key)) fail('Backup session record is invalid.')
-  }
+  const extra = Object.entries(team).filter(([key]) => !TEAM_KEYS.has(key))
+  const parsed = extra.length ? milestone.safeParse(Object.fromEntries(extra)) : undefined
+  if (parsed && !parsed.success) fail('Backup milestone record is invalid.')
+  const fields = parsed?.data
   const leadId = teamUuid(team.leadId)
   if (!TEAM_UUID.test(sessionId)) fail('Backup session record is invalid.')
   if (typeof team.index !== 'number' || !Number.isInteger(team.index) || team.index < 0 || team.index > MAX_WORKERS) {
     fail('Backup session record is invalid.')
   }
   if (typeof team.role !== 'string' || typeof team.brief !== 'string') fail('Backup session record is invalid.')
-  if (team.phase !== undefined && (typeof team.phase !== 'string' || !isTeamPhase(team.phase))) {
+  if (team.phase !== undefined && !phases.safeParse(team.phase).success) {
     fail('Backup session record is invalid.')
   }
   if (team.base !== undefined && (typeof team.base !== 'string' || !TEAM_SHA.test(team.base))) {
@@ -173,7 +184,7 @@ function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMe
     if (writable || sessionId !== leadId || team.role !== 'Lead' || team.brief !== '' || team.base !== undefined) {
       fail('Backup session record is invalid.')
     }
-    const lead: TeamMember = { leadId, index: 0, role: 'Lead', brief: '' }
+    const lead: TeamMember = { leadId, index: 0, role: 'Lead', brief: '', ...fields }
     if (team.initialContext !== undefined) {
       if (!Array.isArray(team.initialContext) || team.initialContext.length > 50) fail('Backup team context is invalid.')
       lead.initialContext = team.initialContext.map((id: unknown) => {
@@ -204,7 +215,8 @@ function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMe
   }
   if (!brief.trim() || brief.length > MAX_BRIEF || brief.includes('\0')) fail('Backup session record is invalid.')
   if ((team.base !== undefined) !== writable) fail('Backup session record is invalid.')
-  const member: TeamMember = { leadId, index: team.index, role, brief }
+  if (fields?.checkpoint || fields?.verdict) fail('Backup milestone record is invalid.')
+  const member: TeamMember = { leadId, index: team.index, role, brief, ...fields }
   if (typeof team.base === 'string') member.base = team.base
   return member
 }

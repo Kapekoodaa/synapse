@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { runCli } from './cli'
-import { collectTeam, prepareTeam, type TeamRequest } from './teams'
+import { collectTeam, prepareTeam, type Plan, type Supervisor, type TeamRequest } from './teams'
+import { collectMilestone, prepareMilestone, restoreMilestone, type MilestoneRequest } from './milestones'
 import { teamFileNames } from './teamReview'
 import { verifyTeamWorktree } from './teamWorktrees'
 import { runCodex } from './codex'
@@ -60,30 +61,70 @@ export class Runs {
     const {projectId, prompt, context, expected} = input
     const project = this.store.project(projectId)
     const notes = this.prepare(projectId, prompt, context, expected)
-    const plan = prepareTeam(input, project, notes)
-    const {lead} = plan
+    return this.beginTeam(prepareTeam(input, project, notes))
+  }
+
+  startMilestone(input: MilestoneRequest): Session {
+    const {projectId, prompt, context, expected} = input
+    const notes = this.prepare(projectId, prompt, context, expected)
+    return this.beginTeam(prepareMilestone(input, this.store.project(projectId), notes))
+  }
+
+  resumeMilestone(id: string): Session {
+    const lead = this.store.session(id)
+    const checkpoint = lead.team?.checkpoint
+    if (!checkpoint || active(lead) || this.live.has(id)) throw new Error('No paused milestone to resume.')
+    const goal = this.store.events(id).find(e => e.type === 'user')?.text ?? ''
+    const notes = this.prepare(lead.projectId, goal, lead.context, checkpoint.references)
+    const plan = restoreMilestone(lead, this.store.project(lead.projectId), goal, notes, this.store.sessions())
+    lead.status = 'running'
+    lead.team!.phase = checkpoint.step
+    return this.beginTeam(plan, true)
+  }
+
+  private beginTeam(plan: Plan, resume = false): Session {
+    const {lead, prompt, notes} = plan
     this.save(lead)
-    this.open(lead, prompt, notes, async slot => {
-      const summary = await collectTeam(plan, {
+    this.open(lead, resume ? null : prompt, notes, async slot => {
+      const supervisor: Supervisor = {
         signal: slot.abort.signal,
         store: this.store,
-        start: (worker, instruction) => {
+        start: (worker, instruction, label) => {
+          this.nextPass(worker)
           this.save(worker)
-          this.begin(worker, prompt, notes, instruction)
+          this.begin(worker, label ?? prompt, notes, instruction, !!label && label !== prompt)
           return this.live.get(worker.id)!.done
         },
         stop: id => this.stop(id),
         save: session => this.save(session),
         info: text => this.log(lead.id, 'info', text),
-      })
+      }
+      const summary = lead.team?.workflow === 'milestone'
+        ? await collectMilestone(plan, {...supervisor, plan: instruction => this.execute(lead, instruction, slot, true)})
+        : await collectTeam(plan, supervisor)
       slot.abort.signal.throwIfAborted()
       if (summary === null) {
-        this.save({...this.store.session(lead.id), status: 'stopped'})
+        const current = this.store.session(lead.id)
+        if (active(current)) this.save({...current, status: 'stopped'})
         return
+      }
+      if (lead.team?.workflow) {
+        this.nextPass(lead)
+        this.save(lead)
       }
       await this.execute(lead, summary, slot)
     })
     return lead
+  }
+
+  private nextPass(session: Session) {
+    const {team, usage} = session
+    if (team?.workflow && usage?.scope === 'turn') {
+      team.priorTokens = (team.priorTokens ?? 0) + usage.inputTokens + usage.outputTokens
+    }
+    session.status = 'running'
+    delete session.usage
+    this.emit({type: 'stream', sessionId: session.id, text: ''})
   }
 
   link(projectId: string, provider: LinkProvider, thread: SavedThread, model: string): Session {
@@ -110,7 +151,9 @@ export class Runs {
     const session = this.store.session(id)
     const live = this.live.get(id)
     if ((live && !live.closed) || active(session)) throw new Error('This session already has a turn in progress.')
-    if (session.team && session.team.index > 0 && this.store.session(session.team.leadId).team?.phase) {
+    const coordinator = session.team && this.store.session(session.team.leadId)
+    if (coordinator?.team?.checkpoint) throw new Error('Resume this milestone from its agent wall.')
+    if (session.team && session.team.index > 0 && coordinator?.team?.phase) {
       throw new Error('Wait for the team to finish before continuing this worker.')
     }
     if (!session.externalId) throw new Error('This run has no provider session ID. Start a new run instead.')
@@ -118,12 +161,15 @@ export class Runs {
     const location=session.provider==='opencode' && project.remote ? project.remote+':'+project.remotePath : project.root
     if (!session.team?.base && location !== session.location)throw new Error('This session belongs to another workspace location.')
     const notes = this.prepare(session.projectId, prompt, context, expected)
-    delete session.usage
+    if (session.team?.workflow && session.writable && coordinator?.team?.reviewRevision) {
+      delete coordinator.team.reviewRevision
+      coordinator.team.verdict = 'unverified'
+      this.save(coordinator)
+    }
+    this.nextPass(session)
     if (session.team?.index === 0) session.team.initialContext ??= session.context
     session.context = [...context]
-    session.status = 'running'
     this.save(session)
-    this.emit({ type: 'stream', sessionId: id, text: '' })
     this.begin(session, prompt, notes)
     return session
   }
@@ -174,13 +220,14 @@ export class Runs {
     return notes
   }
 
-  private begin(session: Session, prompt: string, notes: Note[], prepared?: string): void {
-    this.open(session, prompt, notes, slot => this.execute(session, prepared ?? attach(prompt, notes), slot))
+  private begin(session: Session, prompt: string, notes: Note[], prepared?: string, assigned = false): void {
+    this.open(session, prompt, notes, slot => this.execute(session, prepared ?? attach(prompt, notes), slot), assigned)
   }
 
-  private open(session: Session, prompt: string, notes: Note[], task: (slot: Live) => Promise<void>): void {
+  private open(session: Session, prompt: string | null, notes: Note[], task: (slot: Live) => Promise<void>, assigned = false): void {
     try {
-      this.log(session.id, 'user', prompt)
+      if (prompt === null) this.log(session.id, 'info', 'Resumed from the saved milestone checkpoint.')
+      else this.log(session.id, assigned ? 'info' : 'user', prompt)
       if (notes.length) this.log(session.id, 'info', notes.map(note => `${note.path} @ ${note.revision}`).join('\n'))
       const slot: Live = {abort: new AbortController(), done: Promise.resolve()}
       this.live.set(session.id, slot)
@@ -195,9 +242,9 @@ export class Runs {
     }
   }
 
-  private async execute(session: Session, prompt: string, slot: Live) {
+  private async execute(session: Session, prompt: string, slot: Live, planning = false) {
     slot.timeout = setTimeout(() => slot.abort.abort(), TIMEOUT)
-    await this.run(session, prompt, slot.abort)
+    await this.run(session, prompt, slot.abort, planning)
   }
 
   private release(id: string, slot: Live): void {
@@ -216,7 +263,7 @@ export class Runs {
     return slot
   }
 
-  private async run(session: Session, prompt: string, abort: AbortController): Promise<void> {
+  private async run(session: Session, prompt: string, abort: AbortController, planning: boolean): Promise<void> {
     let failed = false
     let answered = false
     let disconnected = false
@@ -314,7 +361,7 @@ export class Runs {
       }
       if (abort.signal.aborted) this.dropStream(session.id, abort)
       else this.flushStream(session.id, abort)
-      if (slot?.abort === abort) slot.closed = true
+      if (slot?.abort === abort && !planning) slot.closed = true
     }
     try {
       this.clear(session.id)
@@ -332,7 +379,13 @@ export class Runs {
         this.log(current.id, 'error', 'The turn timed out after 45 minutes.')
         return
       }
+      if (planning && !disconnected && !failed) {
+        this.dropStream(session.id, abort)
+        this.emit({ type: 'stream', sessionId: session.id, text: '' })
+        return
+      }
       current.status = disconnected ? 'disconnected' : failed ? 'error' : 'complete'
+      if (current.status === 'complete' && current.team?.phase === 'synthesizing') delete current.team.checkpoint
       this.save(current)
     } catch (error) {
       this.settleActive(session.id, abort, error)

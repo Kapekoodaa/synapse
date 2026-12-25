@@ -8,7 +8,7 @@ import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
 import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
+type State = { afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -104,12 +104,24 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
       if (!rec(part)) continue
       const partType = str(part.type)
       if (partType === 'thinking' || partType === 'reasoning' || partType === 'thought') continue
-      if (partType === 'text') takeText(job, state, str(part.text))
+      if (partType !== 'text' || !str(part.text)) continue
+      // The CLI's result concatenates every public message. Only the final
+      // response after tool use is the report or review verdict.
+      if (state.afterTool && state.text) {
+        job.hooks.event('info', state.text)
+        state.text = ''
+      }
+      state.afterTool = false
+      takeText(job, state, str(part.text))
     }
     return
   }
   if (type === 'tool_call') {
-    job.hooks.event('tool', str(obj.name) || str(obj.tool_name) || 'tool')
+    state.afterTool = true
+    if (obj.subtype === 'completed') return
+    const key = rec(obj.tool_call) ? Object.keys(obj.tool_call).find(k=>/^[a-zA-Z]{1,32}ToolCall$/.test(k)) : undefined
+    const name = key?.replace(/ToolCall$/, '').replace(/[A-Z]/g, c=>' '+c.toLowerCase())
+    job.hooks.event('tool', str(obj.name) || str(obj.tool_name) || name || 'tool')
     return
   }
   if (type === 'result') {

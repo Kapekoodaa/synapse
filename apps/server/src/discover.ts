@@ -43,8 +43,8 @@ export function parseThreads(provider: LinkProvider, directory: string, rows: un
   return results.sort((a,b) => b.updated - a.updated).slice(0, limit)
 }
 
-// thread/list only. Never open a second writer or import a prompt preview while browsing.
-async function codexThreads(directory: string): Promise<SavedThread[]> {
+// One read-only request per temporary app server. Never start or resume a thread here.
+export async function readCodex(directory: string, method: 'thread/list' | 'account/rateLimits/read') {
   const child = spawnCodexAppServer(directory, ['pipe','pipe','ignore'])
   const stdin = child.stdin
   const stdout = child.stdout
@@ -67,12 +67,12 @@ async function codexThreads(directory: string): Promise<SavedThread[]> {
       if (message.error) break
       if (message.id === 1) {
         send({method:'initialized'})
-        send({id:2,method:'thread/list',params:{
+        send({id:2,method,params:method==='thread/list'?{
           cwd: directory, archived:false, currentAccountOnly:true,
           sourceKinds:['cli','vscode','exec','appServer'], limit,
-        }})
+        }:undefined})
       }
-      if (message.id === 2 && record(message.result)) return parseThreads('codex',directory,message.result.data)
+      if (message.id === 2 && record(message.result)) return message.result
     }
   } catch {
     // Drop raw provider output. Only display the non-sensitive diagnostic below.
@@ -87,7 +87,7 @@ async function codexThreads(directory: string): Promise<SavedThread[]> {
 export async function discover(project: Project, provider: LinkProvider): Promise<SavedThread[]> {
   if (provider === 'codex') {
     if (project.remote) throw new Error('Codex is available for local projects only.')
-    return codexThreads(project.root)
+    return parseThreads('codex',project.root,(await readCodex(project.root,'thread/list')).data)
   }
   const {file,args} = openCodeCommand(project,['session','list','--format','json','--max-count',String(limit)])
   try {

@@ -20,6 +20,7 @@ import { discover } from './discover'
 import { Conflict } from './files'
 import { DraftConflict, Store } from './store'
 import { Runs } from './runs'
+import { resources, teamQuota } from './resources'
 import { relative, sep } from 'node:path'
 import { backupProfile } from './backup'
 import { inspectGit, inspectGitBranch } from './git'
@@ -48,8 +49,9 @@ const turn=z.object({
   prompt, context,
   expected:z.array(z.object({path,revision})).max(50).optional()
 })
-const team = turn.extend({
-  projectId:id, provider:z.enum(providers), model,
+const group = turn.extend({projectId:id, provider:z.enum(providers), model})
+const milestone = group.extend({allowEdits:z.literal(true), autoRepair:z.boolean()}).strict()
+const team = group.extend({
   workers:z.array(z.strictObject({
     provider:z.enum(providers).optional(),
     role:z.string().max(MAX_ROLE), brief:z.string().max(MAX_BRIEF), writable:z.boolean(),
@@ -146,6 +148,11 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
  })
  const detectProviders=()=>({codex:available(configuredCodex()),opencode:available('opencode'),grok:available('grok')})
  let installed=detectProviders()
+ app.get('/api/resources',()=>resources())
+ app.post('/api/resources/quota',req=>{
+   const {provider}=z.strictObject({provider:z.enum(providers)}).parse(req.body)
+   return teamQuota(provider,runs.balancer)
+ })
  app.post('/api/providers/refresh',req=>{
    // Check only the three configured executable names. Never run a provider here.
    z.strictObject({}).parse(req.body)
@@ -233,7 +240,7 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    const {path}=z.object({path:z.string().min(1).max(512)}).strict().parse(r.body)
    return readCodeFile(codeRoot(r.params.id),path)
  })
- app.get<{Params:{id:string}}>('/api/events/:id',r=>store.events(r.params.id))
+ app.get<{Params:{id:string};Querystring:{recent?:string}}>('/api/events/:id',r=>store.events(r.params.id,r.query.recent==='1'))
  function post<T>(route:string,schema:z.ZodType<T>,handler:(body:T,id:string)=>unknown){
    app.post<{Params:{id:string}}>('/api/'+route,async (req)=>{
      const result=await handler(schema.parse(req.body),req.params.id)
@@ -283,6 +290,17 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if (!thread) throw new Error('This conversation is no longer available for the selected project.')
    return runs.link(input.projectId, input.provider, thread, input.model)
  })
+ post('milestones',milestone,input=>{
+   checkIdle(store.project(input.projectId).root)
+   if(!installed[input.provider]) throw new Error('Choose an installed provider for your milestone.')
+   return runs.startMilestone(input)
+ })
+ post('milestones/:id/resume',z.strictObject({confirm:z.literal(true)}),(_,leadId)=>{
+   const lead=store.session(id.parse(leadId))
+   checkIdle(store.project(lead.projectId).root)
+   if(!installed[lead.provider]) throw new Error('Reconnect the original provider to resume.')
+   return runs.resumeMilestone(lead.id)
+ })
  post('teams',team,input=>{
    checkIdle(store.project(input.projectId).root)
    if(!installed[input.provider]) throw new Error('Choose an installed provider for your team.')
@@ -308,7 +326,11 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    const receipt=receipts.get(r.params.id)
    const undoRevision=review.inProject && receipt?.root===project.root && receipt.revision===reviewRevision(r.params.id,base,git)
      && await patchFingerprint(project.root,git).catch(()=>null)===receipt.fingerprint ? receipt.revision : undefined
-   return {git,...review,undoRevision}
+   const worker = store.session(r.params.id)
+   const lead = worker.team?.workflow && store.session(worker.team.leadId).team
+   const verdict = !lead ? undefined : lead.reviewRevision && lead.reviewRevision !== reviewRevision(worker.id, base, git)
+     ? 'stale' : lead.verdict
+   return {git,...review,undoRevision,verdict}
  })
  const applying = new Set<string>()
  function checkIdle(root:string){

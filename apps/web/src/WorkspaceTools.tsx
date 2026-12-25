@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Flag, Pin } from 'lucide-react'
 import type {Note} from '../../../packages/shared/src/model'
 import { api } from './api'
+import { preservePlanSteps } from './planSteps'
 import './workspaceTools.css'
 
 type Plan = { revision: number; goal: string; steps: { text: string; done: boolean }[]; pins: string[] }
@@ -9,6 +10,7 @@ export function ProjectPlan({
   project,
   notes,
   insert,
+  onMilestone,
   attach,
   selected,
   disabled,
@@ -16,6 +18,7 @@ export function ProjectPlan({
   project: string
   notes: Note[]
   insert: (text: string) => void
+  onMilestone?: (text: string) => void
   attach: (id: string) => void
   selected: string[]
   disabled: boolean
@@ -150,10 +153,7 @@ export function ProjectPlan({
                     ...edit,
                     goal: edit.goal.trim(),
                     pins: pinned.map((n) => n.id),
-                    steps: lines.map((text) => ({
-                      text,
-                      done: saved.steps.some((s) => s.text === text && s.done),
-                    })),
+                    steps: preservePlanSteps(saved.steps, lines),
                   })
                 }}
               >
@@ -208,6 +208,12 @@ export function ProjectPlan({
               >
                 Edit plan
               </button>
+              {remaining.length > 0 && onMilestone && (
+                <button type="button" className="btn sm" title={remaining[0].text}
+                  onClick={() => onMilestone([remaining[0].text, saved.goal && 'Project goal: ' + saved.goal].filter(Boolean).join('\n\n'))}>
+                  <Flag size={14} />Use next milestone
+                </button>
+              )}
               {saved.goal && (
                 <button
                   type="button"

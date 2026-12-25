@@ -2,6 +2,20 @@
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
+## Run a milestone
+
+1. Open a local Git repository with at least one commit. In **New session**, select **Milestone** and describe a change and its acceptance criteria. You can also choose **Project goal → Use next milestone**.
+2. Select a signed-in provider. **Prompt Engineer** can refine the request first. Accepting a draft clears edit permissions. Accepting suggested workers switches to a custom team.
+3. Allow Builder to edit a separate Git worktree. Optionally authorize one repair and a second review. Select **Run milestone**. The four roles use the same provider for up to five turns, or seven with repair enabled.
+4. Watch the **Agent wall**. Lead plans the work. Builder edits a checkout of the latest commit while Verifier examines the starting project. Reviewer receives the proposed patch and Verifier’s checklist. Lead summarizes what happened.
+5. Open **Review** on Builder to inspect the diff. Only **Apply to project** changes the original checkout through Synapse. Review the patch yourself even after agent approval. An agent verdict does not demonstrate that tests passed.
+
+The worktree excludes uncommitted changes. Readers see the original checkout, including local edits. Provider permissions still apply. Only run trusted projects. Selected notes go to the team. Automatic review skips empty, unsupported, oversized or potentially sensitive patches. Review those manually.
+
+Drag a divider or focus it and use the arrow keys to resize panes. Open a single conversation for full history or acceptance checks. Use **Agent wall** to return. The resource display shows host CPU and RAM and provider-reported tokens. Check quota on demand for Codex or Grok. OpenCode may not report quota.
+
+After a stop or restart, open the lead and choose **Resume** to confirm the saved checkpoint. No work restarts automatically. Completed assignments are retained. If the commit, notes or saved goal no longer match, inspect the existing worktree before starting again.
+
 ## Prompt Engineer
 
 Write a request in **New session**, then select **Prompt Engineer**. Compare your request with the proposed prompt, edit it and choose **Use draft**. This returns to the composer with write access off. Review the provider, attachments and permissions before running. Plain requests sent from the composer bypass review. Starting a request with `Upgrade my prompt`, `Plan first` or `Just build it` opens review when you press Run.
@@ -41,7 +55,7 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 
 ## Install on Linux x86_64
 
-Build the Linux archive on a Linux host using the instructions below. The private archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
+Download the archive and checksum from the [Alpha 9 prerelease](https://github.com/Kapekoodaa/synapse/releases/tag/v0.1.0-alpha.9). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
 sha256sum -c synapse-0.1.0-alpha.9-linux-x64.tar.gz.sha256
@@ -207,4 +221,4 @@ pnpm check:provider grok --team
 
 Replace `grok` with `codex` or `opencode`. For OpenCode, you can insert a `provider/model` after `opencode`. The default check verifies two-turn recall across a server restart. The team check uses three read-only conversations and checks that the lead received both workers’ sample values. Both checks verify the test project’s contents and print only the outcome.
 
-This private alpha targets Windows x64 and Linux x86_64. macOS has no verified build. See the archive's THIRD_PARTY_NOTICES.md and runtime/LICENSE.node for dependency notices.
+This alpha targets Windows x64 and Linux x86_64. macOS has no verified build. See the archive's THIRD_PARTY_NOTICES.md and runtime/LICENSE.node for dependency notices.

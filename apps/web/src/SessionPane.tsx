@@ -6,6 +6,7 @@ import {active, names, type Entry, type Note, type Session} from '../../../packa
 import {attach, references} from '../../../packages/shared/src/context'
 import {api, ApiError} from './api'
 import {TeamPanel} from './TeamPanel'
+import {phaseLabel} from '../../../packages/shared/src/team'
 import {Transcript, TurnTimer} from './Transcript'
 import {timeline} from './timeline'
 import {ConversationSearch} from './ConversationSearch'
@@ -116,9 +117,11 @@ export function SessionPane({
   const phase = session.team?.phase
   const isWorker = !!session.team?.index
   const recoverTeam = session.team?.index === 0 && !live && !resumable
-  const awaitingLead = session.team && session.team.index > 0 && sessions.some(s => s.id === session.team!.leadId && s.team?.phase)
-  const canSend = !busy && !live && resumable && !pendingSend && !awaitingLead
-  const progress = phase === 'preparing' ? 'Preparing workers' : phase === 'workers' ? 'Waiting for workers' :
+  const coordinator = session.team && sessions.find(s => s.id === session.team!.leadId)
+  const paused = coordinator?.team?.checkpoint && !active(coordinator)
+  const awaitingLead = isWorker && coordinator?.team?.phase
+  const canSend = !busy && !live && resumable && !pendingSend && !awaitingLead && !paused
+  const progress = phase && session.team?.workflow ? phaseLabel[phase] : phase === 'preparing' ? 'Preparing workers' : phase === 'workers' ? 'Waiting for workers' :
     phase === 'synthesizing' ? 'Lead is reviewing answers' : `${names[session.provider]} ${stream ? 'is responding' : 'is working'}`
   const history = useMemo(() => timeline(events), [events])
   const pendingId = waiting ? history.approval : undefined
@@ -372,7 +375,7 @@ export function SessionPane({
           <div>{session.location}</div>
           <div className="muted">{session.model ? session.model+' · ' : ''}{writeMode}</div>
           <div className="muted">
-            {phase && phase !== 'synthesizing' ? 'The lead starts after the workers finish.' : resumable
+            {phase && session.team?.workflow ? phaseLabel[phase] : phase && phase !== 'synthesizing' ? 'The lead starts after the workers finish.' : resumable
               ? `Resumable · ${names[session.provider]} ID ${session.externalId}`
               : live
                 ? `Waiting for ${names[session.provider]} session ID`
@@ -472,7 +475,9 @@ export function SessionPane({
           </button>
         ) : null}
       </div>
-      {recoverTeam ? (
+      {paused ? <div className="session-composer">
+        <div className="session-compose-card team-recovery">This milestone is paused. Open the agent wall to resume from the saved checkpoint.</div>
+      </div> : recoverTeam ? (
         <div className="session-composer">
           <div className="session-compose-card team-recovery">
             <span>{session.team?.pendingAssignments

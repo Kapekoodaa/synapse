@@ -43,6 +43,8 @@ export interface Assignment {
   writable: boolean
 }
 export type WorkerDraft = Pick<Assignment, 'role' | 'brief' | 'provider'>
+export type TeamPhase = 'preparing' | 'planning' | 'workers' | 'reviewing' | 'repairing' | 'synthesizing'
+export type ReviewVerdict = 'approved' | 'changes' | 'unverified'
 export interface TeamMember {
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */
@@ -52,7 +54,21 @@ export interface TeamMember {
   /** Only present on a worker with a separate Git worktree. */
   base?: string
   /** Set only while the initial team turn is active on the lead. */
-  phase?: 'preparing' | 'workers' | 'synthesizing'
+  phase?: TeamPhase
+  workflow?: 'milestone'
+  /** Persisted even when a stop or a restart clears the live phase. Never auto-resume. */
+  checkpoint?: {
+    step: TeamPhase
+    autoRepair: boolean
+    references: Pick<Note, 'path' | 'revision'>[]
+    commit?: string
+    goalHash: string
+  }
+  /** One repair pass at most. A worker records which pass it started. */
+  repairs?: number
+  priorTokens?: number
+  verdict?: ReviewVerdict
+  reviewRevision?: string
   /** Recover setup failures before there are worker rows. Never carries edit permission. */
   pendingAssignments?: WorkerDraft[]
   /** Preserve the original note selection when a follow-up changes the lead's context. */

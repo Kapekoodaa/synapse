@@ -1,0 +1,179 @@
+import {createHash} from 'node:crypto'
+import {references} from '../../../packages/shared/src/context'
+import {active, type Note, type Project, type Session, type TeamPhase} from '../../../packages/shared/src/model'
+import {milestoneWorkers} from '../../../packages/shared/src/team'
+import {plannedBriefs, planningPrompt, repairPrompt, reviewPrompt, reviewVerdict} from './milestonePrompts'
+import {reviewRevision} from './teamApply'
+import {leadPrompt, workerPrompt} from './teamPrompts'
+import {inspectTeamChanges} from './teamReview'
+import {createTeamWorktree, teamBase, verifyTeamWorktree} from './teamWorktrees'
+import {prepareTeam, teamReports, type Plan, type Supervisor, type TeamRequest} from './teams'
+
+export type MilestoneRequest = Omit<TeamRequest, 'workers'> & {allowEdits: true; autoRepair: boolean}
+type Runner = Supervisor & {plan: (prompt: string) => Promise<void>}
+const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex')
+
+export function prepareMilestone(input: MilestoneRequest, project: Project, notes: Note[]): Plan {
+  if (input.allowEdits !== true) throw new Error('Confirm edits in a separate Git worktree.')
+  const plan = prepareTeam({...input, workers: milestoneWorkers()}, project, notes)
+  const team = plan.lead.team!
+  team.workflow = 'milestone'
+  team.checkpoint = {
+    step: 'preparing', references: references(notes), autoRepair: input.autoRepair, goalHash: fingerprint(input.prompt),
+  }
+  for (const {session} of plan.workers) session.team!.workflow = 'milestone'
+  return plan
+}
+
+// Rebuild the fixed roster from trusted defaults. Never accept session IDs, prompts,
+// locations, revision hashes or worker permissions from a resume request.
+export function restoreMilestone(lead: Session, project: Project, goal: string, notes: Note[], sessions: Session[]) {
+  const checkpoint = lead.team?.checkpoint
+  if (lead.team?.workflow !== 'milestone' || !checkpoint || lead.id !== lead.team.leadId || lead.team.index ||
+      active(lead) || lead.writable || lead.location !== project.root || lead.projectId !== project.id) {
+    throw new Error('This milestone has no available checkpoint.')
+  }
+  if (!goal || fingerprint(goal) !== checkpoint.goalHash) throw new Error('The saved goal was redacted or changed. Start a new milestone.')
+  const plan = prepareMilestone({...lead, prompt: goal, allowEdits: true, autoRepair: checkpoint.autoRepair}, project, notes)
+  plan.lead = lead
+  const saved = sessions.filter(s => s.team?.leadId === lead.id && s.id !== lead.id)
+  for (const worker of plan.workers) {
+    const member = worker.session.team!
+    member.leadId = lead.id
+    member.brief = lead.team.pendingAssignments?.[member.index - 1]?.brief ?? member.brief
+    const peers = saved.filter(s => s.team?.index === member.index)
+    if (!peers.length) continue
+    const [existing] = peers
+    if (peers.length !== 1 || active(existing) || existing.projectId !== project.id ||
+        existing.provider !== lead.provider || existing.model !== lead.model || existing.team?.workflow !== 'milestone' ||
+        existing.team.role !== member.role || existing.writable !== worker.session.writable ||
+        (existing.writable ? !existing.team.base || existing.team.base !== checkpoint.commit :
+          existing.team.base || existing.location !== project.root)) {
+      throw new Error('The saved milestone team changed. Check the original sessions.')
+    }
+    worker.session = existing
+  }
+  if (checkpoint.step !== 'workers' && checkpoint.step !== 'planning' && checkpoint.step !== 'preparing' &&
+      !plan.workers[0].session.team?.base) throw new Error('The saved builder checkout is missing.')
+  return plan
+}
+
+async function patch(plan: Plan, {store, signal}: Runner) {
+  const {session: builder} = plan.workers[0]
+  const base = builder.team!.base!
+  const verified = await verifyTeamWorktree(store.folder, plan.project.root, builder.id, base, signal)
+  if (verified.checkout !== builder.location) throw new Error('The builder checkout changed.')
+  const git = await inspectTeamChanges(verified)
+  signal.throwIfAborted()
+  return {diff: git.diff, revision: reviewRevision(builder.id, base, git), files: git.files.length}
+}
+
+export async function collectMilestone(plan: Plan, runner: Runner): Promise<string | null> {
+  const {store, save, info, signal} = runner
+  const {lead, workers, prompt, notes, project} = plan
+  const [builder, verifier, reviewer] = workers
+  const team = lead.team!
+  const checkpoint = team.checkpoint!
+  function stage(step: TeamPhase, message: string) {
+    signal.throwIfAborted()
+    team.phase = checkpoint.step = step
+    save(lead)
+    info(message)
+  }
+  function answer(session: Session) {
+    return store.finalAnswer(session.id)
+  }
+  async function run(worker: typeof builder, instruction: string, label: string, pass = 0, revision?: string) {
+    signal.throwIfAborted()
+    const {session} = worker
+    if (session.status === 'complete' && session.team!.repairs === pass &&
+        session.team!.reviewRevision === revision && answer(session).trim()) return
+    session.team!.repairs = pass
+    session.team!.reviewRevision = revision
+    await runner.start(session, instruction, label)
+    signal.throwIfAborted()
+    worker.session = store.session(session.id)
+    if (worker.session.status !== 'complete' || !answer(worker.session).trim()) {
+      throw new Error(session.team!.role + ' did not finish. Check its conversation before resuming.')
+    }
+  }
+  const cancel = () => workers.forEach(({session}) => runner.stop(session.id))
+  signal.addEventListener('abort', cancel, {once: true})
+  try {
+    const commit = await teamBase(project.root)
+    signal.throwIfAborted()
+    if (checkpoint.commit && checkpoint.commit !== commit) throw new Error('The project moved to another commit. Start a new milestone.')
+    checkpoint.commit = commit
+    if (checkpoint.step === 'preparing' || checkpoint.step === 'planning') {
+      stage('planning', 'Planning three assignments from commit ' + commit.slice(0, 9) + '.')
+      await runner.plan(planningPrompt(prompt, notes))
+      signal.throwIfAborted()
+      if (!active(store.session(lead.id))) return null
+      team.pendingAssignments = plannedBriefs(answer(lead))
+      for (const [i, worker] of workers.entries()) worker.session.team!.brief = team.pendingAssignments[i].brief
+      stage('workers', 'Builder and Verifier have separate assignments. Only Builder can edit its worktree.')
+    }
+    if (checkpoint.step === 'workers') {
+      if (!builder.session.team!.base) {
+        builder.session.location = await createTeamWorktree(store.folder, project.root, builder.session.id, commit, signal)
+        builder.session.team!.base = commit
+      }
+      const tasks = [builder, verifier].map(worker => {
+        const {session} = worker
+        const {role, brief} = session.team!
+        const scope = session.writable ? 'Work from commit ' + commit + '. Preserve existing work on a retry.' :
+          'You see the original checkout, including local edits. Supply an independent checklist for the Reviewer, not a verdict on the patch.'
+        return run(worker, scope + '\n\n' + workerPrompt(prompt, notes, {role, brief, writable: session.writable}), prompt)
+      })
+      // Do not discard the sibling's progress if one worker needs attention.
+      const results = await Promise.allSettled(tasks)
+      signal.throwIfAborted()
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+      stage('reviewing', 'Inspecting Builder’s changes for independent review.')
+    }
+    while (checkpoint.step === 'reviewing' || checkpoint.step === 'repairing') {
+      const current = await patch(plan, runner)
+      if (checkpoint.step === 'repairing') {
+        if (builder.session.team!.repairs !== 1 && (!current.revision || current.revision !== team.reviewRevision)) {
+          throw new Error('The patch changed after review. Inspect it before starting a new milestone.')
+        }
+        await run(builder, repairPrompt(prompt, notes, answer(reviewer.session)), 'Address the review findings in this worktree.', 1)
+        stage('reviewing', 'Repair pass finished. Sending the current patch for a second review.')
+        continue
+      }
+      const request = current.revision && reviewPrompt(prompt, notes, reviewer.session.team!, answer(verifier.session), current.diff)
+      if (!request || !current.revision) {
+        team.verdict = 'unverified'
+        delete team.reviewRevision
+        info(current.files ? 'Automatic review skipped. The patch is too large, sensitive or unsupported. Inspect it manually.' :
+          'Builder returned no patch. No changes were reviewed or applied.')
+        break
+      }
+      info('Reviewer received the complete patch for ' + current.files + (current.files === 1 ? ' file.' : ' files.'))
+      await run(reviewer, request, team.repairs ? 'Review the revised patch.' : 'Review the patch against the milestone and verification checklist.', team.repairs, current.revision)
+      if ((await patch(plan, runner)).revision !== current.revision) {
+        throw new Error('The patch changed during review. Resume to review the latest version.')
+      }
+      team.reviewRevision = current.revision
+      team.verdict = reviewVerdict(answer(reviewer.session))
+      if (team.verdict !== 'changes' || !checkpoint.autoRepair || team.repairs) break
+      team.repairs = 1
+      stage('repairing', 'Reviewer requested changes. Sending the findings to Builder for one repair pass.')
+    }
+    if (team.reviewRevision && (await patch(plan, runner)).revision !== team.reviewRevision) {
+      team.verdict = 'unverified'
+      delete team.reviewRevision
+      info('The patch changed after review. Inspect the new version manually.')
+    }
+    delete team.pendingAssignments
+    stage('synthesizing', 'Summarizing the evidence. Nothing is applied automatically.')
+    const present = workers.filter(worker => worker.session.status === 'complete')
+    const reports = teamReports({...plan, workers: present}, store)
+    const result = team.verdict === 'approved' ? 'Reviewer approved the reviewed patch.' :
+      team.verdict === 'changes' ? 'Reviewer requested changes. Surface unresolved issues.' :
+        'No verified review. Explicitly report this and any missing patch.'
+    return leadPrompt(prompt, notes, reports, result)
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}

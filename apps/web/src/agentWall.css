@@ -1,0 +1,183 @@
+.agent-wall {
+  flex:1;
+  min-width:0;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:0 12px 12px;
+  container:wall / inline-size;
+}
+.wall-toolbar,.wall-progress,.wall-head,.wall-state,.wall-review,.wall-log summary {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  min-width:0;
+}
+.wall-toolbar { flex:none; min-height:46px; padding-left:4px }
+.wall-progress { flex:none; gap:12px; font-size:var(--type-control) }
+.wall-progress strong { font-weight:550; letter-spacing:-.01em }
+.wall-progress span,.wall-provider,.wall-state {
+  color:var(--muted);
+  font-size:var(--type-caption);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.wall-progress span { border-left:1px solid var(--line-strong); padding-left:12px; line-height:1 }
+.wall-grid { flex:1; display:grid; overflow:auto; min-width:0 }
+.wall-cell { min-width:0; min-height:0; container:agent / inline-size; --role-color:var(--accent) }
+.wall-cell:nth-child(2) { --role-color:#9fc6ff }
+.wall-cell:nth-child(3) { --role-color:#90ded0 }
+.wall-cell:nth-child(4) { --role-color:#ccadf8 }
+.wall-cell:nth-child(5) { --role-color:#f4c394 }
+.wall-pane {
+  display:flex;
+  flex-direction:column;
+  height:100%;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--panel);
+  overflow:hidden;
+}
+.wall-head {
+  min-height:41px;
+  flex:none;
+  padding:4px 6px 4px 13px;
+  background:#ffffff04;
+  border-bottom:1px solid var(--line);
+  gap:2px;
+}
+.wall-head h2 {
+  margin:0;
+  min-width:0;
+  font-size:var(--type-body);
+  font-weight:590;
+  letter-spacing:-.015em;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.wall-mark { color:var(--role-color); margin-right:6px; flex:none }
+.wall-provider { margin-left:6px }
+.wall-state { flex:none; gap:5px; margin:0 5px }
+.wall-state.running { color:var(--accent) }
+.wall-state.complete { color:var(--ok) }
+.wall-state.waiting { color:#f3d695 }
+.wall-state.error,.wall-state.disconnected,.wall-head .wall-stop:is(:hover,:focus-visible) { color:var(--danger) }
+.wall-head .icon { width:28px; height:28px }
+.wall-review {
+  flex:none;
+  background:var(--control-face);
+  border:1px solid var(--line);
+  border-radius:6px;
+  gap:5px;
+  font-size:var(--type-caption);
+  padding:0 7px;
+  height:27px;
+}
+.wall-review:hover { background:var(--selected) }
+.wall-log {
+  position:relative;
+  flex:1;
+  min-width:0;
+  padding:12px 15px 15px;
+  overscroll-behavior:contain;
+  overflow-anchor:none;
+  font-size:var(--type-body);
+  line-height:1.55;
+  overflow-wrap:anywhere;
+  user-select:text;
+  scrollbar-width:thin;
+  scrollbar-color:#404348 transparent;
+}
+.wall-log:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+.wall-log > * + * { margin-top:11px }
+.wall-log .message-body { font-size:inherit; line-height:inherit }
+.wall-log .message-body-pre { max-height:10rem }
+.wall-log .message-body-p,.wall-log .message-body-list { margin-bottom:.5em }
+.wall-log .message-body > :last-child { margin-bottom:0 }
+.wall-prompt,.wall-info,.wall-stream,.wall-log .error { white-space:pre-wrap }
+.wall-prompt {
+  border-left:2px solid var(--line-strong);
+  padding-left:10px;
+  color:#c7cbd1;
+  font-size:var(--type-control);
+}
+.wall-prompt strong { color:var(--text); font-weight:570; margin-right:3px }
+.wall-prompt:not([open]) summary span {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.wall-info { color:var(--muted); font-size:var(--type-control) }
+.wall-log summary { cursor:pointer; list-style:none; color:inherit }
+.wall-log summary::-webkit-details-marker { display:none }
+.wall-log summary > svg { flex:none }
+.wall-log summary > svg:last-child { margin-left:auto }
+.wall-log details[open] > summary > svg:last-child { transform:rotate(90deg) }
+.wall-fold { color:var(--muted) }
+.wall-fold summary { min-height:26px; font-size:var(--type-caption); border-radius:5px }
+.wall-fold summary:hover,.wall-prompt summary:hover { color:var(--text) }
+.wall-fold summary span { white-space:nowrap }
+.wall-fold summary code {
+  flex:1;
+  font:var(--type-caption)/1.5 var(--mono);
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+}
+.wall-log :is(.wall-fold,.wall-request) pre {
+  padding:8px 10px;
+  margin:6px 0 0;
+  border-radius:6px;
+  background:var(--bg);
+  color:var(--text);
+  font:var(--type-caption)/1.55 var(--mono);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+.wall-request .row { margin-top:9px; font-size:var(--type-caption); color:var(--muted) }
+.wall-request button:last-child { background:#f3d695; color:#2d230e; font-weight:600 }
+.wall-request button:last-child:hover { background:#ffe5af }
+.wall-split {
+  display:grid;
+  place-items:center;
+  touch-action:none;
+  user-select:none;
+  cursor:col-resize;
+  position:relative;
+  align-self:start;
+  height:92%;
+}
+.wall-split[aria-orientation=horizontal] { cursor:row-resize; height:100% }
+.wall-split::after { content:""; width:3px; height:30px; border-radius:4px; background:#ffffff36 }
+.wall-split[aria-orientation=horizontal]::after { width:30px; height:3px }
+.wall-split:is(:hover,:active,:focus-visible)::after { background:var(--accent) }
+.wall-split:focus-visible { outline:1px solid var(--accent); outline-offset:-2px }
+@container agent (max-width:390px) {
+  .wall-head { padding-left:10px }
+  .wall-head .icon { width:26px }
+  .wall-state { margin:0 3px }
+  .wall-review { padding:0 5px }
+  .wall-log { padding:10px 12px 12px }
+}
+@container agent (max-width:365px) {
+  .wall-review span { display:none }
+}
+@container agent (max-width:345px) {
+  .wall-provider { display:none }
+}
+@container agent (max-width:295px) {
+  .wall-mark,.wall-state svg { display:none }
+}
+@container wall (max-width:539px) {
+  .wall-log { overscroll-behavior:auto }
+}
+@container wall (max-width:480px) {
+  .wall-progress { flex-direction:column; align-items:start; gap:1px }
+  .wall-progress span { padding-left:0; border:none }
+}
+@media (forced-colors:active) {
+  .wall-split::after { background:ButtonText }
+  .wall-split:focus-visible,.wall-log:focus-visible { outline-color:Highlight }
+}

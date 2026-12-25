@@ -15,6 +15,8 @@ import {attach, MAX_INPUT, references} from '../../../packages/shared/src/contex
 import {api, ApiError} from './api'
 import {assignmentIssue, initialWorkers, MAX_BRIEF, MAX_ROLE, MAX_TEAM_INPUT, MAX_WORKERS, MIN_WORKERS} from '../../../packages/shared/src/team'
 import {TeamSetup} from './TeamSetup'
+import {MilestoneSetup} from './MilestoneSetup'
+import {Flag} from 'lucide-react'
 import './runForm.css'
 
 const PromptEngineer=lazy(()=>import('./PromptEngineer').then(m=>({default:m.PromptEngineer})))
@@ -29,6 +31,7 @@ export type RunDraft = {
   provider?: Provider
   openCodeModel: string
   workers?: WorkerDraft[]
+  milestone?: true
 }
 
 export type RunFormControl = {chooseProvider: (provider: Provider) => void; focus: () => void}
@@ -93,7 +96,7 @@ export function parseRunDraft(raw: string | null): RunDraft | null {
       workers.every(w => w && typeof w.role === 'string' && w.role.length <= MAX_ROLE &&
         typeof w.brief === 'string' && w.brief.length <= MAX_BRIEF)
     return {
-      ...(hasTeam ? {workers: workers.map(workerDraft)} : {}),
+      ...(value.milestone === true ? {milestone:true} : hasTeam ? {workers: workers.map(workerDraft)} : {}),
       prompt: value.prompt,
       selected: [...new Set(value.selected)],
       provider: value.provider,
@@ -114,7 +117,7 @@ export function readRunDraft(projectId: string): RunDraft | null {
 
 export function writeRunDraft(projectId: string, draft: RunDraft | null) {
   try {
-    if (!draft || (!draft.workers && !draft.prompt.trim() && draft.selected.length === 0 && !draft.openCodeModel.trim())) {
+    if (!draft || (!draft.milestone && !draft.workers && !draft.prompt.trim() && draft.selected.length === 0 && !draft.openCodeModel.trim())) {
       composerStore().removeItem(runDraftKey(projectId))
       return
     }
@@ -123,7 +126,8 @@ export function writeRunDraft(projectId: string, draft: RunDraft | null) {
       selected: draft.selected.slice(0, MAX_NOTES),
       provider: draft.provider,
       openCodeModel: draft.openCodeModel.slice(0, 128),
-      workers: draft.workers?.map(workerDraft)
+      workers: draft.workers?.map(workerDraft),
+      milestone: draft.milestone
     }))
   } catch {
     /* private mode or quota */
@@ -323,16 +327,23 @@ export function RunForm({
   const [kind, setKind] = useState<Kind | 'all'>('all')
   const [query, setQuery] = useState('')
   const [writeFor, setWriteFor] = useState<Provider>()
-  const [teamMode, setTeamMode] = useState(!remote && !!(restored?.workers ?? initialTeam))
+  const [mode, setMode] = useState<'solo'|'team'|'milestone'>(remote ? 'solo' :
+    restored?.milestone ? 'milestone' : (restored?.workers ?? initialTeam) ? 'team' : 'solo')
+  const [allowEdits, setAllowEdits] = useState(false)
+  const [autoRepair, setAutoRepair] = useState(false)
   const [workers, setWorkers] = useState<Assignment[]>(() =>
     (restored?.workers ?? initialTeam?.workers)?.map(w => ({...w, writable: false})) ?? initialWorkers()
   )
-  const team = teamMode && !remote
+  const team = mode !== 'solo' && !remote
+  const milestone = mode === 'milestone' && !remote
+  const customTeam = team && !milestone
   const mixed = workers.some(w=>w.provider && w.provider!==current)
-  const teamError = team ? assignmentIssue(workers) || (workers.some(w=>w.provider && !installed[w.provider])
+  const teamError = customTeam ? assignmentIssue(workers) || (workers.some(w=>w.provider && !installed[w.provider])
     ? 'Choose an installed provider for every worker.' : '') : ''
   const writable = !team && !!current && writeFor === current
   function resetPermissions() {
+    setAllowEdits(false)
+    setAutoRepair(false)
     setWriteFor(undefined)
     setWorkers(prev => prev.some(w => w.writable) ? prev.map(w => ({...w, writable: false})) : prev)
   }
@@ -353,7 +364,7 @@ export function RunForm({
   const location = remote ? project.remote + ':' + project.remotePath : project.root
   const visibleNotes = useMemo(() => filterContextNotes(projectNotes, query, kind), [projectNotes, query, kind])
   const canAttach = Boolean(onChooseFile) && !remote
-  const canSend = Boolean(current && prompt.trim() && !tooLarge && !teamError && !busy)
+  const canSend = Boolean(current && prompt.trim() && !tooLarge && !teamError && !busy && (!milestone || allowEdits))
   const describedBy = [promptHelpId, tooLarge ? limitId : '', error ? errorId : ''].filter(Boolean).join(' ')
 
   const [menu, setMenu] = useState<Menu>()
@@ -422,9 +433,10 @@ export function RunForm({
       selected,
       provider: current,
       openCodeModel,
-      workers: team ? workers : undefined,
+      workers: customTeam ? workers : undefined,
+      milestone: milestone || undefined,
     })
-  }, [draftId, prompt, selected, current, openCodeModel, workers, team])
+  }, [draftId, prompt, selected, current, openCodeModel, workers, customTeam, milestone])
 
   function toggle(id: string) {
     setSelected(prev => {
@@ -440,7 +452,8 @@ export function RunForm({
     setSelected(initialNotes([], initialContext, projectNotes))
     setOpenCodeModel(initialTeam?.model ?? '')
     setDraftRestored(false)
-    setTeamMode(!!initialTeam && !remote)
+    setMode(initialTeam && !remote ? 'team' : 'solo')
+    resetPermissions()
     setWorkers(initialTeam?.workers.map(w => ({...w, writable: false})) ?? initialWorkers())
     setWriteFor(undefined)
     promptRef.current?.focus()
@@ -460,23 +473,24 @@ export function RunForm({
   async function start() {
     if(engineer)return
     if(command(prompt)&&reviewed.current!==prompt){setEngineer(true);return}
-    if (submitting.current || busy || tooLarge || teamError || !current || !prompt.trim()) return
+    if (submitting.current || !canSend || !current) return
     submitting.current = true
     setBusy(true)
     setError('')
     try {
-      const session = await api<Session>(team ? 'teams' : 'sessions', {
+      const session = await api<Session>(milestone ? 'milestones' : team ? 'teams' : 'sessions', {
         projectId: project.id,
         context,
         expected: references(attachments),
         prompt: prompt.trim(),
         model,
         provider: current,
-        ...(team ? {workers} : {writable})
+        ...(milestone ? {allowEdits, autoRepair} : team ? {workers} : {writable})
       })
       const pending = readRunDraft(draftId)
       if (pending?.prompt === prompt && pending.provider === current &&
-          JSON.stringify(pending.workers) === JSON.stringify(team ? workers.map(workerDraft) : undefined) &&
+          !!pending.milestone === milestone &&
+          JSON.stringify(pending.workers) === JSON.stringify(customTeam ? workers.map(workerDraft) : undefined) &&
           pending.openCodeModel === openCodeModel && JSON.stringify(pending.selected) === JSON.stringify(selected)) {
         writeRunDraft(draftId, null)
       }
@@ -514,12 +528,12 @@ export function RunForm({
   return (
     <>
     {engineer&&<Suspense fallback={<span role="status">Opening prompt review…</span>}><PromptEngineer project={project.id} prompt={prompt} provider={current} model={model}
-      notes={attachments} sessions={sessions??[]} remote={remote} team={team} close={()=>setEngineer(false)}
+      notes={attachments} sessions={sessions??[]} remote={remote} team={customTeam} close={()=>setEngineer(false)}
       accept={(text,roles,single)=>{
         reviewed.current=text
         resetPermissions()
-        if(roles){setWorkers(roles);setTeamMode(true)}
-        else if(single)setTeamMode(false)
+        if(roles){setWorkers(roles);setMode('team')}
+        else if(single)setMode('solo')
         setPrompt(text)
         setEngineer(false)
         requestAnimationFrame(()=>{
@@ -555,6 +569,14 @@ export function RunForm({
       </details>}
       <div className="brief-tools">
       <ProjectPlan key={project.id} project={project.id} notes={projectNotes} selected={selected} disabled={busy} attach={toggle}
+        onMilestone={!remote && current ? text=>{
+          const next = [prompt,text].filter(Boolean).join('\n\n')
+          if (next.length>MAX_PROMPT){setError('Shorten the prompt before inserting this milestone.');return}
+          resetPermissions()
+          setMode('milestone')
+          setPrompt(next)
+          promptRef.current?.focus()
+        } : undefined}
         insert={text=>{
           const next=[prompt,text].filter(Boolean).join('\n\n')
           if(next.length>MAX_PROMPT){setError('Shorten the prompt before inserting this goal.');return}
@@ -588,7 +610,7 @@ export function RunForm({
           required
           disabled={busy}
           autoFocus={isFullPage}
-          placeholder={team ? "What should the team work on?" : "Ask about code or request edits…"}
+          placeholder={milestone ? "What should the team build and how will you know it works?" : team ? "What should the team work on?" : "Ask about code or request edits…"}
           aria-describedby={describedBy}
           aria-invalid={tooLarge || undefined}
         />
@@ -705,15 +727,26 @@ export function RunForm({
           </div>
         </Option>
         {current && !remote && <button type="button" className="compose-option team-option"
-          aria-pressed={team} aria-label="Team" disabled={busy}
-          title={team ? 'Switch to a single agent' : 'Assign parallel workers and a lead'}
+          aria-pressed={customTeam} aria-label="Team" disabled={busy}
+          title={customTeam ? 'Switch to a single agent' : 'Assign parallel workers and a lead'}
           onClick={() => {
             resetPermissions()
-            setTeamMode(!team)
+            setMode(customTeam ? 'solo' : 'team')
             setMenu(undefined)
             setError('')
           }}>
           <UsersRound size={15} aria-hidden/><span>Team</span>
+        </button>}
+        {current && !remote && <button type="button" className="compose-option team-option milestone-option"
+          aria-pressed={milestone} aria-label="Milestone" disabled={busy}
+          title={milestone ? 'Switch to a single agent' : 'Let a team plan, implement and review a milestone'}
+          onClick={()=>{
+            resetPermissions()
+            setMode(milestone ? 'solo' : 'milestone')
+            setMenu(undefined)
+            setError('')
+          }}>
+          <Flag size={15} aria-hidden/><span>Milestone</span>
         </button>}
         <span className="spacer"/>
         {prompt.length >= MAX_PROMPT*.8 && <span className="run-form-count">{prompt.length.toLocaleString()} / {MAX_PROMPT.toLocaleString()}</span>}
@@ -729,7 +762,9 @@ export function RunForm({
         </Option>
         <span className="run-form-hint" id={promptHelpId}><kbd>Ctrl</kbd><kbd>Enter</kbd> to run</span>
       </div>
-      {team && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} installed={installed} disabled={busy}/>}
+      {customTeam && current && <TeamSetup workers={workers} onChange={setWorkers} provider={current} installed={installed} disabled={busy}/>}
+      {milestone && current && <MilestoneSetup provider={current} allowed={allowEdits} repair={autoRepair}
+        onAllow={setAllowEdits} onRepair={setAutoRepair} disabled={busy}/>}
       {teamError && <p className="run-form-error" role="alert">{teamError}</p>}
       {writable && current && <p className="compose-warning" role="status">{names[current]} can request edits in this project.</p>}
       {!current && <div className="agent-unavailable">
@@ -741,11 +776,11 @@ export function RunForm({
       </p>}
       {error && <p className="run-form-error" id={errorId} role="alert">{error}</p>}
       {team && current && <div className="team-submit">
-        <span>Up to {workers.length + 1} {mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}</span>
-        <button type="submit" className="btn primary" disabled={!canSend} aria-label={busy?'Starting…':'Run team'}
-          title="Run team (Ctrl+Enter)" aria-keyshortcuts="Control+Enter Meta+Enter">
+        <span>Up to {milestone ? autoRepair ? 7 : 5 : workers.length + 1} {customTeam && mixed ? 'turns · Lead: '+names[current] : names[current]+' turns'}</span>
+        <button type="submit" className="btn primary" disabled={!canSend}
+          title={milestone ? 'Run milestone (Ctrl+Enter)' : 'Run team (Ctrl+Enter)'} aria-keyshortcuts="Control+Enter Meta+Enter">
           {busy ? <LoaderCircle size={16} aria-hidden/> : <ArrowUp size={16} strokeWidth={2.2} aria-hidden/>}
-          {busy ? 'Starting…' : 'Run team'}
+          {busy ? 'Starting…' : milestone ? 'Run milestone' : 'Run team'}
         </button>
       </div>}
       {isFullPage && !team && !prompt.trim() && context.length===0 && (current || onExploreSample) && (

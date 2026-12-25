@@ -52,6 +52,25 @@ createInterface({input:process.stdin}).on('line',line=>{
   }else if(m.method==='turn/start'){
     const text=(((m.params||{}).input||[])[0]||{}).text||''
     send({id:m.id||3,result:{turn:{id:'turn-1'}}})
+    if(text.includes('read-only lead of a local development milestone')){
+      finish('Builder: Add a flag\\nVerifier: Inspect defaults\\nReviewer: Verify the flag')
+      return
+    }
+    if(text.includes('team worker with role Builder')){
+      if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
+      writeFileSync(join(process.cwd(),'flag.ts'),'export const flag = true\\n')
+      finish('Flag implemented')
+      return
+    }
+    if(text.includes('team worker with role Verifier')){
+      finish('Check the flag default')
+      return
+    }
+    if(text.includes('team worker with role Reviewer')){
+      if(!text.includes('+export const flag = true') || !text.includes('Check the flag default'))throw Error('Missing evidence')
+      finish('APPROVED\\nDefault verified from the patch.')
+      return
+    }
     if(text.includes('You are the team lead')){
       finish(${JSON.stringify(LEAD)})
       return
@@ -633,5 +652,63 @@ test('keeps team setup, roster, and worker navigation usable at compact widths',
   await page.getByRole('button', {name: 'Stop team'}).click()
   await expect(page.locator('.session-state')).toHaveText('stopped')
   await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('runs a milestone, shows all four conversations and requires manual application',async({page})=>{
+  test.setTimeout(60_000)
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.com',
+    '-c','commit.gpgsign=false','-c','core.hooksPath='+(process.platform==='win32'?'NUL':'/dev/null'),...args],
+    {cwd:projectRoot,env:sanitizedGitEnv()})
+  git('init','-q')
+  git('add','README.md')
+  git('commit','--allow-empty','-qm','Milestone baseline')
+  const errors = await openWorkspace(page)
+  await openNewSession(page)
+  await page.getByRole('button',{name:'Milestone',exact:true}).click()
+  await page.getByLabel('Prompt',{exact:true}).fill('Add a feature flag')
+  const launch = page.getByRole('button',{name:'Run milestone',exact:true})
+  await expect(launch).toBeDisabled()
+  await page.getByLabel('Allow Builder to edit',{exact:false}).check()
+  await expect(page.getByText('Up to 5 Codex turns')).toBeVisible()
+  await page.getByLabel('Allow one repair',{exact:false}).check()
+  await expect(page.getByText('Up to 7 Codex turns')).toBeVisible()
+  await launch.click()
+  const wall = page.getByRole('region',{name:'Agent wall',exact:true})
+  await expect(wall).toContainText('Default verified from the patch.',{timeout:20_000})
+  await expect(wall).toContainText(LEAD)
+  await expect(wall).toContainText('Review approved')
+  await expect(wall.locator('.wall-pane')).toHaveCount(4)
+  for(const name of ['Lead','Builder','Verifier','Reviewer']){
+    await expect(wall.getByRole('region',{name:name+' conversation'})).toBeInViewport()
+  }
+  const split = wall.getByRole('separator',{name:'Resize columns'})
+  const start = await split.getAttribute('aria-valuenow')
+  await split.press('ArrowRight')
+  expect(await split.getAttribute('aria-valuenow')).not.toBe(start)
+  await wall.getByRole('button',{name:/Team resources and quota/}).click()
+  await expect(page.getByText('Provider quota')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await auditTeam(page)
+  await page.reload()
+  await expect(wall).toContainText('Flag implemented')
+  await wall.getByRole('button',{name:'Open Builder'}).click()
+  await expect(page.getByRole('button',{name:'Back to lead'})).toBeVisible()
+  await page.getByRole('button',{name:'Agent wall',exact:true}).click()
+  await expect(wall).toContainText('Flag implemented')
+  for(const width of [960, 400, 1280]){
+    await page.setViewportSize({width,height:700})
+    await expect(wall).toBeVisible()
+    await expect.poll(()=>wall.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await wall.getByRole('button',{name:'Review changes from Builder'}).click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog).toContainText('export const flag = true')
+  const path = join(projectRoot,'flag.ts')
+  await expect(readFile(path)).rejects.toMatchObject({code:'ENOENT'})
+  await dialog.getByRole('button',{name:'Apply 1 file',exact:true}).click()
+  await dialog.getByRole('button',{name:'Apply to project'}).click()
+  await expect(dialog).toContainText('Applied 1 file')
+  expect((await readFile(path,'utf8')).trim()).toBe('export const flag = true')
   expect(errors).toEqual([])
 })

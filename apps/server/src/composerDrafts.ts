@@ -12,6 +12,7 @@ const run = z.strictObject({
   selected: ids,
   provider: z.enum(providers).optional(),
   openCodeModel: z.string().max(128),
+  milestone: z.literal(true).optional(),
   workers: z
     .array(z.strictObject({ role: z.string().max(MAX_ROLE), brief: z.string().max(MAX_BRIEF), provider: z.enum(providers).optional() }))
     .min(MIN_WORKERS)

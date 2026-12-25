@@ -1,5 +1,20 @@
 # Synapse development
 
+## Alpha 9 — integrated milestone workspace
+
+The merged workspace combines prompt review and acceptance evidence with a
+resizable agent wall, provider quota checks and a local milestone workflow.
+A milestone assigns planning, implementation, verification and patch review.
+Only Builder receives worktree edits. One optional repair pass can lead to
+a second review. Applying a patch remains a separate user action. A saved
+execution checkpoint is distinct from user evidence for acceptance checks.
+
+Merge verification on Linux passed TypeScript, the production build, 628 unit
+tests and 96 Chromium tests. A saved Grok milestone reopened in the merged
+workspace with the same four conversations and a matching patch verdict.
+The combined test covers clearing both permissions after prompt review and
+reloading without granting edits.
+
 ## Alpha 9 — prompt review and checkpoints
 
 Prompt Engineer compares a local, rule-based brief with the request. An

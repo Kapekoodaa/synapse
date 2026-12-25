@@ -18,7 +18,7 @@ export type TeamRequest = {
 }
 
 type Worker = {session: Session; prompt: string}
-type Plan = {lead: Session; workers: Worker[]; project: Project; prompt: string; notes: Note[]}
+export type Plan = {lead: Session; workers: Worker[]; project: Project; prompt: string; notes: Note[]}
 
 export function prepareTeam(input: TeamRequest, project: Project, notes: Note[]): Plan {
   if (project.remote) throw new Error('Teams require a local project.')
@@ -56,10 +56,10 @@ export function prepareTeam(input: TeamRequest, project: Project, notes: Note[])
   return {lead, workers, project, prompt: input.prompt, notes}
 }
 
-type Supervisor = {
+export type Supervisor = {
   signal: AbortSignal
   store: Store
-  start: (worker: Session, prompt: string) => Promise<void>
+  start: (worker: Session, prompt: string, label?: string) => Promise<void>
   stop: (id: string) => void
   save: (session: Session) => void
   info: (text: string) => void
@@ -119,7 +119,18 @@ export async function collectTeam(plan: Plan, supervisor: Supervisor): Promise<s
     signal.removeEventListener('abort', cancel)
   }
 
-  const reports = workers.map(({session}): WorkerReport => {
+  const reports = teamReports(plan, store)
+  if (reports.every(r => r.status === 'stopped')) return null
+  const completed = reports.filter(r => r.status === 'complete').length
+  if (!completed) throw new Error('No worker returned a final answer. Open the worker sessions to check what happened.')
+  info(`${completed} of ${workers.length} workers returned answers.`)
+  lead.team!.phase = 'synthesizing'
+  save(lead)
+  return leadPrompt(prompt, notes, reports)
+}
+
+export function teamReports({workers}: Plan, store: Store) {
+  return workers.map(({session}): WorkerReport => {
     const current = store.session(session.id)
     const answer = current.status === 'complete' ? store.finalAnswer(session.id) : ''
     return {
@@ -128,11 +139,4 @@ export async function collectTeam(plan: Plan, supervisor: Supervisor): Promise<s
       status: current.status === 'complete' && !answer.trim() ? 'error' : current.status,
     }
   })
-  if (reports.every(r => r.status === 'stopped')) return null
-  const completed = reports.filter(r => r.status === 'complete').length
-  if (!completed) throw new Error('No worker returned a final answer. Open the worker sessions to check what happened.')
-  info(`${completed} of ${workers.length} workers returned answers.`)
-  lead.team!.phase = 'synthesizing'
-  save(lead)
-  return leadPrompt(prompt, notes, reports)
 }

@@ -292,6 +292,24 @@ describe('SSH disconnect', () => {
 })
 
 describe('Grok argv and session identity', () => {
+  it('separates public progress from a final review and omits nested tool payloads', async () => {
+    const assistant = (text:string) => ({type:'assistant',message:{content:[{type:'text',text}]}})
+    const tool_call = { readToolCall:{args:{private:'must not appear'}} }
+    spawnState.scripts.push({
+      stdout: [
+        {type:'system',session_id:'review'}, assistant('Inspecting'),
+        {type:'tool_call',subtype:'started',tool_call},
+        {type:'tool_call',subtype:'completed',tool_call},
+        assistant('APPROVED'), {type:'result',session_id:'review',result:'InspectingAPPROVED'},
+      ].map(item=>JSON.stringify(item)).join('\n')+'\n', code:0,
+    })
+    const {h,messages} = hooks()
+    const event=vi.spyOn(h,'event')
+    await runCli(job({hooks:h,session:session()}))
+    expect(messages).toEqual(['APPROVED'])
+    expect(event.mock.calls).toEqual([['tool','read'],['info','Inspecting']])
+  })
+
   it('starts a fresh writable Grok turn with grok-4.7 xhigh', async () => {
     spawnState.scripts.push({
       stdout: [

@@ -16,7 +16,8 @@ import {
 import {diffChunks} from './diffChunks'
 import {Counts, DiffView} from './DiffView'
 
-type ApplyInfo = {applyRevision?: string | null; applyMessage?: string; inProject?: boolean; undoRevision?:string}
+type ApplyInfo = {applyRevision?: string | null; applyMessage?: string; inProject?: boolean; undoRevision?:string;
+  verdict?: 'approved'|'changes'|'unverified'|'stale'}
 
 function observedFiles(session: Session) {
   return session.changedFiles ?? []
@@ -390,6 +391,12 @@ function WorkerPatch({session, project, git, review, projectBusy, loading, apply
   }
 
   return <div className="worker-patch">
+    {review.verdict && !confirm && !inProject && <span className="muted">{{
+      approved:'Reviewer approved this patch',
+      changes:'Reviewer requested changes',
+      unverified:'No verified review',
+      stale:'Patch changed since review',
+    }[review.verdict]}</span>}
     {error && <div role="alert" className="error">{error}</div>}
     {inProject && !confirm ? <>
       <span role="status"><Check size={15} aria-hidden/>{justApplied ? 'Applied ' + count + ' to ' + project.name + ' · Unstaged' : applyMessage}</span>
