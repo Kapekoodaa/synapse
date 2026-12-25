@@ -50,6 +50,10 @@ function watchStop(page: Page): Promise<boolean> {
 
 test.use({viewport: {width: 1536, height: 864}})
 
+test.afterEach(async ({page}) => {
+  await page.unrouteAll({behavior:'wait'})
+})
+
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-session-dialog-'))
   live = await serve(fixtureHome, join(process.cwd(), 'dist/web'), 0)

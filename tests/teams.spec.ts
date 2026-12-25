@@ -317,6 +317,10 @@ async function auditTeam(page: Page) {
 
 test.use({viewport: {width: 1536, height: 864}})
 
+test.afterEach(async ({page}) => {
+  await page.unrouteAll({behavior:'wait'})
+})
+
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-teams-ui-'))
   projectTemp = await mkdtemp(join(tmpdir(), 'synapse-teams-project-'))

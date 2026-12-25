@@ -57,6 +57,8 @@ const test = base.extend<{workspace: Page}>({
       await expect(page.locator('.graph')).toBeVisible()
       await use(page)
     } finally {
+      // Let in-flight workspace responses finish before disposing their request context.
+      await page.unrouteAll({behavior:'wait'})
       await page.close()
       await live?.close()
       await rm(home,{recursive:true,force:true,maxRetries:5})

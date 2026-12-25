@@ -84,6 +84,10 @@ function countMark(text: string, mark: string): number {
 
 test.use({viewport: {width: 1536, height: 864}})
 
+test.afterEach(async ({page}) => {
+  await page.unrouteAll({behavior:'wait'})
+})
+
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-project-files-'))
   repo = await mkdtemp(join(tmpdir(), 'synapse-project-repo-'))

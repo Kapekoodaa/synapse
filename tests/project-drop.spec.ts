@@ -93,6 +93,10 @@ async function dropOn(page: Page, target: Locator, path: string): Promise<void> 
 
 test.use({viewport: {width: 1536, height: 864}})
 
+test.afterEach(async ({page}) => {
+  await page.unrouteAll({behavior:'wait'})
+})
+
 test.beforeAll(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-project-drop-'))
   server = spawn(process.execPath, ['dist/server.mjs'], {
