@@ -357,7 +357,9 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
      await applyTeamChanges(project.root,sessionId,base,git,input.revision)
      receipts.delete(sessionId)
      const fingerprint=await patchFingerprint(project.root,git).catch(()=>null)
-     if(fingerprint)receipts.set(sessionId,{root:project.root,revision:input.revision,fingerprint})
+     // Undo identifies the worker patch. Apply may also have included a local snapshot.
+     const workerRevision=reviewRevision(sessionId,base,git)
+     if(fingerprint && workerRevision)receipts.set(sessionId,{root:project.root,revision:workerRevision,fingerprint})
      return {applied:git.files.length}
    } finally { applying.delete(project.root) }
  })

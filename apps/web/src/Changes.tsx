@@ -16,7 +16,7 @@ import {
 import {diffChunks} from './diffChunks'
 import {Counts, DiffView} from './DiffView'
 
-type ApplyInfo = {applyRevision?: string | null; applyMessage?: string; inProject?: boolean; undoRevision?:string;
+type ApplyInfo = {localEdits?:boolean; applyRevision?: string | null; applyMessage?: string; inProject?: boolean; undoRevision?:string;
   verdict?: 'approved'|'changes'|'unverified'|'stale'}
 
 function observedFiles(session: Session) {
@@ -398,6 +398,7 @@ function WorkerPatch({session, project, git, review, projectBusy, loading, apply
       stale:'Patch changed since review',
     }[review.verdict]}</span>}
     {error && <div role="alert" className="error">{error}</div>}
+    {review.localEdits && <span className="muted">These files also have local edits. Applying the patch will keep them unstaged.</span>}
     {inProject && !confirm ? <>
       <span role="status"><Check size={15} aria-hidden/>{justApplied ? 'Applied ' + count + ' to ' + project.name + ' · Unstaged' : applyMessage}</span>
       {onProjectChanges && <button ref={action} className="btn sm" onClick={onProjectChanges}>Review project</button>}

@@ -258,6 +258,52 @@ describe('applyTeamChanges', { timeout: 30_000 }, () => {
     expect(existsSync(join(root, 'fresh.ts'))).toBe(false)
   })
 
+  it('binds a non-overlapping patch to the reviewed local edits and never stages them', async () => {
+    const original = Array.from({length:24}, (_,i)=>'line '+i+'\n').join('')
+    const {root,worktree,base}=await layout({'shared.txt':original})
+    const target=join(root,'shared.txt')
+    await writeFile(join(worktree,'shared.txt'),original.replace('line 18','worker'))
+    await writeFile(join(worktree,'fresh.ts'),'new file\n')
+    const {git,revision}=await review(worktree,base)
+    const index=await indexHash(root)
+    await writeFile(target,'local\n'+original)
+    const first=await inspectApply(root,SESSION,base,git)
+    expect(first.localEdits).toBe(true)
+    expect(first.applyRevision).not.toBe(revision)
+    await expect(applyTeamChanges(root,SESSION,base,git,revision)).rejects.toThrow(CHANGED)
+    await writeFile(target,'updated\n'+original)
+    await expect(applyTeamChanges(root,SESSION,base,git,first.applyRevision!)).rejects.toThrow(CHANGED)
+    expect(existsSync(join(root,'fresh.ts'))).toBe(false)
+    const second=await inspectApply(root,SESSION,base,git)
+    await applyTeamChanges(root,SESSION,base,git,second.applyRevision!)
+    expect(await readFile(target,'utf8')).toBe('updated\n'+original.replace('line 18','worker'))
+    expect(await indexHash(root)).toBe(index)
+    expect((await inspectApply(root,SESSION,base,git)).inProject).toBe(true)
+  })
+
+  it('does not redirect a conflicting hunk into an identical block elsewhere',async()=>{
+    const block='a\nb\nc\noriginal\nd\ne\nf\n'
+    const text='top\n'+block+'middle\n'+block+'bottom\n'
+    const {root,worktree,base}=await layout({'repeat.txt':text})
+    await writeFile(join(worktree,'repeat.txt'),text.replace('original','worker'))
+    await writeFile(join(root,'repeat.txt'),text.replace('original','mine'))
+    const {git}=await review(worktree,base)
+    expect(await inspectApply(root,SESSION,base,git)).toMatchObject({applyRevision:null,applyMessage:CONFLICTS})
+  })
+
+  it('blocks an ambiguous offset even when Git would apply to the wrong copy',async()=>{
+    const block='a\nb\nc\noriginal\nd\ne\nf\n'
+    const local='first\n'+block+'second\n'+block+'tail\n'
+    const original='preface\n'.repeat(8)+local
+    const {root,worktree,base}=await layout({'repeat.txt':original})
+    await writeFile(join(worktree,'repeat.txt'),original.replace('original','worker'))
+    await writeFile(join(root,'repeat.txt'),local)
+    const {git,revision}=await review(worktree,base)
+    expect(await inspectApply(root,SESSION,base,git)).toMatchObject({applyRevision:null,applyMessage:CONFLICTS})
+    await expect(applyTeamChanges(root,SESSION,base,git,revision)).rejects.toThrow(CONFLICTS)
+    expect(await readFile(join(root,'repeat.txt'),'utf8')).toBe(local)
+  })
+
   it('rejects same-path local edits, staged files, and ignored files without partial updates', async () => {
     const { root, worktree, base } = await layout()
     await writeFile(join(worktree, 'tracked.txt'), 'worker tracked\n')

@@ -81,6 +81,7 @@ export class Runs {
     const notes = this.prepare(lead.projectId, goal, lead.context, checkpoint.references)
     const plan = restoreMilestone(lead, this.store.project(lead.projectId), goal, notes, this.store.sessions())
     lead.status = 'running'
+    delete checkpoint.recovery
     lead.team!.phase = checkpoint.step
     return this.beginTeam(plan, true)
   }
@@ -375,7 +376,7 @@ export class Runs {
             }
           }
           if (emptyPatch || !answered) {
-            const reason = emptyPatch ? 'Builder returned no patch.' : 'The provider finished without a final answer.'
+            const reason = emptyPatch ? session.team.role + ' returned no patch.' : 'The provider finished without a final answer.'
             const checkpoint = session.team.workflow && this.store.session(session.team.leadId).team?.checkpoint
             if (checkpoint && (!budget || budget.remaining > 0) && session.provider === 'grok' && session.externalId &&
                 (session.team.retries ?? 0) < (checkpoint.retryLimit ?? 0)) {

@@ -237,7 +237,8 @@ it('keeps both worktrees intact on competing edits and never asks for approval',
     }
   }
   const lead=await finish(configured({parallelTests:true}).id)
-  expect(lead.status).toBe('error')
+  expect(lead.status).toBe('stopped')
+  expect(lead.team?.checkpoint?.recovery).toContain('overlapping edits')
   expect(lead.team?.checkpoint?.step).toBe('workers')
   expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
   const texts=await Promise.all(jobs.filter(j=>j.session.writable).map(j=>readFile(join(j.project.root,'label.ts'),'utf8')))
@@ -300,11 +301,54 @@ it('leaves credential-like test fixtures isolated and never forwards them to rev
     }
   }
   const lead=await finish(configured({parallelTests:true}).id)
-  expect(lead.status).toBe('error')
+  expect(lead.status).toBe('stopped')
+  expect(lead.team?.checkpoint?.recovery).toContain('Test Builder patch contains possible credentials')
   expect(lead.team?.checkpoint?.step).toBe('workers')
   const writer=jobs.find(j=>role(j)==='Builder')!
   await expect(readFile(join(writer.project.root,'sample.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
   expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
+})
+
+it('rechecks blocked tests across restart without resending the fixture or repeating completed work',async()=>{
+  handle=async job=>{
+    if(role(job)==='Test Builder'){
+      await writeFile(join(job.project.root,'sample.test.ts'), 'const fixture = "password=synthetic-only"')
+      return 'Added coverage'
+    }
+  }
+  const {id}=configured({parallelTests:true})
+  const lead=await finish(id)
+  expect(lead.status).toBe('stopped')
+  expect(JSON.stringify(store.events(id))).not.toContain('synthetic-only')
+  const tests=jobs.find(j=>role(j)==='Test Builder')!
+  await runs.close()
+  store.db.close()
+  init()
+  runs.resumeMilestone(id)
+  expect((await finish(id)).status).toBe('stopped')
+  expect(jobs).toHaveLength(4)
+  await writeFile(join(tests.project.root,'sample.test.ts'),'const fixture = "PRIVATE_MARKER"')
+  runs.resumeMilestone(id)
+  expect((await finish(id)).team?.verdict).toBe('approved')
+  expect(jobs.slice(4).map(role)).toEqual(['Reviewer','Lead'])
+  expect(jobs[4].prompt).toContain('PRIVATE_MARKER')
+  expect(jobs.every(job=>!job.prompt.includes('synthetic-only'))).toBe(true)
+})
+
+it('keeps sensitive Builder changes out of checks and review until manually corrected',async()=>{
+  handle=async job=>{
+    if(role(job)==='Builder'){
+      await writeFile(join(job.project.root,'label.ts'),'const secret = "synthetic-only"')
+      return 'Changed'
+    }
+  }
+  const lead=await finish(start(true).id)
+  expect(lead.team?.checkpoint?.recovery).toContain('Builder patch contains possible credentials')
+  expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
+  await writeFile(join(jobs.find(j=>role(j)==='Builder')!.project.root,'label.ts'),'safe')
+  runs.resumeMilestone(lead.id)
+  expect((await finish(lead.id)).team?.verdict).toBe('approved')
+  expect(jobs.filter(j=>role(j)==='Builder')).toHaveLength(1)
 })
 
 const ambiguous = 'CHANGES_REQUESTED\nFix the label.\n**UNVERIFIED**\nTests were not run.'
@@ -436,7 +480,8 @@ it('keeps missing check prerequisites unverified without a reviewer or repair',a
   expect(jobs.filter(j=>role(j)==='Builder')).toHaveLength(1)
 })
 
-it('routes failed checks to repair even when the reviewer approved, then checks again',async()=>{
+it.each(['APPROVED','UNVERIFIED'])('routes failed checks to repair after %s, then checks again',async verdict=>{
+  handle=async job=>role(job)==='Reviewer' && !job.session.team?.repairs ? verdict+'\nCheck feedback.' : undefined
   const checks=vi.spyOn(await import('../apps/server/src/milestoneChecks'),'milestoneChecks')
     .mockResolvedValueOnce({status:'failed',summary:'TypeScript failed TS2307 at 3,37.'})
     .mockResolvedValueOnce({status:'passed',summary:'TypeScript passed.'})
@@ -470,4 +515,42 @@ it('hands merged tests to the repair worker and rechecks the combined revision',
   expect(lead.team?.verdict).toBe('approved')
   expect(jobs.filter(j=>role(j)==='Reviewer')[1].prompt).toContain('+corrected fixture')
   expect(jobs.filter(j=>role(j)==='Test Builder')).toHaveLength(1)
+})
+
+it('discards stale check results when the Builder patch changes during checks',async()=>{
+  const checks=vi.spyOn(await import('../apps/server/src/milestoneChecks'),'milestoneChecks')
+    .mockImplementationOnce(async (_root,checkout)=>{
+      await writeFile(join(checkout,'label.ts'),'updated during checks\n')
+      return {status:'passed',summary:'Obsolete evidence'}
+    })
+    .mockResolvedValueOnce({status:'passed',summary:'Current evidence'})
+  try {
+    const lead=await finish(runs.startMilestone({projectId,provider:'grok',model:'grok-4.7',prompt:'Add checks',context:[],allowEdits:true,autoRepair:true,runChecks:true}).id)
+    expect(lead.status).toBe('stopped')
+    expect(lead.team?.checkpoint?.recovery).toContain('changed during checks')
+    expect(lead.team?.checkResult).toBeUndefined()
+    expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
+    runs.resumeMilestone(lead.id)
+    const resumed=await finish(lead.id)
+    expect(resumed.team?.checkResult?.summary).toBe('Current evidence')
+    expect(resumed.team?.verdict).toBe('approved')
+    const reviewer=jobs.find(j=>role(j)==='Reviewer')!
+    expect(reviewer.prompt).toContain('updated during checks')
+    expect(reviewer.prompt).not.toContain('Obsolete evidence')
+  } finally { checks.mockRestore() }
+})
+
+it('preserves both checkouts when a test file exceeds the preview limit',async()=>{
+  handle=async job=>{
+    if(role(job)==='Test Builder'){
+      await writeFile(join(job.project.root,'sample.test.ts'),'x'.repeat(100_000))
+      return 'Large test'
+    }
+  }
+  const lead=await finish(configured({parallelTests:true}).id)
+  expect(lead.status).toBe('stopped')
+  expect(lead.team?.checkpoint?.recovery).toContain('Test Builder patch preview is incomplete')
+  const writer=jobs.find(j=>role(j)==='Builder')!
+  await expect(readFile(join(writer.project.root,'sample.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
+  expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
 })

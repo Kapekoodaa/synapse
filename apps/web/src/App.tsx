@@ -1468,6 +1468,7 @@ export default function App() {
       {checkpoint && openSession && <Modal open title="Resume milestone" onOpenChange={open=>{if(!open)setResumeId('')}}>
         <div className="resume-milestone">
           <strong>{openSession.title}</strong>
+          {checkpoint.recovery && <p>{checkpoint.recovery}</p>}
           <p>Continue from “{phaseLabel[checkpoint.step]}” with {names[openSession.provider]}. Completed assignments are kept.
             The next turns use your provider quota.</p>
           {checkpoint.runChecks && <p>Resume also authorizes isolated TypeScript and changed Vitest checks on the Builder patch.</p>}

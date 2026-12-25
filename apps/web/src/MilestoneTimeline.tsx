@@ -1,11 +1,18 @@
-import {useEffect, useMemo, useState} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 import {ChevronRight} from 'lucide-react'
 import {active, type Session} from '../../../packages/shared/src/model'
+import {copyPlainText} from './clipboard'
+import {formatMilestoneSummary} from './milestoneSummary'
 import {wallTimeline} from './wallTimeline'
+
+const COPIED_MS = 1600
 
 export function WallTimeline({lead, members}: {lead: Session; members: Session[]}) {
   const live = active(lead)
   const [now, setNow] = useState(() => Date.now())
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const copyRequest = useRef(0)
+  const copyTimer = useRef<number | null>(null)
   const timed = !!(lead.team?.checkpoint?.phaseTimes ?? lead.team?.phaseTimes)
   useEffect(() => {
     if (!live || !timed) return
@@ -13,6 +20,16 @@ export function WallTimeline({lead, members}: {lead: Session; members: Session[]
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [live, timed, lead.id])
+  useEffect(() => {
+    setCopyStatus('idle')
+    return () => {
+      copyRequest.current += 1
+      if (copyTimer.current !== null) {
+        window.clearTimeout(copyTimer.current)
+        copyTimer.current = null
+      }
+    }
+  }, [lead.id])
   const view = useMemo(() => wallTimeline(lead, members, live && timed ? now : 0), [lead, members, live, timed, now])
   if (!view) return null
   const current = view.phases.find(phase => phase.current)
@@ -23,6 +40,21 @@ export function WallTimeline({lead, members}: {lead: Session; members: Session[]
     if (phase.current && !view.finished) return view.paused ? 'paused' : 'active'
     if ((view.finished || team.phase === 'synthesizing') && phase.status === 'pending') return 'skipped'
     return phase.status
+  }
+  async function copySummary() {
+    const summary = formatMilestoneSummary(lead, members, Date.now())
+    const id = ++copyRequest.current
+    const ok = !!summary && await copyPlainText(summary)
+    if (id !== copyRequest.current) return
+    setCopyStatus(ok ? 'copied' : 'failed')
+    if (copyTimer.current !== null) {
+      window.clearTimeout(copyTimer.current)
+      copyTimer.current = null
+    }
+    copyTimer.current = window.setTimeout(() => {
+      if (id === copyRequest.current) setCopyStatus('idle')
+      copyTimer.current = null
+    }, ok ? COPIED_MS : 3500)
   }
   return <section className="wall-timeline" aria-label="Milestone timeline">
     <ol>
@@ -39,6 +71,7 @@ export function WallTimeline({lead, members}: {lead: Session; members: Session[]
     {progress && progress.total > 1 && team.phase === 'reviewing' && <span>Section {progress.part} of {progress.total}</span>}
     {team.checkResult && <span>Checks {team.checkResult.status}</span>}
     {view.notes.length > 0 && <span className="wall-timeline-notes">{view.notes.join(' · ')}</span>}
+    {!live && team.checkpoint?.recovery && <span className="wall-recovery" role="status">{team.checkpoint.recovery}</span>}
     <details className="wall-timeline-details">
       <summary>Timeline details<ChevronRight size={14} aria-hidden/></summary>
       <dl>
@@ -71,6 +104,18 @@ export function WallTimeline({lead, members}: {lead: Session; members: Session[]
           <dd>{view.verdict === 'approved' ? 'Review approved' : view.verdict === 'changes' ? 'Changes requested' : 'Review unverified'}</dd>
         </div>}
       </dl>
+      <div className="wall-timeline-copy">
+        <button
+          type="button"
+          className={'wall-timeline-copy-btn' + (copyStatus === 'copied' ? ' copied' : copyStatus === 'failed' ? ' failed' : '')}
+          onClick={() => void copySummary()}
+        >
+          {copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Copy failed' : 'Copy summary'}
+        </button>
+        <span className="wall-timeline-copy-status" role="status" aria-live="polite">
+          {copyStatus === 'idle' ? '' : copyStatus === 'copied' ? 'Copied' : 'Copy failed'}
+        </span>
+      </div>
     </details>
   </section>
 }

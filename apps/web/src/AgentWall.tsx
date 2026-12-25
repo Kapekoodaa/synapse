@@ -61,6 +61,8 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
   const prompt = events[lead.id]?.find(e => e.type === 'user')?.text
   const panes = 1 + members.length + queued.length
   const milestone = lead.team?.workflow === 'milestone' && panes === 4
+  const combined = !!lead.team?.reviewRevision || (lead.team?.checkpoint?.parallelTests &&
+    ['reviewing','repairing','synthesizing'].includes(lead.team.checkpoint.step))
   const [gridWidth, setGridWidth] = useState(0)
   const [focusBuilder, setFocusBuilder] = useState(false)
   const showFocus = milestone && gridWidth >= 540
@@ -82,7 +84,7 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
       {[
         ...[lead, ...members].map(member =>
           <Conversation key={member.id} member={member} assignment={member.team!}
-            combined={member.team?.index===4 && !!lead.team?.workflow && !!lead.team.reviewRevision}
+            combined={member.team?.index===4 && !!lead.team?.workflow && combined}
             provider={names[member.provider]} entries={events[member.id] ?? empty}
             stream={active(member) ? streams[member.id] : undefined}
             prompt={member === lead ? undefined : prompt} {...actions}/>),

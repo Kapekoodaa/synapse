@@ -216,6 +216,7 @@
 .wall-timeline-step.failed { color:var(--danger) }
 .wall-timeline-step.failed .wall-timeline-mark { background:var(--danger); border-color:var(--danger) }
 .wall-timeline-step.skipped .wall-timeline-mark { height:1px; border-radius:0 }
+.wall-recovery { flex:1 0 100%; color:var(--text); overflow-wrap:anywhere }
 .wall-timeline-notes { min-width:0; overflow-wrap:anywhere }
 .wall-timeline-details { margin-left:auto; min-width:0; max-width:100% }
 .wall-timeline-details summary {
@@ -237,18 +238,37 @@
 .wall-timeline-details dt { color:var(--muted) }
 .wall-timeline-details dd { margin:0; color:var(--text); overflow-wrap:anywhere }
 .wall-timeline-details .wall-check { grid-column:1/-1 }
+.wall-timeline-copy {
+  position:relative; display:flex; align-items:center; flex-wrap:wrap;
+  gap:6px 10px; margin:2px 0 0; min-width:0;
+}
+.wall-timeline-copy-btn {
+  display:inline-flex; align-items:center; justify-content:center;
+  min-height:26px; padding:0 8px; border:1px solid var(--line); border-radius:6px;
+  background:var(--control-face); color:var(--text);
+  font-size:var(--type-caption); font-weight:500; line-height:1;
+}
+.wall-timeline-copy-btn:hover { background:var(--selected) }
+.wall-timeline-copy-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+.wall-timeline-copy-btn.copied { color:var(--ok) }
+.wall-timeline-copy-btn.failed { color:var(--danger) }
+.wall-timeline-copy-status {
+  position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden;
+}
 @container wall (max-width:520px) {
   .wall-timeline { gap:2px 8px; padding-inline:0 }
   .wall-timeline ol { width:100%; justify-content:space-between; gap:3px }
   .wall-timeline-step { gap:3px; font-size:11px }
   .wall-timeline-step + .wall-timeline-step::before { display:none }
   .wall-timeline-details dl { max-height:96px; gap:3px 8px }
+  .wall-timeline-copy-btn { min-height:28px; padding:0 7px }
 }
 @media (prefers-reduced-motion:reduce) {
   .wall-timeline-step,.wall-timeline-details summary svg { transition:none }
 }
 @media (forced-colors:active) {
-  .wall-timeline-details summary:focus-visible { outline-color:Highlight }
+  .wall-timeline-details summary:focus-visible,
+  .wall-timeline-copy-btn:focus-visible { outline-color:Highlight }
   .wall-timeline-step.current .wall-timeline-mark { background:Highlight; border-color:Highlight }
 }
 .wall-activity { color:var(--muted); font-size:var(--type-caption); font-variant-numeric:tabular-nums; white-space:nowrap; margin-left:6px; overflow:hidden; text-overflow:ellipsis }

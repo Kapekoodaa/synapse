@@ -75,7 +75,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     }
     if(text.includes('team worker with role Test Builder')){
       if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
-      writeFileSync(join(process.cwd(),'flag.test.ts'),'// Regression check for the test flag')
+      writeFileSync(join(process.cwd(),'flag.test.ts'),text.includes('PRIVATE-FIXTURE') ? '// password=synthetic-only' : '// Regression check for the test flag')
       finish('Test implemented')
       return
     }
@@ -104,6 +104,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     if(!role){
       finish('STUB-SINGLE')
       return
+    }
+    if(role==='implementation' && text.includes('TEAM-SHARED')){
+      if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
+      const target=join(process.cwd(),'shared.ts')
+      writeFileSync(target,require('node:fs').readFileSync(target,'utf8').replace('line 12','worker'))
     }
     if(role==='implementation' && text.includes('TEAM-WRITE')) {
       if(!process.cwd().includes('worktrees'))throw Error('Missing private checkout')
@@ -760,6 +765,40 @@ test('applies a reviewed worker patch only after explicit confirmation', async (
   await expect(page.locator('.changes-files')).toContainText('worker result.ts')
 })
 
+test('applies and undoes a worker change alongside an unstaged edit in the same file', async ({page}) => {
+  test.setTimeout(60_000)
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.com',
+    '-c','commit.gpgsign=false','-c','core.hooksPath='+(process.platform==='win32'?'NUL':'/dev/null'),...args],
+    {cwd:projectRoot,env:sanitizedGitEnv(),encoding:'utf8'})
+  git('init','-q')
+  const target=join(projectRoot,'shared.ts')
+  const original=Array.from({length:20},(_,i)=>'// line '+i+'\n').join('')
+  await writeFile(target,original)
+  git('add','shared.ts')
+  git('commit','-qm','Shared file')
+  const local='// my local change\n'+original
+  await writeFile(target,local)
+  await openWorkspace(page)
+  await openNewSession(page)
+  await enableTeam(page)
+  await page.getByLabel('Allow edits in a separate worktree for worker 1').check()
+  await launchTeam(page,'TEAM-SHARED Update the shared file.')
+  await advanceWorkers()
+  await expect(page.locator('.session-state')).toHaveText('complete',{timeout:30000})
+  await teamPanel(page).getByRole('button',{name:'Review changes from Implementation'}).click()
+  const modal=page.getByRole('dialog',{name:/Worktree/})
+  await expect(modal).toContainText('also have local edits')
+  await modal.getByRole('button',{name:'Apply 1 file',exact:true}).click()
+  await modal.getByRole('button',{name:'Apply to project'}).click()
+  await expect(modal).toContainText('Applied 1 file')
+  expect(await readFile(target,'utf8')).toBe(local.replace('line 12','worker'))
+  await modal.getByRole('button',{name:'Undo patch'}).click()
+  await modal.getByRole('button',{name:'Confirm undo'}).click()
+  await expect(modal.getByRole('button',{name:'Apply 1 file',exact:true})).toBeVisible()
+  expect(await readFile(target,'utf8')).toBe(local)
+  expect(git('diff','--cached','--name-only')).toBe('')
+})
+
 test('keeps team setup, roster, and worker navigation usable at compact widths', async ({page}) => {
   await page.setViewportSize({width: 390, height: 844})
   const errors = await openWorkspace(page)
@@ -885,7 +924,7 @@ test('runs a milestone, shows all four conversations and requires manual applica
   expect(errors).toEqual([])
 })
 
-test('parallel milestone combines both worktrees for review with explicit limits',async({page})=>{
+for (const blocked of [false,true]) test(blocked ? 'parallel milestone resumes after a private fixture is corrected' : 'parallel milestone combines both worktrees for review with explicit limits',async({page})=>{
   test.setTimeout(60_000)
   const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.com',
     '-c','commit.gpgsign=false','-c','core.hooksPath='+(process.platform==='win32'?'NUL':'/dev/null'),...args],
@@ -896,7 +935,7 @@ test('parallel milestone combines both worktrees for review with explicit limits
   const errors=await openWorkspace(page)
   await openNewSession(page)
   await page.getByRole('button',{name:'Milestone',exact:true}).click()
-  await page.getByLabel('Prompt',{exact:true}).fill('Add and test a feature flag')
+  await page.getByLabel('Prompt',{exact:true}).fill((blocked ? 'PRIVATE-FIXTURE ' : '') + 'Add and test a feature flag')
   await page.getByLabel('Allow Builder to edit',{exact:false}).check()
   await page.getByLabel('Allow one repair',{exact:false}).check()
   await page.getByText('Parallel work and limits').click()
@@ -907,6 +946,21 @@ test('parallel milestone combines both worktrees for review with explicit limits
   await expect(page.getByText('Plan for 10 Codex turns')).toBeVisible()
   await page.getByRole('button',{name:'Run milestone',exact:true}).click()
   const wall=page.getByRole('region',{name:'Agent wall',exact:true})
+  if (blocked) {
+    const reason='Test Builder patch contains possible credentials'
+    await expect(wall.locator('.wall-recovery')).toContainText(reason,{timeout:20_000})
+    await expect(wall).not.toContainText('synthetic-only')
+    const sessions=(await workspace()).sessions
+    const lead=sessions.find(s=>s.team?.checkpoint?.recovery?.includes(reason))!
+    const tests=sessions.find(s=>s.team?.leadId===lead.id && s.team.role==='Test Builder')!
+    expect(tests.location).toContain('worktrees')
+    await writeFile(join(tests.location,'flag.test.ts'),'// Regression check for the test flag')
+    await wall.getByRole('button',{name:'Resume',exact:true}).click()
+    const dialog=page.getByRole('dialog')
+    await expect(dialog).toContainText(reason)
+    await dialog.getByRole('button',{name:'Resume milestone'}).click()
+    await expect(wall.locator('.wall-recovery')).toHaveCount(0)
+  }
   await expect(wall).toContainText('Review approved',{timeout:20_000})
   await expect(wall.locator('.wall-pane')).toHaveCount(5)
   await expect(wall.locator('.wall-activity')).toHaveCount(5)

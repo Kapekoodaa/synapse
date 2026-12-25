@@ -418,6 +418,22 @@ test('highlights the live milestone phase, expands from the keyboard, and keeps 
   await expect(details).toHaveAttribute('open', '')
   await expectNoHorizontalOverflow(page)
   await expectChatsPrimary(page)
+  await auditWall(page)
+  const button=details.getByRole('button',{name:'Copy summary'})
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async(value:string)=>{document.body.dataset.copied=value}},configurable:true}))
+  await button.focus()
+  await page.keyboard.press('Enter')
+  await expect(details.getByRole('status')).toHaveText('Copied')
+  expect(await page.evaluate(()=>document.body.dataset.copied)).toContain('# Milestone summary')
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{value:undefined,configurable:true})
+    document.execCommand=()=>false
+  })
+  await button.focus()
+  await page.keyboard.press('Space')
+  await expect(details.getByRole('status')).toHaveText('Copy failed')
+  await expectNoHorizontalOverflow(page)
+  await expectChatsPrimary(page)
   expect(errors).toEqual([])
 })
 

@@ -1,5 +1,18 @@
 # Synapse development
 
+## Alpha 12 maintenance
+
+A live Grok run paused on a credential-like test fixture. Correcting the fixture
+let Synapse reuse the completed workers, combine their changes, run checks and
+obtain review approval. Recovery messages now distinguish sensitive content,
+unsupported changes, incomplete previews and conflicts.
+
+The approved Copy summary patch landed through the updated Apply path alongside
+earlier timeline fixes. The summary shares the timeline clock and filters role
+labels. Apply binds reviewed local edits to the confirmation, and Undo preserves
+pre-existing edits. Browser coverage includes narrow layouts, clipboard errors
+and applying and undoing changes to an already edited file.
+
 ## Alpha 12 — milestone timeline and checked reviews
 
 Parallel writers receive the same interface brief. Eligible patches that exceed

@@ -1,3 +1,4 @@
+import {redact} from './redact'
 import {openPhaseTime} from './phaseTimes'
 import {milestoneChecks} from './milestoneChecks'
 import {milestoneLimits, type MilestoneLimits} from './milestoneLimits'
@@ -86,6 +87,30 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
     save(lead)
     info(message)
   }
+  // Keep the checkpoint and both worktrees. Never include patch text in recovery messages.
+  function pause(message: string) {
+    signal.throwIfAborted()
+    checkpoint.recovery = message
+    save(lead)
+    info(message)
+    return null
+  }
+  function sensitive(role: string) {
+    return pause(role + ' patch contains possible credentials. Remove sensitive values or replace mock credentials with neutral markers in that worktree, then resume.')
+  }
+  function incomplete(role: string) {
+    return pause(role + ' patch preview is incomplete. Check for large, binary or unsupported files in that worktree, then resume.')
+  }
+  function unsupported(role: string) {
+    return pause('Unsupported ' + role + ' changes. Keep only regular text additions and edits in that worktree, then resume.')
+  }
+  function clearEvidence() {
+    delete team.reviewProgress
+    delete team.checkResult
+    delete team.verdict
+    delete team.reviewRevision
+    delete checkpoint.checkSummary
+  }
   function answer(session: Session) {
     return store.finalAnswer(session.id)
   }
@@ -138,7 +163,7 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
       const tasks = parallel.map(worker => {
         const {session} = worker
         const {role, brief} = session.team!
-        const scope = session.writable ? 'Work from commit ' + commit + '. Preserve existing work on a retry.' :
+        const scope = session.writable ? 'Work from commit ' + commit + '. Preserve existing work on a retry. Use neutral markers for privacy tests. Never include credential-like assignments, even as fake fixtures.' :
           'You see the original checkout, including local edits. Supply an independent checklist for the Reviewer, not a verdict on the patch.'
         const boundary = !tests || !session.writable ? '' : worker === tests
           ? ' Write only test files. Do not edit implementation files.'
@@ -154,14 +179,21 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
         // overlap, retain both checkouts. Never overwrite the original project.
         const candidate = await patch(plan, runner, tests)
         const dest = builder.session.location
-        await patch(plan, runner)
-        if (!candidate.revision || !reviewSections(prompt,notes,reviewer.session.team!,answer(verifier.session),candidate.diff)) {
-          throw new Error('Cannot combine incomplete, oversized or potentially sensitive test changes. Inspect both worktrees.')
+        const primary = await patch(plan, runner)
+        if (redact(candidate.diff) !== candidate.diff) return sensitive('Test Builder')
+        if (redact(primary.diff) !== primary.diff) return sensitive('Builder')
+        if (candidate.git.truncated) return incomplete('Test Builder')
+        if (!candidate.files) {
+          return pause('Test Builder produced no changes. Add the missing tests in its worktree, then resume.')
+        }
+        if (!candidate.revision) return unsupported('Test Builder')
+        if (!reviewSections(prompt, notes, reviewer.session.team!, answer(verifier.session), candidate.diff)) {
+          return pause('Test Builder patch exceeds the review limit. Reduce its size in that worktree, then resume.')
         }
         const review = await inspectApply(dest, tests.session.id, commit, candidate.git)
         signal.throwIfAborted()
         if (!review.inProject) {
-          if (!review.applyRevision) throw new Error('Cannot combine test changes safely. Check both worktrees for conflicts.')
+          if (!review.applyRevision) return pause('Cannot combine test changes. Resolve overlapping edits in the Builder and Test Builder worktrees, then resume.')
           await applyTeamChanges(dest, tests.session.id, commit, candidate.git, review.applyRevision)
         }
         const combined = await patch(plan,runner)
@@ -187,23 +219,29 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
         stage('reviewing', 'Repair finished. Sending the revised patch for review.')
         continue
       }
+      // A resumed or repaired patch may no longer match the previous evidence.
+      const previousSummary = checkpoint.checkSummary
+      clearEvidence()
+      save(lead)
+      if (redact(current.diff) !== current.diff) return sensitive('Builder')
       const revision = current.revision
       const sections = (summary = '') => reviewSections(prompt, notes, reviewer.session.team!, answer(verifier.session), current.diff, summary)
       if (!revision || !sections()) {
+        if (current.git.truncated) return incomplete('Builder')
+        if (revision) return pause('Builder patch exceeds the review limit. Reduce its size in that worktree, then resume.')
+        if (current.files) return unsupported('Builder')
         team.verdict = 'unverified'
-        delete team.reviewRevision
-        info(current.files ? 'Automatic review skipped. The patch is too large, sensitive or unsupported. Inspect it manually.' :
-          'Builder returned no patch. No changes were reviewed or applied.')
+        info('Builder returned no patch. No changes were reviewed or applied.')
         break
       }
       const checks = checkpoint.runChecks
         ? await milestoneChecks(project.root, builder.session.location, current.git.files.map(file=>file.path), signal)
         : undefined
       if (checks) {
+        if ((await patch(plan,runner)).revision !== revision) return pause('Builder patch changed during checks. Resume to check the new version.')
         team.checkResult = checks
         save(lead)
         info(checks.summary)
-        if ((await patch(plan,runner)).revision !== revision) throw new Error('The patch changed during checks. Resume to check the latest version.')
       }
       const requests = sections(checks?.summary)
       if (!requests || checks?.status === 'unavailable') {
@@ -217,7 +255,7 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
       // instructions and check evidence still match the approved prefix.
       const reviewKey = fingerprint(JSON.stringify([revision,requests]))
       const same = prior.reviewRevision === reviewKey && prior.repairs === (team.repairs ?? 0) &&
-        checkpoint.checkSummary === checks?.summary && (prior.reviewPart ?? 0) < requests.length
+        previousSummary === checks?.summary && (prior.reviewPart ?? 0) < requests.length
       checkpoint.checkSummary = checks?.summary
       save(lead)
       let verdict: ReturnType<typeof reviewVerdict> = 'unverified'
@@ -230,6 +268,8 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
         const review = async (instruction:string, label:string, clarify = false) => {
           await run(reviewer, instruction, label, team.repairs, reviewKey, clarify, part)
           if ((await patch(plan, runner)).revision !== revision) {
+            clearEvidence()
+            save(lead)
             throw new Error('The patch changed during review. Resume to review the latest version.')
           }
         }
@@ -252,8 +292,8 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
       }
       team.reviewRevision = revision
       if (verdict === 'unverified') info('Reviewer could not verify the patch. Inspect it manually.')
-      if (checks?.status === 'failed' && verdict === 'approved') {
-        info('Local checks failed. Reviewer approval cannot override the failures.')
+      if (checks?.status === 'failed' && verdict !== 'changes') {
+        info('Local checks failed. The patch needs changes before approval.')
         verdict = 'changes'
       }
       team.verdict = verdict
@@ -261,11 +301,12 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
       team.repairs = (team.repairs ?? 0) + 1
       delete team.reviewProgress
       delete team.checkResult
-      stage('repairing', 'Reviewer requested changes. Starting repair ' + team.repairs + ' of ' + (checkpoint.repairLimit ?? 1) + '.')
+      const reason = checks?.status === 'failed' ? 'Local checks failed.' : 'Reviewer requested changes.'
+      stage('repairing', reason + ' Starting repair ' + team.repairs + ' of ' + (checkpoint.repairLimit ?? 1) + '.')
     }
     if (team.reviewRevision && (await patch(plan, runner)).revision !== team.reviewRevision) {
+      clearEvidence()
       team.verdict = 'unverified'
-      delete team.reviewRevision
       info('The patch changed after review. Inspect the new version manually.')
     }
     delete team.pendingAssignments
@@ -273,7 +314,7 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
     const present = workers.filter(worker => worker.session.status === 'complete')
     const reports = teamReports({...plan, workers: present}, store)
     const result = (checkpoint.checkSummary ? checkpoint.checkSummary + ' ' : '') + (team.verdict === 'approved' ? 'Reviewer approved the reviewed patch.' :
-      team.verdict === 'changes' ? 'Reviewer requested changes. Surface unresolved issues.' :
+      team.verdict === 'changes' ? 'Changes required. Surface unresolved issues from checks or review.' :
         'No verified review. Explicitly report this and any missing patch.')
     return leadPrompt(prompt, notes, reports, result)
   } finally {

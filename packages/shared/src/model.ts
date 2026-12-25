@@ -70,6 +70,7 @@ export interface TeamMember {
     parallelTests?: boolean
     runChecks?: boolean
     checkSummary?: string
+    recovery?: string
     phaseTimes?: Partial<Record<TeamPhase, PhaseClock>>
     runtimeMinutes?: number
     tokenBudget?: number

@@ -15,6 +15,7 @@ export interface WallPhaseView {
 
 export interface WallTimelineView {
   phases: WallPhaseView[]
+  totalElapsed?: string
   current?: WallPhaseId
   finished: boolean
   failed: boolean
@@ -66,12 +67,12 @@ function clockMs(clock: PhaseClock | undefined, live: boolean, now: number): num
   return (closed ?? 0) + (now - started)
 }
 
-function phaseElapsed(
+function phaseMilliseconds(
   times: Partial<Record<TeamPhase, PhaseClock>> | undefined,
   id: WallPhaseId,
   live: boolean,
   now: number,
-): string | undefined {
+): number | undefined {
   if (!times) return undefined
   let total: number | undefined
   for (const step of clocks[id]) {
@@ -79,7 +80,7 @@ function phaseElapsed(
     if (ms === undefined) continue
     total = (total ?? 0) + ms
   }
-  return total === undefined ? undefined : elapsedTime(0, total)
+  return total
 }
 
 function recordedStep(lead: Session): TeamPhase | undefined {
@@ -130,8 +131,11 @@ export function wallTimeline(lead: Session, members: readonly Session[], now: nu
   const live = active(lead)
   const times = team.checkpoint?.phaseTimes ?? team.phaseTimes
 
+  let total: number | undefined
   const phases = wallPhases.map(id => {
     const isCurrent = current === id
+    const ms = phaseMilliseconds(times, id, live && isCurrent, now)
+    if (ms !== undefined) total = (total ?? 0) + ms
     const status: WallPhaseStatus = failed && isCurrent ? 'failed'
       : finished && id === 'completed' ? 'completed'
         : reached(step, finished, id, repairs, reviewed) ? 'completed'
@@ -141,7 +145,7 @@ export function wallTimeline(lead: Session, members: readonly Session[], now: nu
       label: id === 'completed' && synthesizing ? 'Finalizing' : labels[id],
       status,
       current: isCurrent,
-      elapsed: phaseElapsed(times, id, live && isCurrent, now),
+      elapsed: ms === undefined ? undefined : elapsedTime(0, ms),
     }
   })
 
@@ -160,6 +164,7 @@ export function wallTimeline(lead: Session, members: readonly Session[], now: nu
 
   return {
     phases,
+    totalElapsed: total === undefined ? undefined : elapsedTime(0, total),
     current,
     finished,
     failed,
