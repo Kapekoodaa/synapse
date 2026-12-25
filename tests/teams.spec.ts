@@ -776,7 +776,9 @@ test('applies and undoes a worker change alongside an unstaged edit in the same 
   await writeFile(target,original)
   git('add','shared.ts')
   git('commit','-qm','Shared file')
-  const local='// my local change\n'+original
+  // Start with Git's actual checkout bytes, including CRLF on Windows.
+  const checkout=git('cat-file','--filters','HEAD:shared.ts')
+  const local='// my local change'+(checkout.includes('\r\n')?'\r\n':'\n')+checkout
   await writeFile(target,local)
   await openWorkspace(page)
   await openNewSession(page)
