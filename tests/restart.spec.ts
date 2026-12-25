@@ -77,10 +77,6 @@ async function draftBody(id: string): Promise<string> {
   return (await api<{ draft: { body: string } | null }>('drafts/' + id)).draft?.body ?? ''
 }
 
-function jsonFragment(value: string): string {
-  return JSON.stringify(value).slice(1, -1)
-}
-
 function underDir(child: string, parent: string): boolean {
   const norm = (value: string): string => {
     const next = value.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -98,9 +94,14 @@ test('survives restart with draft, prefs, conflict copy, and backup', async ({ p
     await startServer()
     expect(home.startsWith(tmpdir())).toBe(true)
     const resolvedHome = await realpath(home)
-    const workspace = JSON.stringify(await api<unknown>('workspace'))
-    expect(workspace.includes(jsonFragment(resolvedHome))).toBe(true)
-    expect(workspace.includes('Atlas')).toBe(true)
+    // Windows temp directories can have both a short alias and a long name.
+    const workspace = await api<{projects:{root:string;vault:string}[]}>('workspace')
+    expect(JSON.stringify(workspace)).toContain('Atlas')
+    expect(workspace.projects.length).toBeGreaterThan(0)
+    for (const project of workspace.projects) {
+      expect(underDir(await realpath(project.root), resolvedHome)).toBe(true)
+      expect(underDir(await realpath(project.vault), resolvedHome)).toBe(true)
+    }
 
     await openApp(page)
     const notePath = 'Restart-' + Date.now() + '.md'
@@ -168,7 +169,7 @@ test('survives restart with draft, prefs, conflict copy, and backup', async ({ p
     await next.getByRole('button', { name: 'Settings' }).click()
     await next.getByRole('button', { name: 'Create backup' }).click()
     const backup = await (await backupWait).json() as { path: string }
-    expect(underDir(backup.path, resolvedHome)).toBe(true)
+    expect(underDir(await realpath(backup.path), resolvedHome)).toBe(true)
     const manifest = await readFile(backup.path.endsWith('.json') ? backup.path : join(backup.path, 'manifest.json'), 'utf8')
     expect(manifest.length).toBeGreaterThan(0)
     expect(JSON.parse(manifest) as unknown).toBeTruthy()

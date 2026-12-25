@@ -391,7 +391,13 @@ test('starts a default team from New session, runs both workers, and returns fro
   expect(turnStarts(await readLog()) - turnStarts(before)).toBe(2)
   const started = (await readLog()).slice(before.length)
   expect(started.filter(message => message.method === 'thread/start').every(message => message.params?.sandbox === 'read-only')).toBe(true)
-  expect(started.filter(message => message.method === 'thread/start').every(message => samePath(message.params?.cwd ?? '', projectRoot))).toBe(true)
+  const starts = started.filter(message => message.method === 'thread/start')
+  expect(starts).toHaveLength(2)
+  for (const message of starts) {
+    const cwd = message.params?.cwd
+    expect(cwd && isAbsolute(cwd)).toBe(true)
+    expect(samePath(await realpath(cwd!), projectRoot)).toBe(true)
+  }
   await expect(page.getByRole('status').filter({hasText: 'Waiting for workers'})).toBeVisible()
   await auditTeam(page)
   await advanceWorkers()

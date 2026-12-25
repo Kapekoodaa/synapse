@@ -607,7 +607,7 @@ test('backs up the latest unsaved text while a previous draft write is still in 
   const result = page.locator('.backup-path')
   await expect(result).toHaveText(/^Saved to /)
   const backup = (await result.innerText()).slice('Saved to '.length)
-  expect(underDir(backup, join(await realpath(fixtureHome), 'backups'))).toBe(true)
+  expect(underDir(await realpath(backup), await realpath(join(fixtureHome, 'backups')))).toBe(true)
   const db = new DatabaseSync(join(backup, 'synapse.db'), {readOnly:true})
   try {
     const row = db.prepare('SELECT data FROM drafts WHERE id=?').get(note.id)
