@@ -609,39 +609,46 @@ it('rejects stale, oversized, duplicate, non-memory and cross-project references
   expect(maps.get(project)).toBeNull()
 })
 
-it('requires explicit removal of a changed memory and preserves completed work', async () => {
-  const note = store.create(store.project(project), 'Memory/style.md', 'Original memory.', 'memory')
-  const memory = { id: note.id, path: note.path, revision: note.revision }
-  await maps.command(project, {
-    action: 'start',
-    confirm: true,
-    plan: {
-      ...plan,
-      steps: [
-        { ...step('One'), checkpoint: true },
-        { ...step('Two', [1]), memories: [memory] },
-      ],
-    },
-  })
-  const gate = await finish()
-  expect(gate.message).toMatch(/Approval checkpoint/)
-  await writeFile(join(store.project(project).vault, note.path), 'Unapproved change')
-  const turns = vi.mocked(runCli).mock.calls.length
-  await command('resume', gate)
-  const changed = await finish()
-  expect(changed.message).toMatch(/memory changed/)
-  expect(vi.mocked(runCli).mock.calls).toHaveLength(turns)
-  const stripped = await maps.command(project, {
-    action: 'detach',
-    confirm: true,
-    id: changed.id,
-    revision: changed.revision,
-  })
-  expect(stripped?.status).toBe('paused')
-  expect(stripped?.steps[1].memories).toBeUndefined()
-  await command('resume', stripped!)
-  const result = await finish()
-  expect(result.status, result.message).toBe('ready')
-  expect(result.steps[0].leadId).toBe(gate.steps[0].leadId)
-  expect(vi.mocked(runCli).mock.calls.some(([j]) => j.prompt.includes('Unapproved change'))).toBe(false)
-}, 30000)
+it.each(['changed', 'deleted'])(
+  'requires explicit removal of a %s memory and preserves completed work',
+  async (condition) => {
+    const note = store.create(store.project(project), 'Memory/style.md', 'Original memory.', 'memory')
+    const memory = { id: note.id, path: note.path, revision: note.revision }
+    await maps.command(project, {
+      action: 'start',
+      confirm: true,
+      plan: {
+        ...plan,
+        steps: [
+          { ...step('One'), checkpoint: true },
+          { ...step('Two', [1]), memories: [memory] },
+        ],
+      },
+    })
+    const gate = await finish()
+    expect(gate.message).toMatch(/Approval checkpoint/)
+    const path = join(store.project(project).vault, note.path)
+    if (condition === 'deleted') await rm(path)
+    else await writeFile(path, 'Unapproved change')
+    const turns = vi.mocked(runCli).mock.calls.length
+    await command('resume', gate)
+    const changed = await finish()
+    expect(changed.message).toMatch(/memory changed or is missing/)
+    expect(changed.message).toContain('Attached project memories')
+    expect(vi.mocked(runCli).mock.calls).toHaveLength(turns)
+    const stripped = await maps.command(project, {
+      action: 'detach',
+      confirm: true,
+      id: changed.id,
+      revision: changed.revision,
+    })
+    expect(stripped?.status).toBe('paused')
+    expect(stripped?.steps[1].memories).toBeUndefined()
+    await command('resume', stripped!)
+    const result = await finish()
+    expect(result.status, result.message).toBe('ready')
+    expect(result.steps[0].leadId).toBe(gate.steps[0].leadId)
+    expect(vi.mocked(runCli).mock.calls.some(([j]) => j.prompt.includes('Unapproved change'))).toBe(false)
+  },
+  30000,
+)

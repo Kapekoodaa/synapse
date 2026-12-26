@@ -5,7 +5,7 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 ## Project memory for a roadmap
 
 1. Open a local project, then **Mission Control**. Enter the goal and steps, or draft them with an agent. The planner receives the goal alone.
-2. Expand **Project memory** below a step when the project has saved memories. Review suggestions or search by title, path or text. Open a result to inspect its saved Markdown. Nothing is selected automatically.
+2. Expand **Project memory** below a step when the project has saved memories. Suggestions come first. Search across titles, paths and full note text, or choose **Show more memories** to browse the next 20 results. Open a result to inspect its saved Markdown. Nothing is selected automatically.
 3. Choose **Attach** to share a saved revision with that step’s team. Each step accepts up to three memories totaling 8,000 characters. Check the names and providers on the confirmation screen. Attachments are shared with the team, including any replacement team for that step.
 4. If a memory changes, Synapse pauses before dispatching affected work. Review **Attached project memories** and choose **Remove unfinished steps’ memories** to continue without those attachments. Affected blocked teams restart in clean sessions. This cannot revoke content already sent to a provider. The project checkout and changes in it remain visible to agents.
 5. On a ready or applied roadmap, open **Save roadmap as memory**. Edit the short Markdown draft and add decisions or follow-ups. Saving creates a new note in the project’s Memory folder. Drafts omit agent reports, tool logs and check output. Review the goal, steps and file names before saving.

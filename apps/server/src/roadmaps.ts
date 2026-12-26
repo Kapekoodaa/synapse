@@ -205,20 +205,33 @@ export class Roadmaps {
     entry.tokens = Math.max(0, map.tokens - (map.runStartTokens ?? 0))
     entry.outcome = outcome
   }
-  private verifyMemories(projectId: string, steps: RoadmapStep[]) {
+  private verifyMemories(projectId: string, steps: RoadmapStep[], running = false) {
     if (!steps.some((s) => s.memories?.length)) return
     this.store.refresh(this.store.project(projectId))
+    const invalid = () =>
+      new Conflict(
+        'A project memory changed or is missing. ' +
+          (running
+            ? 'Open Attached project memories and remove unfinished steps’ memories before resuming.'
+            : 'Review the selection before sending.'),
+      )
     for (const step of steps) {
       let size = 0
       for (const ref of step.memories ?? []) {
-        const note = this.store.note(ref.id)
+        let note
+        try {
+          note = this.store.note(ref.id)
+        } catch (error) {
+          if (error instanceof Conflict) throw invalid()
+          throw error
+        }
         if (
           note.projectId !== projectId ||
           note.kind !== 'memory' ||
           note.revision !== ref.revision ||
           note.path !== ref.path
         )
-          throw new Conflict('A project memory changed. Check the selection before sending.')
+          throw invalid()
         if (redact(note.body) !== note.body)
           throw new Error('Remove possible credentials from the selected project memory.')
         size += note.body.length
@@ -452,6 +465,7 @@ export class Roadmaps {
       this.verifyMemories(
         map.projectId,
         wave.filter((step) => step.state !== 'approved'),
+        true,
       )
       const beforeWave = map.tokens
       let dispatched = false

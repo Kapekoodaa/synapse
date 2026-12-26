@@ -578,3 +578,43 @@ test('Supervised rollback preserves the project and restores a pending step afte
   await expect(readFile(join(projectRoot,'flag.ts'))).rejects.toMatchObject({code:'ENOENT'})
   expect(errors).toEqual([])
 })
+
+test('Mission Control can recover a checkpoint after a selected memory is deleted', async ({page}) => {
+  test.setTimeout(90_000)
+  await initMilestoneRepo()
+  const path = 'Memory/Flag notes.md'
+  await api('/api/notes', {projectId, kind: 'memory', path, body: 'Flag rollout conventions.'})
+  const errors = await openWorkspace(page)
+  await page.getByRole('navigation', {name: 'Project tools'}).getByRole('button', {name: 'Mission Control'}).click()
+  const dialog = page.getByRole('dialog', {name: 'Mission Control'})
+  await dialog.getByLabel('What should the team build?').fill('Implement feature flags and verify both defaults.')
+  await dialog.getByRole('button', {name: 'Draft with agent'}).click()
+  await expect(dialog.getByLabel('Step 2', {exact: true})).toHaveValue('Add second flag', {timeout: 15_000})
+  const picker = dialog.locator('.step-memories').nth(1)
+  await picker.locator(':scope > summary').click()
+  await picker.getByRole('button', {name: 'Attach ' + path + ' to step 2'}).click()
+  await dialog.getByRole('button', {name: 'Start roadmap'}).click()
+  await expect(dialog.locator('.mission-confirm')).toContainText('Step 2 shares ' + path)
+  await dialog.getByRole('button', {name: 'Confirm start'}).click()
+  await expect(dialog).toContainText('Approval checkpoint reached', {timeout: 30_000})
+  await rm(join(vaultRoot, path))
+  const resume = async () => {
+    await dialog.getByRole('button', {name: 'Resume roadmap'}).click()
+    await dialog.getByRole('button', {name: 'Confirm resume'}).click()
+  }
+  await resume()
+  await expect(dialog).toContainText('A project memory changed or is missing', {timeout: 15_000})
+  await expect(dialog).toContainText('1 of 2 integrated')
+  await dialog.getByText('Attached project memories', {exact: true}).click()
+  await dialog.getByRole('button', {name: 'Remove unfinished steps’ memories'}).click()
+  await expect(dialog.locator('.mission-confirm')).toContainText('Automatic Apply will turn off')
+  await dialog.getByRole('button', {name: 'Confirm detach'}).click()
+  await expect(dialog.getByText('Attached project memories', {exact: true})).toHaveCount(0)
+  await resume()
+  await expect(dialog).toContainText('2 of 2 integrated', {timeout: 30_000})
+  await expect(dialog).toContainText('Combined patch ready')
+  for (const name of ['flag.ts', 'second.ts']) {
+    await expect(readFile(join(projectRoot, name), 'utf8')).rejects.toMatchObject({code: 'ENOENT'})
+  }
+  expect(errors).toEqual([])
+})

@@ -5,7 +5,9 @@
 Each step may include explicitly selected, revision-pinned Markdown memories.
 Only the step's team receives its attachments. Other steps receive the completed
 step scope and filenames, with its lead report omitted if it used memory.
-If a memory changes, pause and let the user remove unfinished attachments.
+Collapsed steps skip ranking and rendering the memory list. Open steps show
+20 choices at a time and search the full text. Changed or deleted attachments
+pause the roadmap so the user can remove unfinished steps’ memories.
 Completed work stays integrated. An editable handoff lets users save verified
 work as a new project memory. A live Grok team built the summary helper and
 tests in a detached copy, including a real recovery from a Verifier tool loop.
