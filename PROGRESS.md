@@ -1,5 +1,14 @@
 # Synapse development
 
+## Alpha 17 · Mission Control
+
+The plan and run views share a responsive layout. At 980px and above the settings
+or run details appear beside the main work. At smaller sizes a keyboard shortcut
+button jumps to that section. The Start footer explains the first unmet condition.
+Provider selection uses a real disclosure button so the Linux accessibility bridge
+can activate it. Opening the combined diff moves focus to the patch preview.
+Keep the actual approval and Apply checks in the server.
+
 ## Alpha 16 · Smarter orchestration
 
 Mission Control can tune a plan locally from tracked path names. Users can review file hints,

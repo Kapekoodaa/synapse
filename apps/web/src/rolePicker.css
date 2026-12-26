@@ -1,10 +1,10 @@
 .role-picker {
   border: 1px solid var(--line);
-  padding: 11px 12px;
+  padding: 6px 10px;
   border-radius: 8px;
   font-size: var(--type-control);
 }
-.role-picker summary span {
+.role-picker .mission-toggle span span {
   color: var(--muted);
   font-size: var(--type-caption);
   margin-inline-start: 5px;

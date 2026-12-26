@@ -1,5 +1,6 @@
 import { milestoneRoles, names, providers, type Provider } from '../../../packages/shared/src/model'
 import type { RoadmapPlan } from '../../../packages/shared/src/roadmap'
+import { MissionSection } from './MissionSection'
 import './rolePicker.css'
 
 type RoutingPlan = Pick<RoadmapPlan, 'provider' | 'model' | 'routing'>
@@ -30,11 +31,15 @@ export function RolePicker({
 }) {
   const count = Object.keys(plan.routing ?? {}).length
   return (
-    <details className="role-picker">
-      <summary>
-        Providers and models{' '}
-        <span>{count ? count + (count === 1 ? ' override' : ' overrides') : 'Use defaults'}</span>
-      </summary>
+    <MissionSection
+      className="role-picker"
+      label={
+        <>
+          Providers and models{' '}
+          <span>{count ? count + (count === 1 ? ' override' : ' overrides') : 'Use defaults'}</span>
+        </>
+      }
+    >
       <p className="muted">
         Drafting uses the roadmap provider. Override a role to send its task and context to another provider.
         Leave models blank for defaults.
@@ -93,6 +98,6 @@ export function RolePicker({
         )
       })}
       <small className="muted">Test Builder runs only on steps with parallel tests enabled.</small>
-    </details>
+    </MissionSection>
   )
 }

@@ -1,5 +1,5 @@
 .dialog.large:has(.mission) {
-  width: min(894px, 95vw);
+  width: min(1160px, 95vw);
   padding: 0;
   overflow: auto;
   scrollbar-gutter: stable;
@@ -75,7 +75,7 @@
 .mission select {
   height: 34px;
 }
-.mission-plan > p {
+.mission-primary > p.muted {
   font-size: var(--type-caption);
   margin: -7px 0 0;
 }
@@ -123,7 +123,7 @@
   gap: 8px 18px;
   font-variant-numeric: tabular-nums;
 }
-.mission-run h3 {
+.mission-title {
   margin: 0;
   font-size: 18px;
   font-weight: 540;
@@ -214,4 +214,176 @@
 .mission-strategy span {
   flex: 1 1 240px;
   color: var(--muted);
+}
+
+.mission-state {
+  color: var(--text);
+  font-weight: 550;
+  text-transform: capitalize;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.mission-state::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+.mission-state:is([data-state='running'], [data-state='ready'], [data-state='applied'])::before {
+  background: var(--accent);
+}
+.mission-state[data-state='paused']::before {
+  background: #e8ba70;
+}
+.mission-primary,
+.mission-side {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+}
+.mission-side {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 16px;
+  border-radius: var(--panel-radius);
+  gap: 12px;
+}
+.mission-side h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: var(--type-body);
+  font-weight: 580;
+  margin: 0;
+}
+.mission-side h3 svg {
+  color: var(--accent);
+}
+.mission-side .mission-verify {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.mission-title,
+.mission-preview {
+  grid-column: 1/-1;
+}
+.mission-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.mission-side .mission-limits {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mission-limits small {
+  grid-column: 1/-1;
+}
+.mission-strategy span {
+  font-size: var(--type-caption);
+}
+.mission-route {
+  color: var(--text);
+  text-transform: capitalize;
+}
+.mission-side .mission-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.mission-side .role-route {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mission-side .role-route > span:first-child {
+  grid-column: 1/-1;
+}
+.mission-footer [role='status'] {
+  font-size: var(--type-caption);
+  max-width: 100%;
+}
+.mission-primary .roadmap-step {
+  background: var(--panel);
+}
+.mission-primary .roadmap-editor {
+  max-width: none;
+  min-width: 0;
+}
+@media (min-width: 980px) {
+  .mission-plan,
+  .mission-run {
+    grid-template-columns: minmax(0, 1fr) minmax(330px, 32%);
+    align-items: start;
+    gap: 18px 26px;
+  }
+  .mission-goal,
+  .mission-title {
+    font-size: 21px;
+    letter-spacing: -0.03em;
+  }
+  .mission-side .mission-strategy {
+    gap: 6px;
+  }
+  .mission-side .mission-strategy label {
+    width: 100%;
+  }
+  .mission-primary .roadmap-editor {
+    margin-top: 5px;
+  }
+  .mission-side .mission-strategy span {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 540px) {
+  .mission-side {
+    padding: 12px;
+  }
+  .mission-footer [role='status'] {
+    width: 100%;
+  }
+  .mission-footer {
+    padding-block: 10px;
+  }
+  .mission-footer .btn {
+    flex: 1 1 auto;
+  }
+}
+.mission-jump.btn {
+  display: none;
+}
+.mission-side:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.mission-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 6px 0;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+.mission-stats dd {
+  margin: 1px 0 0;
+  color: var(--text);
+  font-size: var(--type-reading);
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+.mission-side .team-resources {
+  width: 100%;
+}
+.mission-side .resource-strip {
+  justify-content: space-between;
+}
+@media (max-width: 979px) {
+  .mission-jump.btn {
+    display: inline-flex;
+  }
+}
+@container roadmap-progress (min-width:675px) {
+  .mission .roadmap-progress-team {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  }
 }
