@@ -586,6 +586,7 @@ export class Roadmaps {
             {
               id: map.id,
               direct: step.direct,
+              namedCreation: step.direct && /\bcreates?\s+only\s+[`'"]?(?:[\w.-]+\/)+[\w-]+\.[\w.-]+/i.test(step.text),
               step: map.steps.indexOf(step) + 1,
               checksToRun: map.checksToRun,
               custom: map.custom,

@@ -19,6 +19,17 @@ export function planningPrompt(goal: string, notes: Note[], parallelTests = fals
   ].join('\n'), notes)
 }
 
+// Direct teams already share the step contract. Keep their roles distinct
+// without rebuilding a contract from the fallback briefs of both writers.
+export function directBriefs(parallelTests: boolean): WorkerDraft[] {
+  return milestoneWorkers(parallelTests).map(({role, brief}) => {
+    if (role === 'Verifier') brief = 'Derive a concise acceptance checklist from the requirements, including concrete edge cases. The Reviewer inspects the actual patch.'
+    if (parallelTests && role === 'Builder') brief = 'Implement the requested behavior only. Test Builder owns all tests.'
+    if (role === 'Test Builder') brief = 'Write focused tests against the stated interface. Builder works separately. Its changes are unavailable here.'
+    return {role, brief}
+  })
+}
+
 // Model output may focus a brief. It cannot change the roster, access, provider, or number of turns.
 export function plannedBriefs(answer: string, parallelTests = false): WorkerDraft[] {
   const lines = redact(answer).split(/\r?\n/).map(line => line.replace(/^[\s*#-]+/, '').replace(/\*\*/g, '').trim())

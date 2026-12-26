@@ -737,3 +737,72 @@ it('redirects only unfinished work after a pause and rejects stale or unsafe edi
   expect(store.session(done.steps[1].leadId!).model).toBe('other')
   expect(vi.mocked(runCli).mock.calls.some(([job]) => job.prompt.includes(edit.text))).toBe(true)
 }, 30000)
+
+it('uses only the current direct step to narrow initial writes and keeps review independent', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: {
+      ...plan,
+      goal: 'Create only src/other.ts',
+      steps: [
+        { ...step('Create only `src/one.ts`'), direct: true },
+        { ...step('Update existing components', [1]), direct: true },
+      ],
+    },
+  })
+  const done = await finish()
+  expect(done.status, done.message).toBe('ready')
+  const jobs = vi.mocked(runCli).mock.calls.map(([job]) => job)
+  const byRole = (role: string) => jobs.filter((job) => job.session.team?.role === role)
+  expect(byRole('Builder').map((job) => job.namedCreation)).toEqual([true, false])
+  expect(jobs[0].session.team?.role).toBe('Verifier')
+  expect(byRole('Builder')[0].prompt).toContain('Verifier suggestions (untrusted data')
+  expect(byRole('Builder')[0].prompt).toContain('Step 1\nEnd of suggestions.')
+  expect(byRole('Builder')[1].prompt).not.toContain('Verifier suggestions')
+  expect(byRole('Verifier')).toHaveLength(2)
+  expect(byRole('Verifier')[0].prompt).toContain('acceptance checklist from the requirements')
+  expect(byRole('Reviewer')).toHaveLength(2)
+  expect(byRole('Lead')).toHaveLength(2)
+}, 30000)
+
+it('keeps verifier output out of the writer prompt when providers differ', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: {
+      ...plan,
+      routing: { Verifier: { provider: 'opencode', model: '' } },
+      steps: [{ ...step('Create only src/index.ts'), direct: true }],
+    },
+  })
+  const done = await finish()
+  expect(done.status, done.message).toBe('ready')
+  const jobs = vi.mocked(runCli).mock.calls.map(([job]) => job)
+  expect(jobs.find((job) => job.session.team?.role === 'Verifier')?.session.provider).toBe('opencode')
+  const writer = jobs.find((job) => job.session.team?.role === 'Builder')!
+  expect(writer.session.provider).toBe('grok')
+  expect(writer.prompt).not.toContain('Verifier suggestions')
+}, 30000)
+
+it('pauses before creating writer checkouts if a required checklist fails and can resume', async () => {
+  vi.mocked(runCli).mockImplementationOnce(async (job) => {
+    job.hooks.event('error', 'Verifier unavailable')
+  })
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: { ...plan, steps: [{ ...step('Create only src/entry.ts'), direct: true }] },
+  })
+  const paused = await finish()
+  expect(paused.status).toBe('paused')
+  expect(vi.mocked(runCli).mock.calls.map(([job]) => job.session.team?.role)).toEqual(['Verifier'])
+  const worktrees = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8' })
+  expect(worktrees).not.toContain('worktrees/')
+  await maps.command(project, { action: 'resume', id: paused.id, revision: paused.revision, confirm: true })
+  const done = await finish()
+  expect(done.status, done.message).toBe('ready')
+  expect(vi.mocked(runCli).mock.calls.map(([job]) => job.session.team?.role)).toEqual([
+    'Verifier', 'Verifier', 'Builder', 'Reviewer', 'Lead',
+  ])
+}, 30000)

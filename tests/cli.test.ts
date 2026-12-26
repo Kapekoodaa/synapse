@@ -581,4 +581,30 @@ it('limits direct Grok reviewers to targeted reads of dependencies', async()=>{
   await runCli(job({hooks:hooks().h,direct:true,session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:3,role:'Reviewer',brief:''}})}))
   const args=spawnState.calls[0].args
   expect(args[args.indexOf('--tools')+1]).toBe('Read')
+  expect(args[args.indexOf('--rules')+1]).toContain('UNVERIFIED')
+  expect(args).not.toContain('--verbatim')
+})
+
+describe('direct Grok writing', () => {
+  it.each([
+    ['named creation', true, true, '', false, 'Read,Edit,Write'],
+    ['unspecified scope', true, false, '', false, 'Read,Glob,Grep,Edit,Write'],
+    ['planned assignment', false, true, '', false, 'Read,Glob,Grep,Edit,Write'],
+    ['resumed edit', true, true, 'existing', false, 'Read,Glob,Grep,Edit,Write'],
+    ['restarted worker', true, true, '', true, 'Read,Glob,Grep,Edit,Write'],
+  ] as const)('sets the correct tools for %s', async (_, direct, namedCreation, externalId, restarted, tools) => {
+    spawnState.scripts.push({stdout:'{"type":"system","session_id":"x"}\n',code:0})
+    const worker = session({externalId, team: {
+      workflow:'milestone',leadId:'s1',index:4,role:'Test Builder',brief:'',
+      restartUsage: restarted ? [50] : undefined,
+    }})
+    await runCli(job({hooks:hooks().h, direct, namedCreation, session:worker, prompt:'Private step text'}))
+    const args=spawnState.calls[0].args
+    expect(args[args.indexOf('--tools')+1]).toBe(tools)
+    expect(args.join(' ')).not.toContain('Private step text')
+    expect(args.includes('--rules')).toBe(direct)
+    expect(args.includes('--verbatim')).toBe(tools==='Read,Edit,Write')
+    expect(spawnState.children[0].prompt).toContain(tools.split(',').join(', '))
+    expect(spawnState.children[0].prompt?.includes('cannot be inspected')).toBe(tools==='Read,Edit,Write')
+  })
 })

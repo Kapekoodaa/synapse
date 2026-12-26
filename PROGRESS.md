@@ -11,9 +11,28 @@ and role. Live Grok teams contributed the aggregation helper and acceptance chec
 Two matched Grok tasks on isolated copies of b9a5978 used 313,914 and 201,133 reported
 tokens on Alpha 15. The final targeted runs used 269,661 and 122,432. Both passed checks
 and review. Earlier direct-assignment trials used 315,379 and 293,618, including one repair.
-These small samples are variable. The 40–60% reduction goal remains open. Improve repeated
-test-writer lookups before increasing parallelism. Benchmark with real local node_modules
-directories because isolated checks reject linked dependencies.
+The follow-up pass tested the same two steps on isolated copies of b9a5978, with
+Grok 4.7 xhigh, the same writer counts, TypeScript checks, changed Vitest tests and
+independent review. Initial experiments totaled 336,045 and 389,955 tokens. A revised
+review prompt reached 244,398 but a repeat needed two repairs and used 458,051.
+
+For direct Grok tasks explicitly creating named files, Verifier now goes first.
+Writers receive its bounded, redacted suggestions as untrusted evidence before
+starting in parallel. Other providers keep parallel verification. Narrow tool
+selection applies to initial named writes only. Retries retain discovery tools.
+
+| Final experiment | Role usage | Acceptance hints | Total | Repairs |
+| --- | ---: | ---: | ---: | ---: |
+| First | 161,237 | 101,296 | 262,533 | 0 |
+| Repeat | 160,692 | 98,941 | 259,633 | 0 |
+
+Both pairs passed independent review and configured checks. All four outputs passed
+separate behavior checks, including one fallback that returned two valid criteria
+within the requested one-to-three range. Mean 261,083 reported tokens, 49.3% below
+Alpha 15 and 33.4% below Alpha 16. Runs took 141–188 seconds versus 108–111 seconds
+on Alpha 16. Small sample, variable load, no cost or general speed claim. Compare
+future runs including repairs and failed attempts. Use real node_modules directories
+because isolated checks reject linked dependencies.
 
 ## Alpha 15 · Project memory in Mission Control
 

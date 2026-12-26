@@ -410,7 +410,7 @@ export class Runs {
         },
         permission: description => this.permission(session, description, abort.signal),
       }
-      const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens, direct:roadmap?.direct }
+      const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens, direct:roadmap?.direct, namedCreation:roadmap?.namedCreation }
       try {
         if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
         else disconnected = (await runCli(job)) === 'disconnected'

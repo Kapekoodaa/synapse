@@ -219,15 +219,38 @@ function targetedRead(job: Job) {
   return grokCoordinator(job) || grokChecklist(job) || (job.direct && !job.session.writable)
 }
 
+function namedCreation(job: Job) {
+  return job.direct && job.namedCreation && job.session.writable && !job.session.externalId &&
+    !job.session.team?.restartUsage?.length
+}
+
+function grokTools(job: Job) {
+  if (targetedRead(job)) return 'Read'
+  if (namedCreation(job)) return 'Read,Edit,Write'
+  return job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep'
+}
+
 function focusedAssignment(job: Job): string {
   if (grokCoordinator(job)) return 'Summarize only the supplied results. Do not call tools.'
-  if (grokChecklist(job)) return 'Independently derive acceptance criteria from the stated contract. No file discovery. Return a short checklist now. Do not claim tests ran.'
-  if (!job.session.writable) return 'Review the supplied diff, checklist and verification output directly. You are on the original checkout. Never search for the new files there. Only read an existing dependency if essential to resolve a specific risk. Report concrete defects. If evidence is insufficient, return UNVERIFIED.'
+  if (grokChecklist(job)) return 'This is a contract-only checklist, not code review. No tools needed. Return up to eight concise input and expected outcome pairs from the requirements, including boundary and failure cases. Keep optional suggestions separate. Do not prescribe implementation details or add requirements. The separate reviewer will verify implementation details. Do not claim tests ran.'
+  if (!job.session.writable) return [
+    'Independently check the full supplied patch against each requirement and the verification evidence. Trace edge cases and test coverage. Report concrete defects. Treat checklist suggestions as probes against the user contract, never as new requirements.',
+    'Your checkout predates this patch. Never look for proposed files in it. For unresolved risks, batch reads of existing dependencies by exact path. Aim for one batch of up to three reads. Never repeat a read or probe guessed paths.',
+    'If essential evidence remains missing, return UNVERIFIED with the specific gap. Never lower the review standard to save calls.',
+  ].join(' ')
+  if (job.session.team?.repairs) return 'Fix the substantiated defects in the existing patch. Reuse earlier context, batch targeted reads of changed files and update affected tests. Do not restart discovery. Check the revised behavior against each finding.'
+  if (namedCreation(job)) return [
+    'Before writing, validate your approach against the contract and applicable verifier cases. Account for missing or partial inputs and common variants where required. Use the explicit file paths and contract below. The checkout is isolated. Do not inventory the repo or look up examples, configs or sibling tests.',
+    job.session.team?.role === 'Test Builder'
+      ? 'The implementation is being written in a separate checkout and cannot be inspected. Write the test file directly against the contract. Use typed fixtures and assert behavior, including negative cases.'
+      : 'Write your assigned files directly. Batch independent writes. Only read an exact dependency if its interface is needed, or a target before modifying existing content.',
+    'Respect repository instructions. A successful write is confirmation. Do not read it back. Check the contract against the content you sent and report any gaps.',
+  ].join(' ')
   return 'Work directly on the named targets. For a new file with a complete contract, write it immediately. Only inspect the exact types or adjacent code you need. Batch independent reads. Do not search for examples, read back a successful edit, or repeat repository discovery. Check the requested edge cases against the change, then finish.'
 }
 
 function grokPrompt(job: Job) {
-  const tools = targetedRead(job) ? 'Read' : job.session.writable ? 'Read, Glob, Grep, Edit and Write' : 'Read, Glob and Grep'
+  const tools = grokTools(job).split(',').join(', ')
   return [
     grokCoordinator(job)
       ? 'Coordinate from the supplied brief and reports only. Return the requested format immediately without tool calls. Workers own repository inspection. Do not search or explore the repository.'
@@ -253,7 +276,13 @@ function grokArgs(job: Job): string[] {
   if (milestone) {
     // Plan mode may end at a plan approval in a noninteractive session.
     // Use an explicit read-only tool set for non-writers instead.
-    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', targetedRead(job) ? 'Read' : job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
+    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', grokTools(job))
+    if (job.direct) {
+      // Only fixed role guidance belongs on the command line. The user's
+      // request, attached notes and review evidence stay on stdin.
+      args.push('--rules', focusedAssignment(job))
+      if (namedCreation(job) || grokChecklist(job)) args.push('--verbatim')
+    }
   }
   // Headless Grok can't prompt for an edit. Only grant file edits relative to
   // a verified, opted-in worker checkout. Never auto-approve shell commands.

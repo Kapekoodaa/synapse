@@ -54,7 +54,7 @@ export interface PhaseClock {
   elapsed?: number
 }
 export interface TeamMember {
-  roadmap?: {direct?:boolean; id:string; step:number; checksToRun?:import('./verification').Verification[];custom?:string; snapshot?:{id:string;head:string}}
+  roadmap?: {direct?:boolean; namedCreation?:boolean; id:string; step:number; checksToRun?:import('./verification').Verification[];custom?:string; snapshot?:{id:string;head:string}}
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */
   index: number
@@ -187,6 +187,7 @@ export interface Hooks {
 }
 export interface Job {
   direct?: boolean
+  namedCreation?: boolean
   remainingTokens?: number
   session:Session
   project:Project
