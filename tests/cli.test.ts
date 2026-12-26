@@ -561,3 +561,17 @@ it.each(['planning','synthesizing'] as const)('keeps the Grok lead focused on th
   expect(args[args.indexOf('--tools')+1]).toBe('Read')
   expect(spawnState.children[0].prompt).toContain('without tool calls')
 })
+
+it.each(['read','grep','glob'])('recognizes nested Grok %s lookups and ignores completion payloads',async name=>{
+  spawnState.scripts.push({stdout:[{type:'system',session_id:'x'},
+    ...Array.from({length:5},(_,i)=>['started','completed'].map(subtype=>({type:'tool_call',subtype,call_id:String(i),tool_call:{[name+'ToolCall']:{args:{path:'private.ts'},...(subtype==='completed'?{result:'private output'}:{})},startedAtMs:i}}))).flat(),
+    {type:'result',session_id:'x',result:'APPROVED'}].map(value=>JSON.stringify(value)).join('\n')+'\n',code:0})
+  const {h,events,messages}=hooks()
+  const stalled=vi.fn()
+  await runCli(job({hooks:{...h,stalled},session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:2,role:'Verifier',brief:''}})}))
+  expect(stalled).toHaveBeenCalledOnce()
+  expect(messages).toEqual([])
+  expect(JSON.stringify(events)).not.toContain('private')
+  const args=spawnState.calls[0].args
+  expect(args[args.indexOf('--tools')+1]).toBe('Read')
+})

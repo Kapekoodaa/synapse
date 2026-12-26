@@ -129,7 +129,11 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
       state.tools = (state.tools ?? 0) + 1
       // Compare only consecutive read requests. Do not retain arguments or provider call IDs.
       const call = rec(obj.tool_call) ? obj.tool_call : undefined
-      const args = obj.arguments ?? obj.input ?? call?.args ?? (rec(call?.function) ? call.function.arguments : undefined)
+      // Grok's stream-json nests the request in readToolCall.args (likewise
+      // grep/glob). Some earlier versions expose flat or function-style calls.
+      const nested = call?.[label + 'ToolCall']
+      const args = (rec(nested) ? nested.args : undefined) ?? obj.arguments ?? obj.input ??
+        call?.args ?? (rec(call?.function) ? call.function.arguments : undefined)
       const lookup = ['grep','glob','read'].includes(label) && args != null
         ? createHash('sha256').update(JSON.stringify([label,args])).digest('hex') : undefined
       state.repeats = lookup && lookup === state.lastLookup ? (state.repeats ?? 0) + 1 : 1
@@ -206,14 +210,25 @@ function grokTurns(job: Job) {
   return job.remainingTokens === undefined ? max : Math.max(1, Math.min(max, Math.floor(job.remainingTokens / 16000)))
 }
 
+function grokChecklist(job: Job) {
+  const team=job.session.team
+  return team?.workflow==='milestone' && team.role==='Verifier' && !job.session.writable
+}
+
 function grokPrompt(job: Job) {
-  const tools = job.session.writable ? 'Read, Glob, Grep, Edit and Write' : 'Read, Glob and Grep'
+  const tools = grokChecklist(job) ? 'Read' : job.session.writable ? 'Read, Glob, Grep, Edit and Write' : 'Read, Glob and Grep'
   return [
     grokCoordinator(job)
       ? 'Coordinate from the supplied brief and reports only. Return the requested format immediately without tool calls. Workers own repository inspection. Do not search or explore the repository.'
       : 'Execution constraints for this assignment: only ' + tools + ' are available.',
     'No shell, command runner, package installation, browser or delegation is available. Never attempt them or search for alternatives.',
     'Synapse runs configured checks separately. If asked to run tests, write requested test files only when authorized, then report what remains unverified. Never claim a test passed without supplied results.',
+    grokChecklist(job)
+      ? 'Return an independent acceptance checklist based on the task. You do not have the patch yet. Do not explore the repository. If essential, read at most two explicitly named files. Distinguish proposed tests from executed checks.'
+      : job.session.writable
+        ? 'Start with files explicitly named in the assignment. Use targeted lookups, no broad scans. Make the first edit within eight lookups. Do not reread unchanged files. Leave verification to Synapse.'
+        : 'Use the supplied evidence first. Limit additional inspection to directly relevant files. Avoid broad repository searches.',
+    'Every tool call counts, including parallel lookups. Stop well before ' + (2*grokTurns(job)) + ' calls.',
     'Finish with the requested output format within ' + grokTurns(job) + ' turns.',
     job.prompt,
   ].join('\n')
@@ -227,7 +242,7 @@ function grokArgs(job: Job): string[] {
   if (milestone) {
     // Plan mode may end at a plan approval in a noninteractive session.
     // Use an explicit read-only tool set for non-writers instead.
-    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', grokCoordinator(job) ? 'Read' : job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
+    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', grokCoordinator(job) || grokChecklist(job) ? 'Read' : job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
   }
   // Headless Grok can't prompt for an edit. Only grant file edits relative to
   // a verified, opted-in worker checkout. Never auto-approve shell commands.
