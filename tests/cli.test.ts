@@ -575,3 +575,10 @@ it.each(['read','grep','glob'])('recognizes nested Grok %s lookups and ignores c
   const args=spawnState.calls[0].args
   expect(args[args.indexOf('--tools')+1]).toBe('Read')
 })
+
+it('limits direct Grok reviewers to targeted reads of dependencies', async()=>{
+  spawnState.scripts.push({stdout:'{"type":"system","session_id":"x"}\n',code:0})
+  await runCli(job({hooks:hooks().h,direct:true,session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:3,role:'Reviewer',brief:''}})}))
+  const args=spawnState.calls[0].args
+  expect(args[args.indexOf('--tools')+1]).toBe('Read')
+})

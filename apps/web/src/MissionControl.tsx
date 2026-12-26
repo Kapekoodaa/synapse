@@ -1,3 +1,5 @@
+import { RedirectStep, UsageBreakdown, type Redirect } from './MissionInsights'
+import { projectIndex, projectSummary, tuneStep } from './planAssist'
 import { RoadmapHandoff } from './RoadmapHandoff'
 import { memoryIndex } from './projectMemory'
 import { MissionSection } from './MissionSection'
@@ -62,6 +64,7 @@ export default function MissionControl({
   const memories = useMemo(() => memoryIndex(notes, sessions, project), [notes, sessions, project])
   const route = 'roadmap/' + encodeURIComponent(project)
   const [map, setMap] = useState<Roadmap | null>()
+  const [overview, setOverview] = useState('')
   const [fresh, setFresh] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -185,7 +188,10 @@ export default function MissionControl({
       | 'review'
       | 'apply'
       | 'propose'
-      | 'import',
+      | 'import'
+      | 'tune'
+      | 'redirect',
+    redirect?: Redirect,
   ) {
     if (busy) return
     generation.current++
@@ -193,7 +199,19 @@ export default function MissionControl({
     setError('')
     setConfirm(undefined)
     try {
-      if (action === 'import') {
+      if (action === 'tune') {
+        const { files, truncated } = await api<{ files: string[]; truncated: boolean }>('code/' + project)
+        const index = projectIndex(files)
+        setOverview(
+          [
+            files.length.toLocaleString() +
+              (truncated ? '+' : '') +
+              (files.length === 1 && !truncated ? ' tracked path' : ' tracked paths'),
+            ...projectSummary(files),
+          ].join(' · '),
+        )
+        patch({ steps: plan.steps.map((s) => tuneStep(s, plan.goal, index)) })
+      } else if (action === 'import') {
         const data = await api<{ goal: string; steps: { text: string; done: boolean }[] }>('plan/' + project)
         const steps = data.steps
           .filter((s) => !s.done)
@@ -215,6 +233,7 @@ export default function MissionControl({
         const next = await api<Roadmap>(route, {
           action,
           confirm: true,
+          ...(action === 'redirect' ? redirect : {}),
           ...(action === 'start' ? { plan } : { id: map?.id, revision: map?.revision }),
           ...(action === 'apply' ? { applyRevision: review?.applyRevision } : {}),
         })
@@ -284,12 +303,29 @@ export default function MissionControl({
               <Sparkles size={14} />
               {planner ? 'Planning…' : 'Draft with agent'}
             </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={
+                !plan.goal.trim() || (plan.steps.length > 1 && plan.steps.some((s) => !s.text.trim()))
+              }
+              onClick={() => act('tune')}
+            >
+              Tune locally
+            </button>
             <button className="btn ghost sm" onClick={() => act('import')}>
               Use project plan
             </button>
           </div>
           <p className="muted">
-            Drafting uses one read-only agent and replaces the steps below. Review them before starting.
+            Draft replaces the steps. Tune locally uses tracked paths to suggest roles, file hints and checks
+            without calling a model.
+            {overview && (
+              <span className="roadmap-guidance" role="status">
+                {' '}
+                {overview}
+              </span>
+            )}
           </p>
           <RoadmapEditor
             memories={memories}
@@ -530,6 +566,24 @@ export default function MissionControl({
           <div role="status" className="mission-message">
             {map.message}
           </div>
+          {map.status === 'paused' && (
+            <RedirectStep
+              key={map.id + ':' + map.revision}
+              map={map}
+              choices={choices}
+              disabled={busy || !!confirm}
+              save={(draft) => void act('redirect', draft)}
+            />
+          )}
+          {map.steps.map(
+            (s, i) =>
+              s.redirected && (
+                <div className="muted" key={i}>
+                  Step {i + 1} · {routingLabel(s.redirected)} · {s.text}
+                </div>
+              ),
+          )}
+          <UsageBreakdown key={'usage-' + map.id} map={map} sessions={related} />
           {map.steps.some((s) => s.memories?.length) && (
             <MissionSection label="Attached project memories">
               {map.steps.map((s, i) =>
@@ -668,6 +722,15 @@ export default function MissionControl({
                         : 'Applying to this project needs your confirmation.')}
           </p>
           {confirmingPlan?.steps.map((s, i) =>
+            s.guided || ('redirected' in s && s.redirected) ? (
+              <p key={'scope' + i}>
+                Step {i + 1} · {s.tests ? '5 roles' : '4 roles'} ·{' '}
+                {s.direct ? 'Local assignments' : 'Agent planning'}
+                {s.focus?.length ? ' · Path hints: ' + s.focus.join(', ') : ''}
+              </p>
+            ) : null,
+          )}
+          {confirmingPlan?.steps.map((s, i) =>
             s.memories?.length ? (
               <p key={i}>
                 Step {i + 1} shares {s.memories.map((m) => m.path).join(', ')} with its team.
@@ -697,7 +760,9 @@ export default function MissionControl({
         <div className="mission-actions mission-footer">
           {editing ? (
             <>
-              <span className="muted">{plan.steps.length} steps · starts at the latest commit</span>
+              <span className="muted">
+                {plan.steps.length} {plan.steps.length === 1 ? 'step' : 'steps'} · starts at the latest commit
+              </span>
               <span className="spacer" />
               <button
                 className="btn primary"

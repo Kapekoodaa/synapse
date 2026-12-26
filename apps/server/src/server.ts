@@ -349,6 +349,8 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    return maps.review(map)
  })
  post('roadmap/:id',roadmapCommand,(input,project)=>{
+   if(input.action==='redirect'&&!installed[input.provider])throw new Error('Connect the requested provider first.')
+   if(input.action==='resume'&&maps.get(project)?.steps.some(step=>step.redirected&&step.state!=='integrated'&&!installed[step.redirected.provider]))throw new Error('Connect the redirected provider first.')
    const settings=input.action==='start'?input.plan:maps.get(project)
    const provider=settings?.provider
    if((input.action==='start'||input.action==='resume')&&(!provider||!installed[provider]||Object.values(settings?.routing??{}).some(r=>!installed[r.provider])))throw new Error('Connect the requested provider first.')

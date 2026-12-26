@@ -86,13 +86,32 @@ export class Runs {
     return this.beginTeam(plan)
   }
 
-  resumeMilestone(id: string): Session {
+  resumeMilestone(id: string, restartFailed = false): Session {
     const lead = this.store.session(id)
     const checkpoint = lead.team?.checkpoint
     if (!checkpoint || active(lead) || this.live.has(id)) throw new Error('No paused milestone to resume.')
     const goal = this.store.events(id).find(e => e.type === 'user')?.text ?? ''
     const notes = this.prepare(lead.projectId, goal, lead.context, checkpoint.references)
     const plan = restoreMilestone(lead, this.store.project(lead.projectId), goal, notes, this.store.sessions())
+    if (restartFailed) {
+      if (!lead.team?.roadmap || checkpoint.step !== 'workers' || checkpoint.recovery)
+        throw new Error('Worker retry requires an intact build checkpoint.')
+      for (const {session} of plan.workers) {
+        if (session.status !== 'error') continue
+        const team = session.team!
+        // Keep the isolated checkout and audit trail, but never resume a looping thread.
+        const previous = (team.restartUsage ?? []).reduce<number>((sum,n)=>sum+(n??0),0)
+        const spent = (team.priorTokens ?? 0) + (session.usage?.inputTokens ?? 0) + (session.usage?.outputTokens ?? 0)
+        const amount = Math.max(0,spent-previous)
+        team.restartUsage = [...(team.restartUsage ?? []),session.usage || amount ? amount : null]
+        if (session.usage?.scope === 'thread') {
+          team.priorTokens = (team.priorTokens ?? 0) + session.usage.inputTokens + session.usage.outputTokens
+          delete session.usage
+        }
+        session.externalId = ''
+        this.log(session.id, 'info', 'Tool limit reached. Retrying this role with a fresh provider session.')
+      }
+    }
     lead.status = 'running'
     delete checkpoint.recovery
     lead.team!.phase = checkpoint.step
@@ -391,7 +410,7 @@ export class Runs {
         },
         permission: description => this.permission(session, description, abort.signal),
       }
-      const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens }
+      const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens, direct:roadmap?.direct }
       try {
         if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
         else disconnected = (await runCli(job)) === 'disconnected'

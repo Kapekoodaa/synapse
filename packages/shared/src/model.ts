@@ -54,7 +54,7 @@ export interface PhaseClock {
   elapsed?: number
 }
 export interface TeamMember {
-  roadmap?: {id:string; step:number; checksToRun?:import('./verification').Verification[];custom?:string; snapshot?:{id:string;head:string}}
+  roadmap?: {direct?:boolean; id:string; step:number; checksToRun?:import('./verification').Verification[];custom?:string; snapshot?:{id:string;head:string}}
   leadId: string
   /** Zero for the lead, followed by the workers in assignment order. */
   index: number
@@ -87,6 +87,7 @@ export interface TeamMember {
   repairs?: number
   retries?: number
   priorTokens?: number
+  restartUsage?: (number | null)[]
   verdict?: ReviewVerdict
   reviewRevision?: string
   phaseTimes?: Partial<Record<TeamPhase, PhaseClock>>
@@ -185,6 +186,7 @@ export interface Hooks {
   permission:(description:string)=>Promise<boolean>
 }
 export interface Job {
+  direct?: boolean
   remainingTokens?: number
   session:Session
   project:Project

@@ -164,10 +164,10 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
     save(lead)
     if (checkpoint.step === 'preparing' || checkpoint.step === 'planning') {
       stage('planning', 'Planning ' + workers.length + ' assignments from commit ' + commit.slice(0, 9) + '.')
-      await runner.plan(planningPrompt(prompt, notes, !!tests))
+      if (!team.roadmap?.direct) await runner.plan(planningPrompt(prompt, notes, !!tests))
       signal.throwIfAborted()
       if (!active(store.session(lead.id))) return null
-      team.pendingAssignments = plannedBriefs(answer(lead), !!tests)
+      team.pendingAssignments = plannedBriefs(team.roadmap?.direct ? '' : answer(lead), !!tests)
       for (const [i, worker] of workers.entries()) worker.session.team!.brief = team.pendingAssignments[i].brief
       stage('workers', tests ? 'Builder and Test Builder have separate checkouts. Verifier checks the original project.' : 'Builder and Verifier have separate assignments. Only Builder can edit its worktree.')
     }
@@ -187,7 +187,8 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
         const boundary = !tests || !session.writable ? '' : worker === tests
           ? ' Write only test files. Do not edit implementation files.'
           : ' During parallel writing, edit only implementation files. Test Builder owns tests until the patches are combined.'
-        return run(worker, scope + boundary + '\n\n' + workerPrompt(prompt, notes, {role, brief, writable: session.writable}), prompt)
+        const retry = session.team!.restartUsage?.length ? ' A previous turn reached its tool limit. Inspect the existing work first, avoid repeated searches and finish the remaining assignment.' : ''
+        return run(worker, scope + boundary + retry + '\n\n' + workerPrompt(prompt, notes, {role, brief, writable: session.writable}), prompt)
       })
       // Do not discard the sibling's progress if one worker needs attention.
       const results = await Promise.allSettled(tasks)

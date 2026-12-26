@@ -652,3 +652,88 @@ it.each(['changed', 'deleted'])(
   },
   30000,
 )
+
+it('restarts just a looping worker on a fresh thread and retains successful siblings and usage', async () => {
+  const checks = vi
+    .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+    .mockResolvedValue({ status: 'passed', summary: 'Verified' })
+  const normal = vi.mocked(runCli).getMockImplementation()!
+  let runs = 0
+  const calls: string[] = []
+  vi.mocked(runCli).mockImplementation(async (job) => {
+    const role = job.session.team!.role
+    calls.push(role)
+    if (role === 'Verifier') {
+      if (!runs++) {
+        job.hooks.identify('looping-thread')
+        job.hooks.usage?.({ inputTokens: 17, outputTokens: 3, scope: 'thread' })
+        job.hooks.stalled?.()
+        job.hooks.event('error', 'Tool limit')
+        return
+      }
+      expect(job.session.externalId).toBe('')
+      expect(job.session.team?.restartUsage).toEqual([20])
+      expect(job.session.team?.priorTokens).toBe(20)
+    }
+    return normal(job)
+  })
+  try {
+    await maps.command(project, {
+      action: 'start',
+      confirm: true,
+      plan: {
+        ...plan,
+        mode: 'autopilot',
+        runChecks: true,
+        checksToRun: ['typescript'],
+        tokenBudget: 5000,
+        steps: [{ ...step('One'), direct: true }],
+      },
+    })
+    const done = await finish()
+    expect(done.status, done.message).toBe('ready')
+    expect(done.steps[0].previous).toBeUndefined()
+    expect(calls.sort()).toEqual(['Builder', 'Lead', 'Reviewer', 'Verifier', 'Verifier'])
+    expect(done.tokens).toBe(36)
+    expect(done.steps[0].replacementsUsed).toBe(1)
+  } finally {
+    checks.mockRestore()
+  }
+}, 30000)
+
+it('redirects only unfinished work after a pause and rejects stale or unsafe edits', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: {
+      ...plan,
+      steps: [
+        { ...step('One'), checkpoint: true },
+        { ...step('Two', [1]), guided: true, focus: ['readme.txt'], direct: true },
+      ],
+    },
+  })
+  const gate = await finish()
+  const edit = {
+    action: 'redirect' as const,
+    id: gate.id,
+    revision: gate.revision,
+    confirm: true as const,
+    step: 2,
+    provider: 'grok' as const,
+    model: 'other',
+    text: 'Write the second flag',
+  }
+  await expect(maps.command(project, { ...edit, step: 1 })).rejects.toThrow(/unfinished/)
+  const changed = await maps.command(project, edit)
+  expect(changed?.status).toBe('paused')
+  expect(changed?.steps[1].focus).toBeUndefined()
+  expect(changed?.autoApply).toBe(false)
+  await expect(maps.command(project, edit)).rejects.toThrow(/changed/)
+  await command('resume', changed!)
+  const done = await finish()
+  expect(done.status, done.message).toBe('ready')
+  expect(done.steps[0].leadId).toBe(gate.steps[0].leadId)
+  expect(store.session(done.steps[1].leadId!).model).toBe('other')
+  expect(vi.mocked(runCli).mock.calls.some(([job]) => job.prompt.includes(edit.text))).toBe(true)
+}, 30000)

@@ -1,6 +1,14 @@
-# Synapse 0.1.0-alpha.15
+# Synapse 0.1.0-alpha.16
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
+
+## Alpha 16 · Plan and steer a team
+
+1. Open **Mission Control**. Enter a goal, or add steps first. **Tune locally** uses the current Git index to suggest up to four file paths per step, verification criteria and a team configuration. Blank single steps use the goal. Tuning makes no model calls and reads no file contents. Review the paths and remove irrelevant hints before sharing. Retune after changing the goal.
+2. Simple work can use local assignments. This skips the lead's planning turn while keeping independent verification, review and a final summary. Grok reviewers in this mode receive the proposed patch and can read specific dependencies. Broader tasks favor agent planning and a separate test writer. Change the checkboxes before starting. Suggested criteria guide the agents. Select executable checks separately.
+3. **Usage by role** groups reported tokens by step, attempt and role. Missing reports are flagged. Earlier turns and cached input count toward the total. These figures are not billing estimates.
+4. To change direction, pause a running roadmap and open **Redirect a step**. Edit an unfinished step, choose a provider and model for all of its roles, review and confirm. Resume explicitly. Earlier teammates and their edits remain in their worktrees. This step starts fresh, without old path hints or role overrides, and keeps its memory attachments. Automatic Apply turns off.
+5. On a worker tool loop, Autopilot can reopen just the stalled roles in new provider threads when a sibling finished. It preserves their private checkouts, counts previous usage and consumes the step's recovery allowance. Approval, checks and review are still required. Other provider errors pause for inspection.
 
 ## Project memory for a roadmap
 
@@ -105,12 +113,12 @@ Download the archive for your platform and the matching checksum from the [GitHu
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.15-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.16-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.15-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.16-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -121,8 +129,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Download the archive and checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.15-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.15-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.16-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.16-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

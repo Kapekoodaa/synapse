@@ -7,6 +7,9 @@ export const maxMemoryCharacters = 8000
 export interface RoadmapStep {
   /** Pinned to the exact memory revisions approved for this step. */
   memories?: MemoryRef[]
+  focus?: string[]
+  guided?: boolean
+  direct?: boolean
   text: string
   /** One-based numbers of earlier steps. */
   after: number[]
@@ -48,6 +51,8 @@ export interface Roadmap extends Omit<RoadmapPlan, 'steps'> {
     replacementsUsed?: number
     retryAlone?: boolean
     replaceStalled?: boolean
+    retryWorkers?: boolean
+    redirected?: {provider: Provider; model: string}
   })[]
   /** Only the server creates and advances these detached snapshots. */
   snapshot?: { id: string; head: string; location: string }

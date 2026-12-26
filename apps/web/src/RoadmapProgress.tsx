@@ -68,8 +68,9 @@ function belongs(session: Session, ids: Set<string>) {
 }
 
 function stepTeam(step: Roadmap['steps'][number], sessions: readonly Session[], projectId: string) {
-  const ids = stepLeadIds(step)
-  if (!ids.size) return []
+  // Prior attempts remain accessible in the agent grid and usage panel.
+  if (!step.leadId) return []
+  const ids = new Set([step.leadId])
   return sessions
     .filter((session) => session.projectId === projectId && belongs(session, ids))
     .sort((a, b) => (a.team?.index ?? 99) - (b.team?.index ?? 99) || a.id.localeCompare(b.id))

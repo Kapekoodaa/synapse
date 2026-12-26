@@ -215,15 +215,26 @@ function grokChecklist(job: Job) {
   return team?.workflow==='milestone' && team.role==='Verifier' && !job.session.writable
 }
 
+function targetedRead(job: Job) {
+  return grokCoordinator(job) || grokChecklist(job) || (job.direct && !job.session.writable)
+}
+
+function focusedAssignment(job: Job): string {
+  if (grokCoordinator(job)) return 'Summarize only the supplied results. Do not call tools.'
+  if (grokChecklist(job)) return 'Independently derive acceptance criteria from the stated contract. No file discovery. Return a short checklist now. Do not claim tests ran.'
+  if (!job.session.writable) return 'Review the supplied diff, checklist and verification output directly. You are on the original checkout. Never search for the new files there. Only read an existing dependency if essential to resolve a specific risk. Report concrete defects. If evidence is insufficient, return UNVERIFIED.'
+  return 'Work directly on the named targets. For a new file with a complete contract, write it immediately. Only inspect the exact types or adjacent code you need. Batch independent reads. Do not search for examples, read back a successful edit, or repeat repository discovery. Check the requested edge cases against the change, then finish.'
+}
+
 function grokPrompt(job: Job) {
-  const tools = grokChecklist(job) ? 'Read' : job.session.writable ? 'Read, Glob, Grep, Edit and Write' : 'Read, Glob and Grep'
+  const tools = targetedRead(job) ? 'Read' : job.session.writable ? 'Read, Glob, Grep, Edit and Write' : 'Read, Glob and Grep'
   return [
     grokCoordinator(job)
       ? 'Coordinate from the supplied brief and reports only. Return the requested format immediately without tool calls. Workers own repository inspection. Do not search or explore the repository.'
       : 'Execution constraints for this assignment: only ' + tools + ' are available.',
     'No shell, command runner, package installation, browser or delegation is available. Never attempt them or search for alternatives.',
     'Synapse runs configured checks separately. If asked to run tests, write requested test files only when authorized, then report what remains unverified. Never claim a test passed without supplied results.',
-    grokChecklist(job)
+    job.direct ? focusedAssignment(job) : grokChecklist(job)
       ? 'Return an independent acceptance checklist based on the task. You do not have the patch yet. Do not explore the repository. If essential, read at most two explicitly named files. Distinguish proposed tests from executed checks.'
       : job.session.writable
         ? 'Start with files explicitly named in the assignment. Use targeted lookups, no broad scans. Make the first edit within eight lookups. Do not reread unchanged files. Leave verification to Synapse.'
@@ -242,7 +253,7 @@ function grokArgs(job: Job): string[] {
   if (milestone) {
     // Plan mode may end at a plan approval in a noninteractive session.
     // Use an explicit read-only tool set for non-writers instead.
-    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', grokCoordinator(job) || grokChecklist(job) ? 'Read' : job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
+    args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', targetedRead(job) ? 'Read' : job.session.writable ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep')
   }
   // Headless Grok can't prompt for an edit. Only grant file edits relative to
   // a verified, opted-in worker checkout. Never auto-approve shell commands.

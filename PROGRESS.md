@@ -1,5 +1,20 @@
 # Synapse development
 
+## Alpha 16 · Smarter orchestration
+
+Mission Control can tune a plan locally from tracked path names. Users can review file hints,
+test scope and assignments before dispatch. Compact assignments skip the planning call.
+Stalled workers can restart without discarding completed siblings. Redirects require a
+paused roadmap, its current revision and confirmation. Usage is grouped by step, attempt
+and role. Live Grok teams contributed the aggregation helper and acceptance checks.
+
+Two matched Grok tasks on isolated copies of b9a5978 used 313,914 and 201,133 reported
+tokens on Alpha 15. The final targeted runs used 269,661 and 122,432. Both passed checks
+and review. Earlier direct-assignment trials used 315,379 and 293,618, including one repair.
+These small samples are variable. The 40–60% reduction goal remains open. Improve repeated
+test-writer lookups before increasing parallelism. Benchmark with real local node_modules
+directories because isolated checks reject linked dependencies.
+
 ## Alpha 15 · Project memory in Mission Control
 
 Each step may include explicitly selected, revision-pinned Markdown memories.

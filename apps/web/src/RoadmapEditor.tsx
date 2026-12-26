@@ -1,3 +1,4 @@
+import { acceptanceHints } from '../../../packages/shared/src/acceptanceHints'
 import { StepMemories, type MemoryIndex } from './StepMemories'
 import { useId, useLayoutEffect, useRef } from 'react'
 import { Flag, FlaskConical, Plus, X } from 'lucide-react'
@@ -10,6 +11,9 @@ const MAX_TEXT = 4000
 function copyStep(step: RoadmapStep): RoadmapStep {
   return {
     ...(step.memories?.length ? { memories: step.memories } : {}),
+    ...(step.direct ? { direct: true } : {}),
+    ...(step.guided ? { guided: true } : {}),
+    ...(step.focus?.length ? { focus: [...step.focus] } : {}),
     text: step.text,
     after: [...step.after],
     tests: step.tests,
@@ -154,8 +158,44 @@ export function RoadmapEditor({
                   rows={3}
                   disabled={disabled}
                   placeholder="Describe this milestone and how to accept it"
-                  onChange={(event) => patch(index, { text: event.target.value.slice(0, MAX_TEXT) })}
+                  onChange={(event) =>
+                    patch(index, { text: event.target.value.slice(0, MAX_TEXT), focus: undefined })
+                  }
                 />
+                {step.guided && (
+                  <div className="roadmap-guidance">
+                    <strong>
+                      {step.tests ? '5 roles · parallel testing' : '4 roles · Builder writes tests'}
+                    </strong>
+                    <div>{acceptanceHints(step.text + ' ' + (goal ?? '')).join(' ')}</div>
+                    {step.focus?.map((path) => (
+                      <button
+                        type="button"
+                        key={path}
+                        className="btn sm"
+                        aria-label={'Remove hint ' + path + ' from step ' + n}
+                        onClick={() => patch(index, { focus: step.focus?.filter((f) => f !== path) })}
+                      >
+                        {path} ×
+                      </button>
+                    ))}
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={!!step.direct}
+                        onChange={(event) => patch(index, { direct: event.target.checked })}
+                      />{' '}
+                      Use local assignments and skip the lead’s planning turn
+                    </label>
+                    <button
+                      type="button"
+                      className="btn ghost sm"
+                      onClick={() => patch(index, { focus: undefined, guided: false, direct: false })}
+                    >
+                      Clear guidance
+                    </button>
+                  </div>
+                )}
                 {index > 0 && (
                   <div className="roadmap-after" role="group" aria-labelledby={afterId}>
                     <span id={afterId}>After</span>

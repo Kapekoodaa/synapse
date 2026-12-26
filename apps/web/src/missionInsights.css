@@ -1,0 +1,57 @@
+.mission-insights {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.mission-insights p,
+.roadmap-guidance {
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+.usage-breakdown {
+  display: grid;
+  grid-template-columns: minmax(75px, 1fr) minmax(32px, 3fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin-block: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-breakdown meter {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+.usage-breakdown meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.redirect-step {
+  margin: 0;
+  padding: 8px 0 0;
+  border: none;
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.redirect-step input {
+  flex: 1 1 126px;
+}
+.roadmap-guidance {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.roadmap-guidance button {
+  margin: 3px 4px 3px 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.roadmap-guidance label,
+.mission-plan span.roadmap-guidance {
+  display: block;
+  margin-block: 6px;
+}
+.mission-plan span.roadmap-guidance {
+  color: var(--text);
+  font-weight: 550;
+}
