@@ -22,7 +22,7 @@ import {
 } from '../../../packages/shared/src/model'
 import type { Roadmap, RoadmapPlan, RoadmapStep } from '../../../packages/shared/src/roadmap'
 import { tools, type Verification, type VisualEvidence } from '../../../packages/shared/src/verification'
-import { api } from './api'
+import { api, ApiError } from './api'
 import { DiffView } from './DiffView'
 import { TeamResources } from './TeamResources'
 import { RoadmapEditor } from './RoadmapEditor'
@@ -230,12 +230,20 @@ export default function MissionControl({
       } else if (action === 'review') {
         setReview(await api<Review>(route + '/review'))
       } else {
-        const next = await api<Roadmap>(route, {
+        const request = {
           action,
           confirm: true,
           ...(action === 'redirect' ? redirect : {}),
           ...(action === 'start' ? { plan } : { id: map?.id, revision: map?.revision }),
           ...(action === 'apply' ? { applyRevision: review?.applyRevision } : {}),
+        }
+        // Dispatch can advance the revision between polls. Retry only a pause
+        // of the same running roadmap, keeping all other conflict checks intact.
+        const next = await api<Roadmap>(route, request).catch(async (error) => {
+          if (action !== 'pause' || !map || !(error instanceof ApiError) || error.status !== 409) throw error
+          const latest = await api<Roadmap | null>(route)
+          if (latest?.id !== map.id || latest.status !== 'running') throw error
+          return api<Roadmap>(route, { ...request, revision: latest.revision })
         })
         setMap(next)
         setReview(undefined)

@@ -648,8 +648,18 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
   await expect(dialog.locator('.mission-confirm')).toContainText('Local assignments')
   await button('Confirm start').click()
   await waitForControlFile('ready-milestone-hold')
+  // A worker can start between the last UI poll and the user's pause click.
+  let pauses=0
+  await page.route('**/api/roadmap/*',route=>{
+    const request=route.request()
+    if(request.method()==='POST' && request.postDataJSON().action==='pause' && ++pauses===1){
+      return route.continue({postData:JSON.stringify({...request.postDataJSON(),revision:0})})
+    }
+    return route.continue()
+  })
   await button('Pause roadmap').click()
   await expect(button('Resume roadmap')).toBeVisible({timeout:20000})
+  expect(pauses).toBe(2)
   await button('Redirect a step').click()
   await dialog.getByLabel('Updated step instructions').fill('Implement the flag with the default enabled')
   await button('Review redirect').click()
