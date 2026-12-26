@@ -226,6 +226,8 @@ export class Roadmaps {
           delete step.leadId
           delete step.files
           delete step.report
+          delete step.replaceStalled
+          delete step.retryAlone
           step.state = 'pending'
         }
         old.snapshot = previous.snapshot
@@ -395,7 +397,7 @@ export class Roadmaps {
           step.state = 'approved'
           continue
         }
-        if (saved?.team?.checkpoint && !job.stalled.has(saved.id)) this.runs.resumeMilestone(saved.id)
+        if (saved?.team?.checkpoint && !step.replaceStalled) this.runs.resumeMilestone(saved.id)
         else {
           const context = map.steps
             .flatMap((s, i) =>
@@ -449,6 +451,7 @@ export class Roadmaps {
             },
           )
           if (saved) (step.previous ??= []).push(saved.id)
+          delete step.replaceStalled
           step.leadId = lead.id
         }
         dispatched = true
@@ -478,7 +481,9 @@ export class Roadmaps {
         if (map.mode === 'autopilot' && dispatched && map.tokens <= beforeWave) {
           map.autoApply = false
           throw new Error(
-            'No new token usage was reported for this wave. Check provider usage before resuming.',
+            (wave.some((s) => s.replaceStalled)
+              ? 'Grok reached the tool limit. Resume starts a fresh team. '
+              : '') + 'No new token usage was reported for this wave. Check provider usage before resuming.',
           )
         }
       }
@@ -510,15 +515,15 @@ export class Roadmaps {
             )
           })
         ) {
-          requireReport()
           for (const step of failed) {
             step.replacementsUsed = (step.replacementsUsed ?? 0) + 1
             if (this.store.session(step.leadId!).status === 'error') {
-              job.stalled.add(step.leadId!)
+              step.replaceStalled = true
               step.report =
                 'The previous team exceeded the tool limit. Minimize lookups and avoid repeated reads.'
             }
           }
+          requireReport()
           map.message = 'A team stalled or needs changes. Replanning with a fresh team after a short delay.'
           this.save(map)
           await delay(1000 * 2 ** (blocked.replacementsUsed! - 1), undefined, { signal })

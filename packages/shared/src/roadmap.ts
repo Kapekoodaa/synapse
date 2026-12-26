@@ -41,6 +41,7 @@ export interface Roadmap extends Omit<RoadmapPlan, 'steps'> {
     previous?: string[]
     replacementsUsed?: number
     retryAlone?: boolean
+    replaceStalled?: boolean
   })[]
   /** Only the server creates and advances these detached snapshots. */
   snapshot?: { id: string; head: string; location: string }

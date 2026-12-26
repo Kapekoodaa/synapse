@@ -552,3 +552,12 @@ it('stops five identical managed Grok lookups even when provider call IDs change
   expect(messages).toEqual([])
   expect(JSON.stringify(events)).not.toContain('private.ts')
 })
+
+it.each(['planning','synthesizing'] as const)('keeps the Grok lead focused on the supplied material in %s',async phase=>{
+  spawnState.scripts.push({stdout:'{"type":"system","session_id":"x"}\n',code:0})
+  await runCli(job({hooks:hooks().h,session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:0,role:'Lead',phase,brief:''}})}))
+  const args=spawnState.calls[0].args
+  expect(args[args.indexOf('--max-turns')+1]).toBe('4')
+  expect(args[args.indexOf('--tools')+1]).toBe('Read')
+  expect(spawnState.children[0].prompt).toContain('without tool calls')
+})

@@ -510,3 +510,40 @@ it('stops Autopilot on absent usage and resumes without paying twice for reviewe
     checks.mockRestore()
   }
 }, 30000)
+
+it('retains the fresh-team decision when Grok stalls before reporting any tokens', async () => {
+  const checks = vi
+    .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+    .mockResolvedValue({ status: 'passed', summary: 'Verified' })
+  vi.mocked(runCli).mockImplementationOnce(async (job) => {
+    job.hooks.stalled?.()
+    job.hooks.event('error', 'Grok tool limit reached.')
+  })
+  try {
+    await maps.command(project, {
+      action: 'start',
+      confirm: true,
+      plan: {
+        ...plan,
+        mode: 'autopilot',
+        runChecks: true,
+        checksToRun: ['typescript'],
+        tokenBudget: 5000,
+        steps: [step('One')],
+      },
+    })
+    const gate = await finish()
+    expect(gate.status).toBe('paused')
+    expect(gate.message).toMatch(/tool limit.*fresh team.*No new token/)
+    expect(gate.steps[0].replaceStalled).toBe(true)
+    await close()
+    open()
+    await command('resume', gate)
+    const result = await finish()
+    expect(result.status, result.message).toBe('ready')
+    expect(result.steps[0].previous).toEqual([gate.steps[0].leadId])
+    expect(result.steps[0].replaceStalled).toBeUndefined()
+  } finally {
+    checks.mockRestore()
+  }
+}, 30000)
