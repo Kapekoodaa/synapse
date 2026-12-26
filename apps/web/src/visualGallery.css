@@ -1,0 +1,54 @@
+.visual-controls,
+.visual-controls > div,
+.visual-frames figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.visual-controls {
+  justify-content: space-between;
+  margin: 12px 0;
+}
+.visual-controls > div {
+  padding: 3px;
+  background: var(--bg);
+  border-radius: 8px;
+  gap: 2px;
+}
+.visual-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  font-size: var(--type-caption);
+  border-radius: 6px;
+  color: var(--muted);
+}
+.visual-controls button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--control-face);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.visual-frames {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.visual-frames figure {
+  margin: 0;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.visual-frames strong {
+  color: var(--text);
+}
+.visual-frames img {
+  display: block;
+  max-width: 100%;
+  max-height: 60dvh;
+  margin: 6px auto;
+  border-radius: 5px;
+}

@@ -1,5 +1,21 @@
 # Synapse development
 
+## Alpha 14 · Autopilot
+
+Mission Control supports supervised, assisted and bounded autonomous execution.
+Teams can route roles separately. The live grid links to conversations and
+distinguishes active output from completed attempts. Failed parallel integration
+can be retried in order within the approved replacement allowance. Manual
+checkpoints remain in force. Resume after a restart is explicit and automatic
+Apply is cleared. Rollback affects the detached queue only.
+
+A five-role Grok run through Synapse built the remaining allowance calculation
+and tests in an isolated project. Reviewer approved it and TypeScript and
+Vitest passed on the integrated patch. Browser regression coverage includes
+role selection, reserve controls, visual evidence, accessibility at 390px,
+and rollback with reload. Git tests cover failed, missing and conflicting
+checks, replacement limits, missing reports and interrupted runs.
+
 ## Alpha 13 maintenance · Attention filter and verification
 
 Integrated the first three reviewed roadmap steps and corrected the final

@@ -38,7 +38,9 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job,route?:
   stdout?.on('error',error=>fail(error instanceof Error?error:new Error('Codex stdout failed')))
   stderr?.on('error',()=>{})
   stderr?.on('data',data=>{stderrText=(stderrText+data).slice(-600)})
-  const resume=()=>send({id:2,method:"thread/resume",params:{threadId,cwd:project.root,approvalPolicy:"on-request",sandbox:session.writable?"workspace-write":"read-only"}})
+  const config={cwd:project.root,approvalPolicy:'on-request',sandbox:session.writable?'workspace-write':'read-only',
+    ...(session.model ? {model:session.model} : {})}
+  const resume=()=>send({id:2,method:'thread/resume',params:{...config,threadId}})
   function send(message:object){
     if(stdin?.writable)stdin.write(JSON.stringify(message)+'\n')
   }
@@ -70,8 +72,8 @@ export async function runCodex({hooks,session,project,signal,prompt}:Job,route?:
       if(!m.method){
         if(m.id===1){
           send({method:'initialized'})
-          const config={cwd:project.root,approvalPolicy:'on-request',sandbox:session.writable?'workspace-write':'read-only'}
-          send(threadId?{id:2,method:'thread/resume',params:{...config,threadId}}:{id:2,method:'thread/start',params:config})
+          if(threadId)resume()
+          else send({id:2,method:'thread/start',params:config})
         }
         if(m.id===2){
           const id=m.result?.thread?.id

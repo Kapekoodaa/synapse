@@ -65,6 +65,7 @@ test('backs up and restores notes, positions, sessions, and events', () => {
     draft: { revision: note.revision, body: 'unsaved field draft\n', kind: 'note', done: false },
   })
   addSession(store, project.id, 'complete')
+  patchSession(store, 'sess-1', {usage: {scope:'turn', inputTokens:80, cachedInputTokens:60, outputTokens:20}})
   store.append('sess-1', 'user', 'hello from backup')
   const ids = store.snapshot(flags).notes.map((item) => item.id).sort()
   const backup = backupProfile(store)
@@ -83,6 +84,7 @@ test('backs up and restores notes, positions, sessions, and events', () => {
   expect(readFileSync(join(vault, 'Field.md'), 'utf8')).toBe('changed later\n')
   const session = restored.sessions().find((item) => item.id === 'sess-1')
   expect(session?.externalId).toBe('ext-42')
+  expect(session?.usage?.cachedInputTokens).toBe(60)
   expect(session?.location).toBe(live.root)
   expect(restored.events('sess-1').map((entry) => entry.text)).toContain('hello from backup')
 })
@@ -296,4 +298,13 @@ test('restores nested session paths as portable slashes and rejects unsafe histo
     patchSession(drive, 'sess-1', { changedFiles: [other, '..\\outside.ts'] })
     expect(() => restoreProfile(backupProfile(drive), join(home, 'drive-restore'))).toThrow(/file history/)
   }
+})
+
+test('rejects cached token counts greater than the recorded input', () => {
+  const home = temp('synapse-bad-cache-')
+  const store = open(join(home, 'profile'))
+  addSession(store, store.projects()[0].id, 'complete')
+  patchSession(store, 'sess-1', {usage: {scope:'turn', inputTokens:80, cachedInputTokens:81, outputTokens:20}})
+  const backup = backupProfile(store)
+  expect(() => restoreProfile(backup, join(home, 'restored'))).toThrow(/usage data is invalid/i)
 })

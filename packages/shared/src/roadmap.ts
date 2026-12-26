@@ -8,6 +8,10 @@ export interface RoadmapStep {
   checkpoint: boolean
 }
 export interface RoadmapPlan {
+  routing?: import('./model').RoleRouting
+  mode?: 'supervised' | 'assisted' | 'autopilot'
+  replacements?: number
+  reservePercent?: number
   goal: string
   steps: RoadmapStep[]
   provider: Provider
@@ -35,12 +39,17 @@ export interface Roadmap extends Omit<RoadmapPlan, 'steps'> {
     report?: string
     files?: string[]
     previous?: string[]
+    replacementsUsed?: number
+    retryAlone?: boolean
   })[]
   /** Only the server creates and advances these detached snapshots. */
   snapshot?: { id: string; head: string; location: string }
   checks?: string
   visualReady?: boolean
   runStartTokens?: number
+  runStartElapsed?: number
+  history?: { started: number; elapsed: number; tokens: number; outcome: string }[]
+  rollback?: { snapshot?: Roadmap['snapshot']; indexes: number[]; checks?: string }
   tokens: number
   elapsed: number
   revision: number
@@ -57,4 +66,8 @@ export function readySteps(steps: Roadmap['steps'], capacity: number) {
     ready.push(index)
   }
   return ready
+}
+
+export function tokenCeiling(plan: Pick<RoadmapPlan, 'tokenBudget' | 'reservePercent'>) {
+  return Math.ceil((plan.tokenBudget * (100 - (plan.reservePercent ?? 0))) / 100)
 }

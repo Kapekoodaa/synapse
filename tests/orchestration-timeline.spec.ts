@@ -322,7 +322,7 @@ test.afterEach(async ({page}) => {
   await page.unrouteAll({behavior: 'wait'})
 })
 
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   fixtureHome = await mkdtemp(join(tmpdir(), 'synapse-timeline-ui-'))
   projectTemp = await mkdtemp(join(tmpdir(), 'synapse-timeline-project-'))
   vaultRoot = await mkdtemp(join(tmpdir(), 'synapse-timeline-vault-'))
@@ -360,7 +360,7 @@ test.beforeAll(async () => {
   projectRoot = await realpath(created.root)
 })
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   const child = server
   if (child && child.exitCode === null && appUrl) await stopLiveSessions().catch(() => undefined)
   server = undefined
@@ -542,5 +542,30 @@ test('Mission Control drafts, edits, checkpoints, resumes and applies a two-step
   await dialog.getByRole('button',{name:'Confirm apply'}).click()
   await expect(dialog).toContainText('Combined patch applied')
   for(const name of ['flag.ts','second.ts'])expect(await readFile(join(projectRoot,name),'utf8')).toContain('export const flag')
+  expect(errors).toEqual([])
+})
+
+test('Supervised rollback preserves the project and restores a pending step after reload',async({page})=>{
+  test.setTimeout(60000)
+  await initMilestoneRepo()
+  const errors=await openWorkspace(page)
+  const open=()=>page.getByRole('button',{name:'Mission Control',exact:true}).click()
+  await open()
+  const dialog=page.getByRole('dialog',{name:'Mission Control'})
+  await dialog.getByLabel('What should the team build?').fill('Implement feature flags and verify both defaults.')
+  await dialog.getByLabel('Step 1',{exact:true}).fill('Add a feature flag')
+  await dialog.getByLabel('Execution mode').selectOption('supervised')
+  await dialog.getByRole('button',{name:'Start roadmap'}).click()
+  await dialog.getByRole('button',{name:'Confirm start'}).click()
+  await expect(dialog).toContainText('Combined patch ready',{timeout:30000})
+  await dialog.getByText('Integration checkout',{exact:true}).click()
+  await dialog.getByRole('button',{name:'Roll back last wave'}).click()
+  await dialog.getByRole('button',{name:'Confirm rollback'}).click()
+  await expect(dialog).toContainText('Last wave rolled back')
+  await page.reload()
+  await open()
+  await expect(dialog.getByRole('button',{name:'Resume roadmap'})).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'Review combined patch'})).toHaveCount(0)
+  await expect(readFile(join(projectRoot,'flag.ts'))).rejects.toMatchObject({code:'ENOENT'})
   expect(errors).toEqual([])
 })

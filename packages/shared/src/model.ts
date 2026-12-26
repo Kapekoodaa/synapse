@@ -1,4 +1,7 @@
 export type Provider = 'codex' | 'grok' | 'opencode'
+export const milestoneRoles = ['Lead','Builder','Verifier','Reviewer','Test Builder'] as const
+export type MilestoneRole = typeof milestoneRoles[number]
+export type RoleRouting = Partial<Record<MilestoneRole, {provider: Provider; model: string}>>
 export type Kind = 'note' | 'task' | 'memory'
 export type Status = 'running' | 'waiting' | 'complete' | 'error' | 'stopped' | 'disconnected' | 'linked'
 export type LinkProvider = Exclude<Provider, 'grok'>
@@ -64,6 +67,7 @@ export interface TeamMember {
   workflow?: 'milestone'
   /** Persisted even when a stop or a restart clears the live phase. Never auto-resume. */
   checkpoint?: {
+    routing?: RoleRouting
     step: TeamPhase
     autoRepair: boolean
     retryLimit?: number
@@ -99,6 +103,7 @@ export interface TeamMember {
 export interface Usage {
   /** Input includes cached tokens. Costs are included only when supplied by the provider. */
   inputTokens: number
+  cachedInputTokens?: number
   outputTokens: number
   costUsd?: number
   scope: 'turn' | 'thread'
@@ -170,6 +175,7 @@ export const providers: Provider[] = ['codex','grok','opencode']
 export const names = {codex:'Codex',grok:'Grok Build',opencode:'OpenCode'}
 export const active = (s:Session) => s.status==='running' || s.status==='waiting'
 export interface Hooks {
+  stalled?: () => void
   usage?: (usage: Usage) => void
   changed?:(path:string)=>void
   message:(text:string)=>void

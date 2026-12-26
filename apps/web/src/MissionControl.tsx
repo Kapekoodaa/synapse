@@ -1,3 +1,8 @@
+import { runAllowance } from '../../../packages/shared/src/runAllowance'
+import { LiveAgents } from './LiveAgents'
+import { RolePicker, routingLabel } from './RolePicker'
+import { VisualGallery } from './VisualGallery'
+import { tokenCeiling } from '../../../packages/shared/src/roadmap'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, CirclePause, FileDiff, Layers, Play, Sparkles, X } from 'lucide-react'
 import {
@@ -53,12 +58,13 @@ export default function MissionControl({
   const [review, setReview] = useState<Review>()
   const [evidence, setEvidence] = useState<{ before: VisualEvidence[]; after: VisualEvidence[] }>()
   const [planner, setPlanner] = useState(drafts.get(project)?.planner)
-  const [confirm, setConfirm] = useState<'start' | 'resume' | 'cancel' | 'apply'>()
+  const [confirm, setConfirm] = useState<'start' | 'resume' | 'rollback' | 'cancel' | 'apply'>()
   const [plan, setPlan] = useState<RoadmapPlan>(() => ({
     provider: providers.find((p) => installed[p]) ?? 'codex',
     model: '',
     goal: drafts.get(project)?.goal ?? '',
     steps: drafts.get(project)?.steps ?? [blank()],
+    mode: 'assisted',
     capacity: 3,
     runChecks: false,
     autoApply: false,
@@ -72,7 +78,22 @@ export default function MissionControl({
       s.team &&
       map?.steps.some((step) => step.leadId === s.team!.leadId || step.previous?.includes(s.team!.leadId)),
   )
+  const retired = related.filter(
+    (s) =>
+      s.writable &&
+      s.team?.base &&
+      !active(s) &&
+      (map?.status === 'cancelled' || map?.steps.some((step) => step.previous?.includes(s.team!.leadId))),
+  )
   const editing = map === null || fresh
+  const allowance =
+    map &&
+    runAllowance(
+      Math.max(0, map.tokens - (map.runStartTokens ?? 0)),
+      tokenCeiling(map),
+      Math.max(0, map.elapsed - (map.runStartElapsed ?? 0)),
+      map.runtimeMinutes,
+    )
   const working = map?.status === 'running'
   const checks = plan.checksToRun ?? ['typescript']
   useEffect(() => {
@@ -144,7 +165,7 @@ export default function MissionControl({
     }
   }, [planner])
   async function act(
-    action: 'start' | 'pause' | 'resume' | 'cancel' | 'review' | 'apply' | 'propose' | 'import',
+    action: 'start' | 'pause' | 'resume' | 'rollback' | 'cancel' | 'review' | 'apply' | 'propose' | 'import',
   ) {
     if (busy) return
     generation.current++
@@ -194,7 +215,10 @@ export default function MissionControl({
     plan.goal.trim() &&
     plan.steps.length &&
     plan.steps.every((s) => s.text.trim()) &&
+    (plan.mode !== 'autopilot' || (plan.tokenBudget > 0 && plan.runChecks)) &&
+    Object.values(plan.routing ?? {}).every((r) => installed[r.provider]) &&
     installed[plan.provider]
+  const confirmingPlan = confirm === 'start' ? plan : confirm === 'resume' ? map : undefined
   const disabled = busy || !!planner || !!confirm
   return (
     <div className="mission">
@@ -220,7 +244,7 @@ export default function MissionControl({
             <select
               aria-label="Roadmap provider"
               value={plan.provider}
-              onChange={(e) => patch({ provider: e.target.value as Provider })}
+              onChange={(e) => patch({ provider: e.target.value as Provider, model: '' })}
             >
               {!choices.length && <option>Connect an agent first</option>}
               {choices.map((p) => (
@@ -245,6 +269,43 @@ export default function MissionControl({
             Drafting uses one read-only agent and replaces the steps below. Review them before starting.
           </p>
           <RoadmapEditor steps={plan.steps} onChange={(steps) => patch({ steps })} disabled={disabled} />
+          <RolePicker plan={plan} installed={installed} patch={patch} />
+          <div className="mission-strategy">
+            <label>
+              Execution mode
+              <select
+                value={plan.mode}
+                onChange={(e) => {
+                  const mode = e.target.value as RoadmapPlan['mode']
+                  patch({
+                    mode,
+                    autoApply: false,
+                    ...(mode === 'autopilot'
+                      ? {
+                          runChecks: true,
+                          tokenBudget: plan.tokenBudget || 1000000,
+                          replacements: 1,
+                          reservePercent: 10,
+                        }
+                      : { replacements: 0, reservePercent: 0 }),
+                  })
+                }}
+              >
+                <option value="supervised">Supervised</option>
+                <option value="assisted">Assisted</option>
+                <option value="autopilot" disabled={!canCheck}>
+                  Autopilot
+                </option>
+              </select>
+            </label>
+            <span>
+              {plan.mode === 'supervised'
+                ? 'Review each step before the next team starts.'
+                : plan.mode === 'autopilot'
+                  ? 'Run checks and respect approval checkpoints. Replace stalled teams, retry rejected work and split conflicting steps within the limits below.'
+                  : 'Run independent teams in parallel and pause at checkpoints or when a step needs help.'}
+            </span>
+          </div>
           <div className="mission-limits">
             <label>
               Concurrent agents
@@ -274,7 +335,7 @@ export default function MissionControl({
                 onChange={(e) => patch({ tokenBudget: Number(e.target.value) })}
               >
                 {[0, 50000, 100000, 250000, 500000, 1000000, 5000000, 10000000].map((n) => (
-                  <option key={n} value={n}>
+                  <option key={n} value={n} disabled={plan.mode === 'autopilot' && !n}>
                     {n ? n.toLocaleString() : 'No limit'}
                   </option>
                 ))}
@@ -294,6 +355,37 @@ export default function MissionControl({
               </select>
             </label>
           </div>
+          {plan.mode === 'autopilot' && (
+            <div className="mission-limits">
+              <label>
+                Fresh teams per step
+                <select
+                  value={plan.replacements}
+                  onChange={(e) => patch({ replacements: Number(e.target.value) })}
+                >
+                  {[0, 1, 2, 3].map((n) => (
+                    <option key={n} value={n}>
+                      {n || 'Off'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Token reserve
+                <select
+                  value={plan.reservePercent}
+                  onChange={(e) => patch({ reservePercent: Number(e.target.value) })}
+                >
+                  {[0, 10, 20, 30, 50].map((n) => (
+                    <option key={n} value={n}>
+                      {n}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small>Pause at {tokenCeiling(plan).toLocaleString()} reported tokens.</small>
+            </div>
+          )}
           {plan.tokenBudget > 0 && (
             <small className="muted">
               Resume renews this allowance. Reports include cached input and may arrive after a turn finishes,
@@ -303,7 +395,7 @@ export default function MissionControl({
           <label className="mission-permission">
             <input
               type="checkbox"
-              disabled={!canCheck}
+              disabled={!canCheck || plan.mode === 'autopilot'}
               checked={plan.runChecks}
               onChange={(e) =>
                 patch({
@@ -349,12 +441,13 @@ export default function MissionControl({
               )}
               <small>
                 Only run trusted projects. Tools use a read-only checkout, temporary storage and an isolated
-                network. TypeScript also runs changed .spec files in Playwright. Choose Playwright for the full suite. Custom checks accept node, python3 or cargo with simple arguments. Visual checks save
-                desktop and mobile images locally.
+                network. TypeScript also runs changed .spec files in Playwright. Choose Playwright for the
+                full suite. Custom checks accept node, python3 or cargo with simple arguments. Visual checks
+                save desktop and mobile images locally.
               </small>
             </div>
           )}
-          {plan.runChecks && (
+          {plan.runChecks && plan.mode !== 'supervised' && (
             <label className="mission-permission">
               <input
                 type="checkbox"
@@ -369,13 +462,19 @@ export default function MissionControl({
         <div className="mission-run">
           <h3>{map.goal}</h3>
           <div className="mission-metrics">
-            <span>{names[map.provider]}</span>
+            <span>
+              {map.mode ?? 'assisted'} · {routingLabel(map)}
+            </span>
             <span>{map.capacity} max concurrent turns</span>
             <span>{map.runtimeMinutes} min per run</span>
             <span>
               {map.tokens ? map.tokens.toLocaleString() + ' tokens total' : 'No token report yet'}
               {map.tokenBudget > 0 && map.runStartTokens !== undefined && (
-                <> · {Math.max(0, map.tokens - map.runStartTokens).toLocaleString()} / {map.tokenBudget.toLocaleString()} this run</>
+                <>
+                  {' '}
+                  · {Math.max(0, map.tokens - map.runStartTokens).toLocaleString()} /{' '}
+                  {map.tokenBudget.toLocaleString()} this run
+                </>
               )}
             </span>
             <span>
@@ -383,6 +482,17 @@ export default function MissionControl({
             </span>
             <TeamResources sessions={related} />
           </div>
+          {working && allowance && (
+            <div className="mission-metrics">
+              <span>{Math.ceil(allowance.msLeft / 60000)} min left</span>
+              {allowance.tokensLeft !== null && (
+                <span>
+                  {allowance.tokensLeft.toLocaleString()} reported tokens until pause
+                  {map.reservePercent ? ' · ' + map.reservePercent + '% reserve' : ''}
+                </span>
+              )}
+            </div>
+          )}
           {map.runChecks && (
             <small>
               Checks · {(map.checksToRun ?? ['typescript']).map((key) => tools[key]).join(' · ')} {map.custom}
@@ -392,39 +502,58 @@ export default function MissionControl({
             {map.message}
           </div>
           {map.checks && <div className="muted">{map.checks}</div>}
-          {evidence && (
-            <details className="mission-evidence">
-              <summary>Visual evidence</summary>
-              {(['before', 'after'] as const).map((stage) => (
-                <section key={stage}>
-                  <strong>{stage === 'before' ? 'Before' : 'After'}</strong>
-                  <div>
-                    {evidence[stage].map((frame) => (
-                      <figure key={frame.width}>
-                        <img
-                          src={'data:image/jpeg;base64,' + frame.image}
-                          alt={stage + ' preview at ' + frame.width + ' pixels'}
-                        />
-                        <figcaption>
-                          {frame.width} × {frame.height} · {frame.errors} errors ·{' '}
-                          {frame.violations == null
-                            ? 'axe unavailable'
-                            : frame.violations + ' serious accessibility issues'}
-                          {frame.overflow ? ' · overflow' : ''}
-                        </figcaption>
-                      </figure>
-                    ))}
-                    {!evidence[stage].length && 'Preview unavailable'}
-                  </div>
-                </section>
+          {map.visualReady && evidence && <VisualGallery evidence={evidence} />}
+          <LiveAgents key={map.id} map={map} sessions={related} streams={streams} openTeam={onOpen} />
+          <RoadmapProgress streams={streams} map={map} sessions={related} onOpen={onOpen} />
+          {!!retired.length && (
+            <details>
+              <summary>Previous worktree locations · {retired.length}</summary>
+              <p className="muted">
+                These attempts are outside the current patch. Check each folder for unsaved work before
+                removing it.
+              </p>
+              {retired.map((member) => (
+                <div key={member.id}>
+                  <button className="btn sm" onClick={() => onOpen(member.id)}>
+                    {member.team!.role} · {names[member.provider]}
+                  </button>
+                  <code>{member.location}</code>
+                </div>
               ))}
             </details>
           )}
-          <RoadmapProgress streams={streams} map={map} sessions={related} onOpen={onOpen} />
+          {!!map.history?.length && (
+            <details>
+              <summary>Run history · {map.history.length}</summary>
+              {map.history
+                .slice()
+                .reverse()
+                .map((entry, i) => (
+                  <div className="mission-metrics" key={i}>
+                    <time>{new Date(entry.started).toLocaleString()}</time>
+                    <span>{entry.outcome}</span>
+                    {entry.outcome !== 'Running' && (
+                      <span>
+                        {entry.tokens.toLocaleString()} tokens · {Math.round(entry.elapsed / 1000)}s
+                      </span>
+                    )}
+                  </div>
+                ))}
+            </details>
+          )}
           {map.snapshot && (
             <details>
               <summary>Integration checkout</summary>
               <code>{map.snapshot.location}</code>
+              {map.rollback && ['ready', 'paused'].includes(map.status) && (
+                <button
+                  className="btn sm"
+                  disabled={busy || !!confirm}
+                  onClick={() => setConfirm('rollback')}
+                >
+                  Roll back last wave
+                </button>
+              )}
             </details>
           )}
           {review && (
@@ -459,19 +588,42 @@ export default function MissionControl({
           <p>
             {confirm === 'apply'
               ? 'Apply the reviewed changes to ' + name + '? They will remain unstaged.'
-              : confirm === 'cancel'
-                ? 'Stop this roadmap permanently? Worktrees and agent history will be kept.'
-                : (confirm === 'start'
-                    ? 'Start ' + plan.steps.length + ' steps with ' + names[plan.provider] + '? '
-                    : 'Resume unfinished work and renew the time and reported token allowance? ') +
-                  'Writers edit separate checkouts. Approved steps are committed only in detached worktrees. ' +
-                  ((confirm === 'start' ? plan : map)?.runChecks && (confirm === 'start' ? checks : map?.checksToRun ?? ['typescript']).includes('typescript')
-                    ? 'Changed .spec files will run in Playwright. '
-                    : '') +
-                  ((confirm === 'start' ? plan : map)?.autoApply
-                    ? 'The verified result will be applied to this project automatically.'
-                    : 'Applying to this project needs your confirmation.')}
+              : confirm === 'rollback'
+                ? 'Return to the checkpoint before the last integrated wave? Later attempts will return to pending. Worktrees are retained. Automatic Apply will be turned off.'
+                : confirm === 'cancel'
+                  ? 'Stop this roadmap permanently? Worktrees and agent history will be kept.'
+                  : (confirm === 'start'
+                      ? 'Start ' +
+                        plan.steps.length +
+                        (plan.steps.length === 1 ? ' step with ' : ' steps with ') +
+                        routingLabel(plan) +
+                        ' in ' +
+                        plan.mode +
+                        ' mode? '
+                      : 'Resume unfinished work with ' +
+                        (map ? routingLabel(map) : '') +
+                        ' and renew the allowances? ') +
+                    'Writers edit separate checkouts. Approved steps are committed only in detached worktrees. ' +
+                    ((confirm === 'start' ? plan : map)?.runChecks &&
+                    (confirm === 'start' ? checks : (map?.checksToRun ?? ['typescript'])).includes(
+                      'typescript',
+                    )
+                      ? 'Changed .spec files will run in Playwright. '
+                      : '') +
+                    ((confirm === 'start' ? plan : map)?.autoApply
+                      ? 'The verified result will be applied to this project automatically.'
+                      : 'Applying to this project needs your confirmation.')}
           </p>
+          {confirmingPlan && (
+            <p className="muted">
+              {confirmingPlan.runtimeMinutes} min · {confirmingPlan.capacity} concurrent turns ·{' '}
+              {confirmingPlan.tokenBudget
+                ? 'pause at ' + tokenCeiling(confirmingPlan).toLocaleString() + ' reported tokens'
+                : 'no token limit'}
+              {confirmingPlan.mode === 'autopilot' &&
+                ' · replacement teams per step up to ' + (confirmingPlan.replacements ?? 1)}
+            </p>
+          )}
           <div className="mission-actions">
             <button className="btn sm" onClick={() => setConfirm(undefined)}>
               Go back
@@ -536,7 +688,16 @@ export default function MissionControl({
                         onClick={() => {
                           setFresh(true)
                           setReview(undefined)
-                          patch({ goal: '', steps: [blank()], autoApply: false, runChecks: false })
+                          patch({
+                            goal: '',
+                            steps: [blank()],
+                            autoApply: false,
+                            runChecks: false,
+                            mode: 'assisted',
+                            reservePercent: 0,
+                            replacements: 0,
+                            routing: undefined,
+                          })
                         }}
                       >
                         New roadmap

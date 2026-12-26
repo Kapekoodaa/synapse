@@ -314,6 +314,19 @@ describe('Grok argv and session identity', () => {
     expect(event.mock.calls).toEqual([['tool','read'],['info','Inspecting']])
   })
 
+  it('rejects flag-shaped model names before starting Grok', async () => {
+    const {h, events} = hooks()
+    await runCli(job({hooks: h, session: session({model:'--allow'})}))
+    expect(events).toContainEqual({type:'error', text:'Invalid Grok model ID.'})
+    expect(spawnState.calls).toHaveLength(0)
+  })
+
+  it('uses the selected model without changing Grok permissions', async () => {
+    spawnState.scripts.push({stdout: JSON.stringify({type:'system',session_id:'grok-model'}) + '\n', code:0})
+    await runCli(job({hooks: hooks().h, session: session({model:'grok-alternate', writable:false})}))
+    expect(spawnState.calls[0]?.args).toEqual(['--model', 'grok-alternate', ...grokFresh(false).slice(2)])
+  })
+
   it('starts a fresh writable Grok turn with grok-4.7 xhigh', async () => {
     spawnState.scripts.push({
       stdout: [
@@ -526,4 +539,16 @@ describe('bounded Grok milestone assignments',()=>{
     expect(messages).toEqual([])
     expect(events.some(e=>e.type==='error'&&/Shell unavailable|tool limit/.test(e.text))).toBe(true)
   })
+})
+
+it('stops five identical managed Grok lookups even when provider call IDs change',async()=>{
+  spawnState.scripts.push({stdout:[{type:'system',session_id:'x'},
+    ...Array.from({length:5},(_,i)=>({type:'tool_call',subtype:'started',name:'read',id:String(i),input:{path:'private.ts'}})),
+    {type:'result',session_id:'x',result:'APPROVED'}].map(value=>JSON.stringify(value)).join('\n')+'\n',code:0})
+  const {h,events,messages}=hooks()
+  const stalled=vi.fn()
+  await runCli(job({hooks:{...h,stalled},session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:0,role:'Lead',brief:''}})}))
+  expect(stalled).toHaveBeenCalledOnce()
+  expect(messages).toEqual([])
+  expect(JSON.stringify(events)).not.toContain('private.ts')
 })

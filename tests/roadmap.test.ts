@@ -227,16 +227,286 @@ it('holds approved patches outside the project when combined checks fail', async
   }
 }, 30000)
 
-it('stops within the lead turn before workers dispatch and renews only on resume',async()=>{
-  await maps.command(project,{action:'start',confirm:true,plan:{...plan,steps:[step('One')],tokenBudget:4}})
-  const paused=await finish()
+it('stops within the lead turn before workers dispatch and renews only on resume', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: { ...plan, steps: [step('One')], tokenBudget: 4 },
+  })
+  const paused = await finish()
   expect(paused.status).toBe('paused')
   expect(paused.tokens).toBe(4)
   expect(paused.runStartTokens).toBe(0)
   expect(vi.mocked(runCli)).toHaveBeenCalledTimes(1)
   expect(vi.mocked(runCli).mock.calls[0][0].remainingTokens).toBe(4)
-  await command('resume',paused)
-  const next=await finish()
+  await command('resume', paused)
+  const next = await finish()
   expect(next.runStartTokens).toBe(4)
   expect(next.tokens).toBeGreaterThanOrEqual(8)
-},30000)
+}, 30000)
+
+it('requires checks and a finite allowance for Autopilot and manual application for Supervised', () => {
+  const auto = { ...plan, mode: 'autopilot', runChecks: true, tokenBudget: 100 }
+  expect(roadmapPlan.safeParse(auto).success).toBe(true)
+  for (const overrides of [
+    { runChecks: false },
+    { tokenBudget: 0 },
+    { replacements: 4 },
+    { reservePercent: 51 },
+    { mode: 'supervised', autoApply: true },
+  ]) {
+    expect(roadmapPlan.safeParse({ ...auto, ...overrides }).success).toBe(false)
+  }
+})
+it('supervises independent steps individually, rolls back a wave and restores the queue across restart', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: { ...plan, mode: 'supervised', steps: plan.steps.slice(0, 2) },
+  })
+  const gate = await finish()
+  expect(gate.steps.map((s) => s.state)).toEqual(['integrated', 'pending'])
+  await command('resume', gate)
+  const ready = await finish()
+  expect(ready.status).toBe('ready')
+  const undo = { action: 'rollback' as const, id: ready.id, revision: ready.revision, confirm: true as const }
+  await maps.command(project, undo)
+  await expect(maps.command(project, undo)).rejects.toThrow(/changed/)
+  await close()
+  open()
+  const restored = maps.get(project)!
+  expect(restored.snapshot).toEqual(gate.snapshot)
+  expect(restored.steps[1].previous).toEqual([ready.steps[1].leadId])
+  expect(restored.steps[1].leadId).toBeUndefined()
+  expect(restored.history?.map((h) => h.outcome)).toEqual(['paused', 'ready'])
+  await command('resume', restored)
+  const rerun = await finish()
+  expect(rerun.status, rerun.message).toBe('ready')
+  expect(rerun.steps[0].leadId).toBe(gate.steps[0].leadId)
+  expect(rerun.tokens).toBeGreaterThan(ready.tokens)
+  await expect(readFile(join(root, '1.ts'))).rejects.toMatchObject({ code: 'ENOENT' })
+}, 40000)
+it('pauses at a token reserve before launching another provider call', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: { ...plan, tokenBudget: 5, reservePercent: 20, steps: [step('One')] },
+  })
+  const result = await finish()
+  expect(result.message).toMatch(/reserve/)
+  expect(result.history?.[0].tokens).toBe(4)
+  expect(vi.mocked(runCli)).toHaveBeenCalledTimes(1)
+})
+it.each([true, false])(
+  'Autopilot replaces only a rejected team and respects its retry cap, repair succeeds %s',
+  async (success) => {
+    const checks = vi
+      .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+      .mockResolvedValue({ status: 'passed', summary: 'Verified' })
+    let reviews = 0
+    const run = vi.mocked(runCli).getMockImplementation()!
+    vi.mocked(runCli).mockImplementation(async (job) => {
+      if (job.session.team?.role === 'Reviewer' && (++reviews === 1 || !success)) {
+        job.hooks.message('CHANGES_REQUESTED\nCorrect the output.')
+        return
+      }
+      return run(job)
+    })
+    try {
+      await maps.command(project, {
+        action: 'start',
+        confirm: true,
+        plan: {
+          ...plan,
+          mode: 'autopilot',
+          tokenBudget: 5000,
+          runChecks: true,
+          checksToRun: ['typescript'],
+          replacements: 1,
+          steps: [step('One')],
+        },
+      })
+      const result = await finish()
+      expect(result.status, result.message).toBe(success ? 'ready' : 'paused')
+      expect(result.steps[0].previous).toHaveLength(1)
+      expect(reviews).toBe(2)
+      expect(result.steps[0].replacementsUsed).toBe(1)
+      expect(result.tokens).toBeGreaterThan(20)
+    } finally {
+      checks.mockRestore()
+    }
+  },
+  30000,
+)
+it.each([true, false])(
+  'replaces tool loops but leaves ordinary provider errors for inspection (%s)',
+  async (stalled) => {
+    const checks = vi
+      .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+      .mockResolvedValue({ status: 'passed', summary: 'Verified' })
+    let builders = 0
+    const run = vi.mocked(runCli).getMockImplementation()!
+    vi.mocked(runCli).mockImplementation(async (job) => {
+      if (job.session.team?.role === 'Builder' && ++builders === 1) {
+        if (stalled) job.hooks.stalled?.()
+        job.hooks.event('error', 'Grok tool limit reached.')
+        return
+      }
+      return run(job)
+    })
+    try {
+      await maps.command(project, {
+        action: 'start',
+        confirm: true,
+        plan: {
+          ...plan,
+          mode: 'autopilot',
+          tokenBudget: 5000,
+          runChecks: true,
+          checksToRun: ['typescript'],
+          replacements: 1,
+          steps: [step('One')],
+        },
+      })
+      const result = await finish()
+      expect(result.status, result.message).toBe(stalled ? 'ready' : 'paused')
+      expect(builders).toBe(stalled ? 2 : 1)
+    } finally {
+      checks.mockRestore()
+    }
+  },
+  30000,
+)
+it('restores a crash to a paused queue without duplicating finished steps or applying automatically', async () => {
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: { ...plan, mode: 'supervised', steps: plan.steps.slice(0, 2) },
+  })
+  const saved = await finish()
+  const interrupted = {
+    ...saved,
+    mode: 'assisted',
+    status: 'running',
+    autoApply: true,
+    history: [{ started: saved.updated - 2000, outcome: 'Running', tokens: 0, elapsed: 0 }],
+  }
+  store.db.prepare('UPDATE roadmaps SET data=? WHERE project=?').run(JSON.stringify(interrupted), project)
+  await close()
+  open()
+  const recovered = maps.get(project)!
+  expect(recovered.status).toBe('paused')
+  expect(recovered.autoApply).toBe(false)
+  expect(recovered.history?.[0].outcome).toBe('Interrupted')
+  expect(recovered.history?.[0].elapsed).toBeGreaterThanOrEqual(2000)
+  await command('resume', recovered)
+  const done = await finish()
+  expect(done.status, done.message).toBe('ready')
+  expect(done.steps[0].leadId).toBe(saved.steps[0].leadId)
+  expect(vi.mocked(runCli).mock.calls.filter(([j]) => j.session.team?.role === 'Builder')).toHaveLength(2)
+}, 30000)
+
+it.each(['overlap', 'failed checks', 'unavailable'])(
+  'handles parallel %s without bypassing a checkpoint',
+  async (reason) => {
+    let combined = 0
+    const verify = vi
+      .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+      .mockImplementation(async (_root, _dir, paths) => {
+        if (paths.length > 1 && ++combined === 1)
+          return {
+            status: reason === 'unavailable' ? 'unavailable' : 'failed',
+            summary: 'Two changes conflict',
+          }
+        return { status: 'passed', summary: 'Passed' }
+      })
+    const run = vi.mocked(runCli).getMockImplementation()!
+    const builders: number[] = []
+    vi.mocked(runCli).mockImplementation(async (job) => {
+      if (job.session.team?.role === 'Builder') {
+        const ref = store.session(job.session.team.leadId).team!.roadmap!
+        builders.push(ref.step)
+        if (reason === 'overlap') {
+          await writeFile(
+            join(job.project.root, 'shared.ts'),
+            ref.snapshot ? 'first and second\n' : ref.step === 1 ? 'first\n' : 'second\n',
+          )
+          job.hooks.message('Edited shared source')
+          return
+        }
+      }
+      return run(job)
+    })
+    try {
+      await maps.command(project, {
+        action: 'start',
+        confirm: true,
+        plan: {
+          ...plan,
+          mode: 'autopilot',
+          runChecks: true,
+          checksToRun: ['typescript'],
+          tokenBudget: 5000,
+          steps: [{ ...step('One'), checkpoint: true }, step('Two')],
+        },
+      })
+      const gate = await finish()
+      expect(gate.status).toBe('paused')
+      expect(builders.slice().sort()).toEqual([1, 2])
+      if (reason === 'unavailable') {
+        expect(gate.message).toContain('Integration checks did not pass')
+        expect(gate.steps[1].previous).toBeUndefined()
+        return
+      }
+      expect(gate.message).toContain('Approval checkpoint')
+      expect(gate.steps[1].previous).toHaveLength(1)
+      expect(gate.steps[1].state).toBe('pending')
+      await command('resume', gate)
+      const result = await finish()
+      expect(result.status, result.message).toBe('ready')
+      expect(builders.slice().sort()).toEqual([1, 2, 2])
+      if (reason === 'overlap')
+        expect(await readFile(join(result.snapshot!.location, 'shared.ts'), 'utf8')).toMatch(
+          /^first and second/,
+        )
+      expect(result.steps[0].leadId).toBe(gate.steps[0].leadId)
+    } finally {
+      verify.mockRestore()
+    }
+  },
+  40000,
+)
+
+it('stops Autopilot on absent usage and resumes without paying twice for reviewed work', async () => {
+  const checks = vi
+    .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+    .mockResolvedValue({ status: 'passed', summary: 'Verified' })
+  const run = vi.mocked(runCli).getMockImplementation()!
+  vi.mocked(runCli).mockImplementation((job) => run({ ...job, hooks: { ...job.hooks, usage: undefined } }))
+  try {
+    await maps.command(project, {
+      action: 'start',
+      confirm: true,
+      plan: {
+        ...plan,
+        mode: 'autopilot',
+        runChecks: true,
+        checksToRun: ['typescript'],
+        tokenBudget: 5000,
+        autoApply: true,
+        steps: [step('One')],
+      },
+    })
+    const gate = await finish()
+    expect(gate.status).toBe('paused')
+    expect(gate.message).toMatch(/No new token/)
+    expect(gate.autoApply).toBe(false)
+    expect(gate.steps[0].state).toBe('approved')
+    const turns = vi.mocked(runCli).mock.calls.length
+    await command('resume', gate)
+    expect((await finish()).status).toBe('ready')
+    expect(vi.mocked(runCli).mock.calls).toHaveLength(turns)
+  } finally {
+    checks.mockRestore()
+  }
+}, 30000)

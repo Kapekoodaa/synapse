@@ -225,11 +225,11 @@ async function waitForControlFile(name: string): Promise<void> {
   }, {timeout: 20_000}).toBe(true)
 }
 
-async function isolateCodex(page: Page): Promise<void> {
+async function isolateCodex(page: Page, previewGrok = false): Promise<void> {
   await page.route('**/api/workspace', async route => {
     const response = await route.fetch()
     const data = await response.json() as Snapshot
-    await route.fulfill({response, json: {...data, providers: {codex: true, grok: false, opencode: false}}})
+    await route.fulfill({response, json: {...data, canRunChecks: previewGrok || data.canRunChecks, providers: {codex: true, grok: previewGrok, opencode: false}}})
   })
   await page.route('**/api/teams', async route => {
     const body = route.request().postDataJSON() as {provider?: string}
@@ -258,10 +258,10 @@ async function ensureSidebar(page: Page): Promise<void> {
   if (await open.isVisible()) await open.click()
 }
 
-async function openWorkspace(page: Page): Promise<string[]> {
+async function openWorkspace(page: Page, previewGrok = false): Promise<string[]> {
   const errors: string[] = []
   page.on('pageerror', error => {errors.push(error.message)})
-  await isolateCodex(page)
+  await isolateCodex(page, previewGrok)
   await page.goto(appUrl)
   await expect(page.locator('.topbar-crumb')).toBeVisible()
   await expect(page.getByText('Loading workspace…')).toHaveCount(0)
@@ -573,5 +573,82 @@ test('shows the empty attention state and keeps the filter usable at 390 by 844'
   await expectFullList(dialog, STEP_HOLD)
   await expectTotals(dialog, emptyTotals)
   await expect(page.locator('.toast.error')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('compares matching visual evidence and handles a missing mobile baseline',async({page})=>{
+  const errors = await openWorkspace(page)
+  const frame = {width:1280,height:800,errors:0,overflow:false,violations:0,
+    image:(await page.screenshot({type:'jpeg',clip:{x:0,y:0,width:20,height:20}})).toString('base64')}
+  await page.route('**/api/roadmap/'+projectId,route=>route.fulfill({json:{
+    projectId, id:'visual', status:'paused', visualReady:true, provider:'codex', capacity:2,
+    goal:'Inspect responsive previews', runtimeMinutes:30, elapsed:1200, message:'Paused for review',
+    steps:[{text:'Preview',after:[],state:'blocked'}],
+  }}))
+  await page.route('**/api/roadmap/'+projectId+'/evidence',route=>route.fulfill({json:{
+    before:[frame],
+    after:[frame,{...frame,width:390,height:844,overflow:true,overflowPx:56,violations:1,rules:['button-name']}],
+  }}))
+  const dialog=await openMission(page)
+  await dialog.getByText('Visual evidence',{exact:true}).click()
+  const previews=dialog.locator('.visual-frames')
+  await expect(previews.getByRole('img')).toHaveCount(2)
+  await expect(previews.getByRole('img',{name:'Before preview at 1280 pixels'})).toBeVisible()
+  await page.setViewportSize({width:390,height:844})
+  await dialog.getByRole('button',{name:'Mobile',exact:true}).press('Space')
+  await expect(previews.getByText('Preview unavailable',{exact:false})).toBeVisible()
+  await expect(previews.getByText(/Horizontal overflow by 56px/)).toContainText('button-name')
+  await dialog.getByRole('button',{name:'After',exact:true}).click()
+  await expect(previews.getByRole('figure')).toHaveCount(1)
+  await expect(previews.getByRole('img',{name:'After preview at 390 pixels'})).toBeVisible()
+  expect(await dialog.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
+})
+
+
+test('previews mixed providers and resets inherited models at compact width', async ({page}) => {
+  // Preview only. Do not send assignments to either provider.
+  await page.route('**/api/roadmap/**', route =>
+    route.request().method() === 'GET' ? route.continue() : route.abort())
+  const errors = await openWorkspace(page, true)
+  const dialog = await openEditor(page)
+  await dialog.getByLabel('What should the team build?').fill('Review mixed routing')
+  await dialog.getByLabel('Step 1', {exact:true}).fill('Update the title')
+  await dialog.getByText('Providers and models').click()
+  const provider = dialog.getByLabel('Builder provider', {exact:true})
+  const model = dialog.getByLabel('Builder model', {exact:true})
+  await expect(model).toBeDisabled()
+  await provider.selectOption('grok')
+  await model.fill('alternate-model')
+  await provider.selectOption('')
+  await expect(model).toBeDisabled()
+  await provider.selectOption('grok')
+  await expect(model).toHaveValue('')
+  await model.fill('grok-4.7')
+  await page.setViewportSize({width:390,height:844})
+  await expectNoHorizontalOverflow(dialog)
+  await auditMission(page)
+  await dialog.getByRole('button', {name:'Start roadmap'}).click()
+  await expect(dialog).toContainText('Builder → Grok Build · grok-4.7')
+  expect(errors).toEqual([])
+})
+
+test('Autopilot shows a reserve and requires checks while supervised mode prevents automatic application', async ({page})=>{
+  const errors=await openWorkspace(page,true)
+  const dialog=await openEditor(page)
+  const mode=dialog.getByLabel('Execution mode')
+  await expect(mode).toHaveValue('assisted')
+  await mode.selectOption('autopilot')
+  const checks=dialog.getByLabel('Run isolated checks before review and after integration')
+  await expect(checks).toBeChecked()
+  await expect(checks).toBeDisabled()
+  await dialog.getByLabel('Token reserve').selectOption('20')
+  await dialog.getByLabel('Fresh teams per step').selectOption('2')
+  await expect(dialog).toContainText(/Pause at 800.000 reported tokens/)
+  await page.setViewportSize({width:390,height:844})
+  await expectNoHorizontalOverflow(dialog)
+  await auditMission(page)
+  await mode.selectOption('supervised')
+  await expect(dialog.getByLabel('Automatically apply the final verified patch to this project')).toHaveCount(0)
   expect(errors).toEqual([])
 })

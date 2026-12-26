@@ -4,7 +4,7 @@ import {milestoneChecks,verifySelection} from './milestoneChecks'
 import {milestoneLimits, type MilestoneLimits} from './milestoneLimits'
 import {createHash} from 'node:crypto'
 import {references} from '../../../packages/shared/src/context'
-import {active, type Note, type Project, type Session, type TeamPhase} from '../../../packages/shared/src/model'
+import {active, type Note, type RoleRouting, type MilestoneRole, type Project, type Session, type TeamPhase} from '../../../packages/shared/src/model'
 import {milestoneWorkers} from '../../../packages/shared/src/team'
 import {clarifyReview, parseReview, plannedBriefs, planningPrompt, repairPrompt, reviewSections, reviewVerdict} from './milestonePrompts'
 import {applyTeamChanges, inspectApply, reviewRevision} from './teamApply'
@@ -13,7 +13,7 @@ import {inspectTeamChanges} from './teamReview'
 import {createTeamWorktree, teamBase, verifyTeamWorktree} from './teamWorktrees'
 import {prepareTeam, teamReports, type Plan, type Supervisor, type TeamRequest} from './teams'
 
-export type MilestoneRequest = Omit<TeamRequest, 'workers'> & MilestoneLimits & {allowEdits: true}
+export type MilestoneRequest = Omit<TeamRequest, 'workers'> & MilestoneLimits & {allowEdits: true; routing?: RoleRouting}
 type Runner = Supervisor & {plan: (prompt: string) => Promise<void>}
 const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -25,6 +25,22 @@ export function prepareMilestone(input: MilestoneRequest, project: Project, note
   team.workflow = 'milestone'
   team.checkpoint = {
     ...limits, step: 'preparing', references: references(notes), goalHash: fingerprint(input.prompt),
+  }
+  if (input.routing) {
+    // Save resolved defaults as well. A lead override must not become the
+    // provider for an unstarted worker when the checkpoint is restored.
+    const routing: RoleRouting = {}
+    for (const session of [plan.lead, ...plan.workers.map(w => w.session)]) {
+      const role = session.team!.role as MilestoneRole
+      const route = input.routing[role]
+      if (route) {
+        session.provider = route.provider
+        session.model = route.model
+      }
+      routing[role] = {provider: session.provider, model: session.model}
+    }
+    team.checkpoint.routing = routing
+    team.pendingAssignments?.forEach((assignment, i) => { assignment.provider = plan.workers[i].session.provider })
   }
   openPhaseTime(team.checkpoint, 'preparing')
   for (const {session} of plan.workers) session.team!.workflow = 'milestone'
@@ -40,7 +56,10 @@ export function restoreMilestone(lead: Session, project: Project, goal: string, 
     throw new Error('This milestone has no available checkpoint.')
   }
   if (!goal || fingerprint(goal) !== checkpoint.goalHash) throw new Error('The saved goal was redacted or changed. Start a new milestone.')
-  const plan = prepareMilestone({...lead, ...milestoneLimits.parse(checkpoint), prompt: goal, allowEdits: true}, project, notes)
+  const plan = prepareMilestone({...lead, ...milestoneLimits.parse(checkpoint), routing: checkpoint.routing, prompt: goal, allowEdits: true}, project, notes)
+  if (plan.lead.provider !== lead.provider || plan.lead.model !== lead.model) {
+    throw new Error('The saved milestone lead changed. Check the original session.')
+  }
   plan.lead = lead
   const saved = sessions.filter(s => s.team?.leadId === lead.id && s.id !== lead.id)
   if (saved.some(worker => !plan.workers[worker.team!.index-1])) throw new Error('Unexpected milestone member.')
@@ -52,7 +71,7 @@ export function restoreMilestone(lead: Session, project: Project, goal: string, 
     if (!peers.length) continue
     const [existing] = peers
     if (peers.length !== 1 || active(existing) || existing.projectId !== project.id ||
-        existing.provider !== lead.provider || existing.model !== lead.model || existing.team?.workflow !== 'milestone' ||
+        existing.provider !== worker.session.provider || existing.model !== worker.session.model || existing.team?.workflow !== 'milestone' ||
         existing.team.role !== member.role || existing.writable !== worker.session.writable ||
         (existing.writable ? !existing.team.base || existing.team.base !== checkpoint.commit :
           existing.team.base || existing.location !== project.root)) {

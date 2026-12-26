@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { routedModel } from './roleRouting'
 import { grokToolLabel } from './grokTool'
 import { spawn } from 'node:child_process'
 import { stopProviderProcess } from './providerProcess'
@@ -9,7 +11,7 @@ import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
 import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { tools?: number; completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
+type State = { lastLookup?: string; repeats?: number; tools?: number; completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -125,7 +127,17 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
     if (managedGrok(job)) {
       if (label === 'shell') throw new Error('Shell unavailable to this Grok assignment. Use isolated checks in Synapse.')
       state.tools = (state.tools ?? 0) + 1
-      if (state.tools > 2 * grokTurns(job)) throw new Error('Grok tool limit reached. Inspect the worktree and narrow the assignment before resuming.')
+      // Compare only consecutive read requests. Do not retain arguments or provider call IDs.
+      const call = rec(obj.tool_call) ? obj.tool_call : undefined
+      const args = obj.arguments ?? obj.input ?? call?.args ?? (rec(call?.function) ? call.function.arguments : undefined)
+      const lookup = ['grep','glob','read'].includes(label) && args != null
+        ? createHash('sha256').update(JSON.stringify([label,args])).digest('hex') : undefined
+      state.repeats = lookup && lookup === state.lastLookup ? (state.repeats ?? 0) + 1 : 1
+      state.lastLookup = lookup
+      if (state.tools > 2 * grokTurns(job) || state.repeats >= 5) {
+        job.hooks.stalled?.()
+        throw new Error('Grok tool limit reached. Inspect the worktree and narrow the assignment before resuming.')
+      }
     }
     job.hooks.event('tool', label)
     return
@@ -202,7 +214,8 @@ function grokPrompt(job: Job) {
 function grokArgs(job: Job): string[] {
   const milestone = managedGrok(job)
   const mode = job.session.writable ? 'default' : milestone ? 'dontAsk' : 'plan'
-  const args = ['--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', mode]
+  if (!routedModel.safeParse(job.session.model).success) throw new Error('Invalid Grok model ID.')
+  const args = ['--model', job.session.model || 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json', '--no-subagents', '--no-memory', '--permission-mode', mode]
   if (milestone) {
     // Plan mode may end at a plan approval in a noninteractive session.
     // Use an explicit read-only tool set for non-writers instead.

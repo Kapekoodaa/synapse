@@ -554,3 +554,29 @@ it('preserves both checkouts when a test file exceeds the preview limit',async()
   await expect(readFile(join(writer.project.root,'sample.test.ts'))).rejects.toMatchObject({code:'ENOENT'})
   expect(jobs.some(j=>role(j)==='Reviewer')).toBe(false)
 })
+
+it('restores routed roles after restart including a reviewer not started yet', async () => {
+  const {id} = runs.startMilestone({
+    projectId, provider:'grok', model:'grok-4.7', prompt:'Fix the label', context:[],
+    allowEdits:true, autoRepair:false, tokenBudget:55,
+    routing:{
+      Lead:{provider:'opencode', model:'lab/director'},
+      Verifier:{provider:'opencode', model:'lab/verify'},
+      Reviewer:{provider:'grok', model:'grok-review'},
+    },
+  })
+  expect((await finish(id)).team?.checkpoint?.step).toBe('reviewing')
+  await runs.close()
+  store.db.close()
+  init()
+  runs.resumeMilestone(id)
+  expect((await finish(id)).team?.verdict).toBe('approved')
+  const turns=jobs.map(j=>[role(j),j.session.provider,j.session.model,j.session.writable])
+  expect([turns[0],...turns.slice(1,3).sort(),...turns.slice(3)]).toEqual([
+    ['Lead','opencode','lab/director',false],
+    ['Builder','grok','grok-4.7',true],
+    ['Verifier','opencode','lab/verify',false],
+    ['Reviewer','grok','grok-review',false],
+    ['Lead','opencode','lab/director',false],
+  ])
+})

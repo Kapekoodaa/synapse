@@ -1,8 +1,27 @@
-# Synapse 0.1.0-alpha.13
+# Synapse 0.1.0-alpha.14
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
 ## Mission Control
+
+Choose how much to delegate before you start.
+
+| Mode | When it pauses |
+| --- | --- |
+| Supervised | After each integrated step, with manual Apply at the end |
+| Assisted (default) | At checkpoints, limits or a problem that the current team cannot resolve |
+| Autopilot | At checkpoints, limits, missing verification or exhausted recovery attempts |
+
+Autopilot requires isolated checks on Linux and a finite reported token budget. The default 10% reserve requests a pause at 90% of the allowance. Usage reports can arrive late. When an entire wave produces no new token report, Synapse requires an explicit resume before continuing. **Run history** shows the last 20 runs of this roadmap. Each resume renews the time and token allowances. The replacement count stays with the step.
+
+After authorized repairs, Autopilot can replace a rejected team or a Grok team stopped by the tool-loop guard. If parallel patches overlap or fail combined tests, it can verify the first patch separately and reassign later steps one at a time. Each replacement uses a fresh checkout, new review and the same checks. Choose zero fresh teams to disable replacements. Unavailable tools, permission issues and changed checkouts require inspection.
+
+**Providers and models** lets you select the default model and override each role. Providers receive the assignment and its context. Confirm those choices before starting. Expand **Agents** to resize all tiles, follow live activity, inspect reported token usage or jump into a conversation. Cached reads are included in totals and shown separately where reported.
+
+Before applying, expand **Integration checkout** and choose **Roll back last wave** to return to the preceding checkpoint. This resets later attempts to pending, preserves their worktrees and disables automatic Apply. **Previous worktree locations** lists saved paths for retired writers. A restart leaves interrupted work paused until you confirm Resume.
+
+With visual checks enabled, expand **Visual evidence** after integration to compare the previous checkout and the new patch on desktop and mobile. The gallery shows the latest wave. Diagnostic summaries include overflow, browser errors and recognized accessibility rules. Images stay on this computer.
+
 
 Open **Mission Control** in the project sidebar of a local Git repository. Start with a clear objective. Enter the steps yourself, import unfinished work with **Use project plan**, or select **Draft with agent** to spend one read-only turn on a proposal. Review the steps before confirming.
 
@@ -78,12 +97,12 @@ Download the archive for your platform and the matching checksum from the [GitHu
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.13-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.14-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.13-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.14-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -94,8 +113,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Download the archive and checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.13-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.13-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.14-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.14-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

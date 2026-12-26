@@ -1,7 +1,7 @@
 import type { Usage } from '../../../packages/shared/src/model'
 
 export type OpenCodeUsageState = {
-  steps: Map<string, { inputTokens: number; outputTokens: number; costUsd?: number }>
+  steps: Map<string, { inputTokens: number; outputTokens: number; cachedInputTokens?: number; costUsd?: number }>
 }
 
 function rec(value: unknown): value is Record<string, unknown> {
@@ -55,7 +55,9 @@ export function grokTurnUsage(obj: Record<string, unknown>, sessionId: string): 
   if (withRead === undefined) return undefined
   const inputTokens = addTokens(withRead, cacheWrite)
   if (inputTokens === undefined) return undefined
-  return usageOf(inputTokens, output, 'turn')
+  const usage = usageOf(inputTokens, output, 'turn')
+  if (usage && obj.usage.cacheReadTokens !== undefined) usage.cachedInputTokens = cacheRead
+  return usage
 }
 
 export function codexThreadUsage(params: unknown, threadId: string, turnId: string): Usage | undefined {
@@ -65,7 +67,10 @@ export function codexThreadUsage(params: unknown, threadId: string, turnId: stri
   const inputTokens = tokenCount(params.tokenUsage.total.inputTokens)
   const outputTokens = tokenCount(params.tokenUsage.total.outputTokens)
   if (inputTokens === undefined || outputTokens === undefined) return undefined
-  return usageOf(inputTokens, outputTokens, 'thread')
+  const usage = usageOf(inputTokens, outputTokens, 'thread')
+  const cached = tokenCount(params.tokenUsage.total.cachedInputTokens)
+  if (usage && cached !== undefined && cached <= inputTokens) usage.cachedInputTokens = cached
+  return usage
 }
 
 function eventSessionIds(obj: Record<string, unknown>, part: Record<string, unknown>): string[] {
@@ -83,7 +88,7 @@ function eventSessionIds(obj: Record<string, unknown>, part: Record<string, unkn
   return ids
 }
 
-function openCodeStepTokens(part: Record<string, unknown>): { inputTokens: number; outputTokens: number; costUsd?: number } | undefined {
+function openCodeStepTokens(part: Record<string, unknown>): { inputTokens: number; outputTokens: number; cachedInputTokens?: number; costUsd?: number } | undefined {
   if (!rec(part.tokens)) return undefined
   const input = tokenCount(part.tokens.input)
   const output = tokenCount(part.tokens.output)
@@ -105,7 +110,7 @@ function openCodeStepTokens(part: Record<string, unknown>): { inputTokens: numbe
   const outputTokens = addTokens(output, reasoning)
   if (inputTokens === undefined || outputTokens === undefined) return undefined
   const costUsd = reportedCost(part.cost)
-  return costUsd === undefined ? { inputTokens, outputTokens } : { inputTokens, outputTokens, costUsd }
+  return {inputTokens,outputTokens,costUsd,cachedInputTokens:rec(part.tokens.cache) && part.tokens.cache.read !== undefined ? cacheRead : undefined}
 }
 
 function sumOpenCodeUsage(state: OpenCodeUsageState): Usage | undefined {
@@ -123,7 +128,11 @@ function sumOpenCodeUsage(state: OpenCodeUsageState): Usage | undefined {
     if (step.costUsd === undefined) allCost = false
     else costUsd += step.costUsd
   }
-  return usageOf(inputTokens, outputTokens, 'turn', allCost ? costUsd : undefined)
+  const usage = usageOf(inputTokens, outputTokens, 'turn', allCost ? costUsd : undefined)
+  const steps = [...state.steps.values()]
+  if (usage && steps.every(step=>step.cachedInputTokens !== undefined))
+    usage.cachedInputTokens = steps.reduce((sum, step)=>sum + step.cachedInputTokens!,0)
+  return usage
 }
 
 export function openCodeTurnUsage(

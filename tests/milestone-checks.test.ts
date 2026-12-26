@@ -61,3 +61,33 @@ it.skipIf(!supported)('requires real changed Playwright coverage and rejects ski
     expect((await check([testFile])).status).toBe('failed')
   }finally{await rm(checkout,{recursive:true,force:true})}
 },90000)
+
+it.skipIf(!supported)('captures mobile overflow and sanitized browser diagnostics before and after repair',async(context)=>{
+  const {chromium}=await import('@playwright/test')
+  const {existsSync}=await import('node:fs')
+  if(!existsSync(chromium.executablePath()))context.skip('Chromium is unavailable')
+  const {verifySelection}=await import('../apps/server/src/milestoneChecks')
+  const checkout=await mkdtemp(join(tmpdir(),'synapse-visual-'))
+  const check=async(html:string)=>{
+    const frames:import('../packages/shared/src/verification').VisualEvidence[]=[]
+    await writeFile(join(checkout,'index.html'),'<!DOCTYPE html><html lang="en"><title>Preview</title><body>'+html+'</body></html>')
+    const result=await verifySelection(process.cwd(),checkout,[],new AbortController().signal,['visual'],'',frames)
+    return {...result,frames}
+  }
+  try {
+    const broken=await check('<button style="width:700px"></button><script>console.error("private log"); throw Error("private JS")</script>')
+    expect(broken.status).toBe('failed')
+    expect(broken.summary).toContain('button-name')
+    expect(broken.summary).toContain('390px')
+    expect(broken.summary).toContain('Horizontal overflow')
+    expect(broken.summary).not.toContain('private')
+    expect(broken.frames).toMatchObject([
+      {width:1280,overflow:false,errors:2,pageErrors:1},
+      {width:390,overflow:true,errors:2,pageErrors:1,rules:['button-name']},
+    ])
+    const fixed=await check('<button>Save</button>')
+    expect(fixed.status,fixed.summary).toBe('passed')
+    expect(fixed.frames).toHaveLength(2)
+    expect(fixed.frames[0].image).not.toEqual(broken.frames[0].image)
+  }finally{await rm(checkout,{recursive:true,force:true})}
+},90000)

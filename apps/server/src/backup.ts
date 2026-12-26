@@ -1,3 +1,4 @@
+import {roleRouting} from './roleRouting'
 import {milestoneLimits} from './milestoneLimits'
 import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -49,6 +50,7 @@ const milestone = z.strictObject({
   verdict: z.enum(['approved','changes','unverified']).optional(),
   phaseTimes: phaseTimes.optional(),
   checkpoint: z.strictObject({
+    routing: roleRouting.optional(),
     phaseTimes: phaseTimes.optional(),
     checkSummary: z.string().max(800).optional(),
     step: phases, ...milestoneLimits.shape, commit:z.string().regex(TEAM_SHA).optional(), goalHash:digest,
@@ -268,14 +270,16 @@ function parseSession(data: string): Session {
   }
   const session: Session = { changedFiles, id: s.id, projectId: s.projectId, title: s.title, provider: s.provider as Provider, model: s.model, externalId: s.externalId, status: s.status as Status, context, updated: s.updated, writable: s.writable, location: s.location }
   if (s.usage !== undefined) {
-    const {scope, inputTokens, outputTokens, costUsd} = rec(s.usage)
+    const {scope, inputTokens, outputTokens, cachedInputTokens, costUsd} = rec(s.usage)
     if ((scope !== 'turn' && scope !== 'thread') ||
         typeof inputTokens !== 'number' || !Number.isSafeInteger(inputTokens) || inputTokens < 0 ||
+        (cachedInputTokens !== undefined && (typeof cachedInputTokens !== 'number' || !Number.isSafeInteger(cachedInputTokens) ||
+          cachedInputTokens < 0 || cachedInputTokens > inputTokens)) ||
         typeof outputTokens !== 'number' || !Number.isSafeInteger(outputTokens) || outputTokens < 0 ||
         (costUsd !== undefined && (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd <= 0))) {
       fail('Backup usage data is invalid.')
     }
-    session.usage = {scope, inputTokens, outputTokens, ...(costUsd === undefined ? {} : {costUsd})}
+    session.usage = {scope, inputTokens, outputTokens, ...(cachedInputTokens === undefined ? {} : {cachedInputTokens}), ...(costUsd === undefined ? {} : {costUsd})}
   }
   const pinned = optionalFlag(s.pinned)
   const archived = optionalFlag(s.archived)

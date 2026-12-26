@@ -180,7 +180,7 @@ describe('provider usage parsers', () => {
       subtype: 'success',
       session_id: 'grok-1',
       usage: { inputTokens: 10, outputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: 2, reasoningTokens: 9, costUsd: 1.25 },
-    }, 'grok-1')).toEqual({ inputTokens: 15, outputTokens: 4, scope: 'turn' })
+    }, 'grok-1')).toEqual({ cachedInputTokens: 3, inputTokens: 15, outputTokens: 4, scope: 'turn' })
   })
 
   it('rejects invalid, unknown, and mismatched Grok usage', () => {
@@ -222,7 +222,7 @@ describe('provider usage parsers', () => {
       tokens: { input: 5, output: 2, reasoning: 3, cache: { read: 4, write: 1 } },
       cost: 0.02,
     }, 'ses_1')
-    expect(first).toEqual({ inputTokens: 10, outputTokens: 5, scope: 'turn', costUsd: 0.02 })
+    expect(first).toEqual({ cachedInputTokens: 4, inputTokens: 10, outputTokens: 5, scope: 'turn', costUsd: 0.02 })
     expect(openCodeTurnUsage(state, { type: 'step_finish', sessionID: 'ses_1' }, {
       id: 'step-1', sessionID: 'ses_1', type: 'step-finish',
       tokens: { input: 50, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 9,
@@ -231,7 +231,7 @@ describe('provider usage parsers', () => {
       id: 'step-2', sessionID: 'ses_1', type: 'step-finish',
       tokens: { input: 1, output: 1, reasoning: 1, cache: { read: 0, write: 0 } },
     }, 'ses_1')
-    expect(second).toEqual({ inputTokens: 11, outputTokens: 7, scope: 'turn' })
+    expect(second).toEqual({ cachedInputTokens: 4, inputTokens: 11, outputTokens: 7, scope: 'turn' })
     expect(openCodeTurnUsage(state, { type: 'step_finish', sessionID: 'ses_other' }, {
       id: 'step-3', sessionID: 'ses_other', type: 'step-finish',
       tokens: { input: 1, output: 1 }, cost: 0.01,
@@ -261,7 +261,7 @@ describe('Grok usage reporting', () => {
       '--model', 'grok-4.7', '--reasoning-effort', 'xhigh', '--output-format', 'stream-json',
       '--no-subagents', '--no-memory', '--permission-mode', 'default', '-p',
     ])
-    expect(usages).toEqual([{ inputTokens: 16, outputTokens: 6, scope: 'turn' }])
+    expect(usages).toEqual([{ cachedInputTokens: 4, inputTokens: 16, outputTokens: 6, scope: 'turn' }])
     expect(messages).toEqual(['Hello'])
   })
 
@@ -334,8 +334,8 @@ describe('OpenCode usage reporting', () => {
     await runCli(job({ hooks: h, session: session({ provider: 'opencode', model: '', writable: true }) }))
     expect(spawnState.calls[0]?.args).toEqual(['run', '--format', 'json', '--agent', 'build'])
     expect(usages).toEqual([
-      { inputTokens: 10, outputTokens: 5, scope: 'turn', costUsd: 0.01 },
-      { inputTokens: 13, outputTokens: 6, scope: 'turn', costUsd: 0.04 },
+      { cachedInputTokens: 4, inputTokens: 10, outputTokens: 5, scope: 'turn', costUsd: 0.01 },
+      { cachedInputTokens: 5, inputTokens: 13, outputTokens: 6, scope: 'turn', costUsd: 0.04 },
     ])
     expect(events).toContainEqual({ type: 'tool', text: 'read' })
     expect(events.some(event => event.text.includes('SECRET_TOOL_PAYLOAD'))).toBe(false)

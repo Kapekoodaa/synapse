@@ -55,7 +55,7 @@
 }
 .mission textarea,
 .mission select,
-.mission input:not([type='checkbox']) {
+.mission input:not([type='checkbox'], [type='range']) {
   min-width: 0;
   max-width: 100%;
   font-size: var(--type-control);
@@ -178,22 +178,19 @@
 .mission-checks input[type='text'] {
   width: 100%;
 }
-.mission-evidence section > div {
+.mission-strategy {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.mission-strategy label {
   display: grid;
-  grid-template-columns: 2fr 1fr;
-  gap: 12px;
+  gap: 4px;
 }
-.mission-evidence figure {
-  margin: 0;
-  min-width: 0;
-}
-.mission-evidence img {
-  width: 100%;
-  border-radius: 6px;
-  max-height: 55vh;
-  object-fit: contain;
-}
-.mission-evidence figcaption {
+.mission-strategy span {
+  flex: 1 1 240px;
   color: var(--muted);
-  font-size: var(--type-caption);
 }

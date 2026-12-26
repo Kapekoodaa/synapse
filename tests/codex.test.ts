@@ -22,6 +22,10 @@ const send=o=>process.stdout.write(JSON.stringify(o)+'\\n')
 ${protocolLog}
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);log(m)
+  if ((m.method==='thread/start'||m.method==='thread/resume') && m.params.model!=='m') {
+    send({id:2,error:{message:'Unexpected model'}})
+    return
+  }
   if(m.method==='initialize')send({id:1})
   else if(m.method==='thread/start'||m.method==='thread/resume')send({id:2,result:{thread:{id:replyThread}}})
   else if(m.method==='thread/list')send({id:2,result:{data:[{id:'${LISTED}',cwd:(m.params&&m.params.cwd)||'',updatedAt:42,name:'Saved'}]}})

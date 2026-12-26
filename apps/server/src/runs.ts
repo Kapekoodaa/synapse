@@ -35,9 +35,14 @@ export class Runs {
   readonly balancer = new Balancer()
   private live = new Map<string, Live>()
   private roadmapBudgets = new Map<string, () => number | undefined>()
-  watchRoadmap(id: string, remaining: () => number | undefined) {
+  private stalledWorkers = new Map<string, Set<string>>()
+  watchRoadmap(id: string, remaining: () => number | undefined, stalled: Set<string>) {
+    this.stalledWorkers.set(id,stalled)
     this.roadmapBudgets.set(id, remaining)
-    return () => this.roadmapBudgets.delete(id)
+    return () => {
+      this.stalledWorkers.delete(id)
+      this.roadmapBudgets.delete(id)
+    }
   }
   private pending = new Map<string, { entryId: number; resolve: (allow: boolean) => void }>()
 
@@ -151,7 +156,9 @@ export class Runs {
       team.priorTokens = (team.priorTokens ?? 0) + usage.inputTokens + usage.outputTokens
     }
     session.status = 'running'
-    delete session.usage
+    // Thread usage is cumulative. Keep its last report until the next one arrives
+    // so a resumed lead cannot temporarily restore spent roadmap allowance.
+    if (usage?.scope !== 'thread') delete session.usage
     this.emit({type: 'stream', sessionId: session.id, text: ''})
   }
 
@@ -329,6 +336,9 @@ export class Runs {
       drop = () => this.dropStream(session.id, abort)
       abort.signal.addEventListener('abort', drop, { once: true })
       const hooks: Hooks = {
+        stalled: () => {
+          if (roadmap && this.owned(session.id, abort)) this.stalledWorkers.get(roadmap.id)?.add(session.id)
+        },
         usage: usage => {
           if (!this.owned(session.id, abort)) return
           const current = this.store.session(session.id)

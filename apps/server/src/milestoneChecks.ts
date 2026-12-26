@@ -1,6 +1,6 @@
 import {browserCheck} from './browserCheck'
 import {homedir} from 'node:os'
-import type {Verification,VisualEvidence} from '../../../packages/shared/src/verification'
+import {frameSummary,type Verification,type VisualEvidence} from '../../../packages/shared/src/verification'
 import {visualProbe} from './visualProbe'
 import {spawn} from 'node:child_process'
 import {lstat} from 'node:fs/promises'
@@ -8,6 +8,17 @@ import {join} from 'node:path'
 
 export type CheckResult = {status:'passed'|'failed'|'unavailable'; summary:string}
 type Command = {name:string; args:string[]; executable?:string; browser?:boolean; playwright?:boolean; frames?:VisualEvidence[]}
+
+// The preview and its dependencies are project code. Only allow known axe
+// identifiers in agent feedback. Never include selectors, page content or logs.
+const knownRules = new Set([
+  'aria-allowed-attr','aria-hidden-focus','aria-input-field-name','aria-required-attr',
+  'aria-required-children','aria-required-parent','aria-roles','aria-valid-attr',
+  'aria-valid-attr-value','button-name','color-contrast','document-title','duplicate-id-aria',
+  'frame-title','html-has-lang','html-lang-valid','image-alt','input-button-name',
+  'input-image-alt','label','link-name','meta-viewport','nested-interactive','scrollable-region-focusable',
+  'select-name','svg-img-alt','valid-lang',
+])
 
 // Only explicit argument vectors, never shell strings or the caller's environment.
 // Never give tests a writable checkout or retry outside the sandbox.
@@ -51,10 +62,14 @@ async function execute(command:Command, checkout:string, modules:string, signal:
         for(const line of output.split('\n')){
           if(!line.startsWith('SYNAPSE_FRAME ')||command.frames.length>=2)continue
           try{
-            const {width,height,errors,overflow,violations,image}=JSON.parse(line.slice(14))
+            const {width,height,errors,overflow,violations,image,rules,pageErrors,overflowPx}=JSON.parse(line.slice(14))
             if(!((width===1280&&height===800)||(width===390&&height===844))||!Number.isSafeInteger(errors)||errors<0||
               (violations!==null&&(!Number.isSafeInteger(violations)||violations<0))||typeof overflow!=='boolean'||typeof image!=='string'||image.length>800000||!/^\/9j\/[a-zA-Z0-9+/]+=*$/.test(image))continue
-            command.frames.push({width,height,errors,overflow,violations,image})
+            command.frames.push({width,height,errors,overflow,violations,image,
+              pageErrors:Number.isSafeInteger(pageErrors)&&pageErrors>=0&&pageErrors<=errors?pageErrors:undefined,
+              overflowPx:Number.isSafeInteger(overflowPx)&&overflowPx>1&&overflow?overflowPx:undefined,
+              rules:Array.isArray(rules)&&violations?rules.filter(rule=>knownRules.has(rule)).slice(0,4):[],
+            })
           }catch{/* malformed evidence is never accepted */}
         }
         success=success&&new Set(command.frames.map(f=>f.width)).size===2&&command.frames.every(f=>!f.errors&&!f.overflow&&!f.violations)
@@ -68,7 +83,9 @@ async function execute(command:Command, checkout:string, modules:string, signal:
         ? [...output.matchAll(/\.test\.[cm]?[jt]sx?:(\d{1,7}):(\d{1,7})/g)].slice(0,4).map(m=>'at '+m[1]+','+m[2])
         : []
       const status = unavailable ? 'unavailable' : success ? 'passed' : 'failed'
-      const evidence=command.frames?.map(f=>f.width+'px '+f.errors+' errors '+(f.violations===null?'axe unavailable':f.violations+' serious accessibility issues')+(f.overflow?' overflow':''))??[]
+      const evidence=command.frames?.map(f=>f.width+'px '+frameSummary(f))??[]
+      if(command.frames&&new Set(command.frames.map(f=>f.width)).size!==2)
+        evidence.push('Incomplete screenshots. Check the Vite build, preview startup and Chromium installation.')
       resolve({status,summary:[command.name,status,...count?['('+count+' tests)']:[],...details,...codes,...locations,...evidence].join(' ')})
     })
   })

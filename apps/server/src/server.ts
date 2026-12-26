@@ -125,7 +125,7 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    reply.header('X-Content-Type-Options','nosniff')
     .header('Referrer-Policy','no-referrer')
     .header('Cache-Control','no-store')
-    .header('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; connect-src 'self' "+origin.replace('http:', 'ws:')+"; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+    .header('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; connect-src 'self' "+origin.replace('http:', 'ws:')+"; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
    if('http://'+req.headers.host!==origin||(req.headers.origin&&req.headers.origin!==origin)){
      return reply.code(403).send({error:'Invalid origin'})
    }
@@ -349,8 +349,9 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    return maps.review(map)
  })
  post('roadmap/:id',roadmapCommand,(input,project)=>{
-   const provider=input.action==='start'?input.plan.provider:maps.get(project)?.provider
-   if((input.action==='start'||input.action==='resume')&&(!provider||!installed[provider]))throw new Error('Connect the requested provider first.')
+   const settings=input.action==='start'?input.plan:maps.get(project)
+   const provider=settings?.provider
+   if((input.action==='start'||input.action==='resume')&&(!provider||!installed[provider]||Object.values(settings?.routing??{}).some(r=>!installed[r.provider])))throw new Error('Connect the requested provider first.')
    return maps.command(id.parse(project),input)
  })
  post('roadmap/:id/plan',proposal,(input,project)=>{
