@@ -253,11 +253,6 @@ async function isolateCodex(page: Page, previewGrok = false): Promise<void> {
   })
 }
 
-async function ensureSidebar(page: Page): Promise<void> {
-  const open = page.getByRole('button', {name: 'Open sidebar'})
-  if (await open.isVisible()) await open.click()
-}
-
 async function openWorkspace(page: Page, previewGrok = false): Promise<string[]> {
   const errors: string[] = []
   page.on('pageerror', error => {errors.push(error.message)})
@@ -265,7 +260,6 @@ async function openWorkspace(page: Page, previewGrok = false): Promise<string[]>
   await page.goto(appUrl)
   await expect(page.locator('.topbar-crumb')).toBeVisible()
   await expect(page.getByText('Loading workspace…')).toHaveCount(0)
-  await ensureSidebar(page)
   await expect(page.getByLabel('Project', {exact: true})).toBeEnabled()
   await page.getByLabel('Project', {exact: true}).selectOption(projectId)
   await expect(page.locator('.topbar-crumb')).toContainText(PROJECT)
@@ -277,7 +271,6 @@ function mission(page: Page) {
 }
 
 async function openMission(page: Page): Promise<Locator> {
-  await ensureSidebar(page)
   await page.getByRole('navigation', {name: 'Project tools'}).getByRole('button', {name: 'Mission Control', exact: true}).click()
   const dialog = mission(page)
   await expect(dialog).toBeVisible()
@@ -546,9 +539,10 @@ test('shows the empty attention state and keeps the filter usable at 390 by 844'
   await stopLiveSessions()
   await resetControlDir()
   await page.setViewportSize({width: 1536, height: 864})
-  // React handles resize asynchronously. Wait for the desktop rail before
-  // opening Mission Control so the mobile drawer toggle cannot disappear mid-click.
-  await expect(page.getByRole('complementary', {name: 'Project navigation'})).toBeVisible()
+  // The sidebar container exists at both widths. The desktop rail appears
+  // only once React has removed the mobile drawer toggle.
+  await expect(page.getByRole('button', {name: 'Open sidebar'})).toHaveCount(0)
+  await expect(page.getByRole('navigation', {name: 'Project tools'})).toBeVisible()
   dialog = await startTwoStepRoadmap(page, GOAL_HOLD, STEP_HOLD)
   await waitForControlFile('ready-hold')
   await expect(progress(dialog).locator('.roadmap-progress-step.running')).toHaveCount(1, {timeout: 20_000})
