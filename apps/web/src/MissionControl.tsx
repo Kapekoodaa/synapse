@@ -1,5 +1,6 @@
 import { RoadmapHandoff } from './RoadmapHandoff'
 import { memoryIndex } from './projectMemory'
+import { MissionSection } from './MissionSection'
 import { matchesRef } from './StepMemories'
 import type { Note } from '../../../packages/shared/src/model'
 import { runAllowance } from '../../../packages/shared/src/runAllowance'
@@ -530,8 +531,7 @@ export default function MissionControl({
             {map.message}
           </div>
           {map.steps.some((s) => s.memories?.length) && (
-            <details>
-              <summary>Attached project memories</summary>
+            <MissionSection label="Attached project memories">
               {map.steps.map((s, i) =>
                 s.memories?.map((ref) => (
                   <p key={i + ref.id}>
@@ -550,7 +550,7 @@ export default function MissionControl({
                     Remove unfinished steps’ memories
                   </button>
                 )}
-            </details>
+            </MissionSection>
           )}
           {map.checks && <div className="muted">{map.checks}</div>}
           {map.visualReady && evidence && <VisualGallery evidence={evidence} />}
@@ -560,8 +560,7 @@ export default function MissionControl({
             <RoadmapHandoff key={map.id + map.status} map={map} onSave={onSaveMemory} />
           )}
           {!!retired.length && (
-            <details>
-              <summary>Previous worktree locations · {retired.length}</summary>
+            <MissionSection label={<>Previous worktree locations · {retired.length}</>}>
               <p className="muted">
                 These attempts are outside the current patch. Check each folder for unsaved work before
                 removing it.
@@ -574,11 +573,10 @@ export default function MissionControl({
                   <code>{member.location}</code>
                 </div>
               ))}
-            </details>
+            </MissionSection>
           )}
           {!!map.history?.length && (
-            <details>
-              <summary>Run history · {map.history.length}</summary>
+            <MissionSection label={<>Run history · {map.history.length}</>}>
               {map.history
                 .slice()
                 .reverse()
@@ -593,11 +591,10 @@ export default function MissionControl({
                     )}
                   </div>
                 ))}
-            </details>
+            </MissionSection>
           )}
           {map.snapshot && (
-            <details>
-              <summary>Integration checkout</summary>
+            <MissionSection label="Integration checkout">
               <code>{map.snapshot.location}</code>
               {map.rollback && ['ready', 'paused'].includes(map.status) && (
                 <button
@@ -608,7 +605,7 @@ export default function MissionControl({
                   Roll back last wave
                 </button>
               )}
-            </details>
+            </MissionSection>
           )}
           {review && (
             <div className="mission-preview">

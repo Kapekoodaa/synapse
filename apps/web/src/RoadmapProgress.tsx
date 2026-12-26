@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { MissionSection } from './MissionSection'
 import { active, type Session, type Status, type Usage } from '../../../packages/shared/src/model'
 import type { Roadmap } from '../../../packages/shared/src/roadmap'
 import { StatusIcon } from './icons'
@@ -203,11 +203,7 @@ export function RoadmapProgressView({
                   </ul>
                 )}
                 {handoff && (
-                  <details className="roadmap-progress-handoff">
-                    <summary>
-                      Handoff for step {number}
-                      <ChevronRight size={14} aria-hidden />
-                    </summary>
+                  <MissionSection className="roadmap-progress-handoff" label={'Handoff for step ' + number}>
                     {report && (
                       <pre className="roadmap-progress-report" dir="ltr">
                         {report}
@@ -222,7 +218,7 @@ export function RoadmapProgressView({
                         ))}
                       </ul>
                     )}
-                  </details>
+                  </MissionSection>
                 )}
               </li>
             )

@@ -1,3 +1,4 @@
+import { MissionSection } from './MissionSection'
 import { useState } from 'react'
 import { Monitor, Smartphone } from 'lucide-react'
 import { frameSummary, type VisualEvidence } from '../../../packages/shared/src/verification'
@@ -12,8 +13,7 @@ export function VisualGallery({ evidence }: { evidence: Evidence }) {
   )
   const [view, setView] = useState<(typeof views)[number]>('Compare')
   return (
-    <details className="visual-gallery">
-      <summary>Visual evidence</summary>
+    <MissionSection className="visual-gallery" label="Visual evidence">
       <div className="visual-controls">
         <div role="group" aria-label="Preview viewport">
           <button type="button" aria-pressed={width === 1280} onClick={() => setWidth(1280)}>
@@ -55,6 +55,6 @@ export function VisualGallery({ evidence }: { evidence: Evidence }) {
           )
         })}
       </div>
-    </details>
+    </MissionSection>
   )
 }

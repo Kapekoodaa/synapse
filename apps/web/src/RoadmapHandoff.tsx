@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Roadmap } from '../../../packages/shared/src/roadmap'
+import { MissionSection } from './MissionSection'
 import { roadmapMemory } from './roadmapMemory'
 
 export function RoadmapHandoff({ map, onSave }: { map: Roadmap; onSave: (body: string) => Promise<string> }) {
@@ -20,8 +21,7 @@ export function RoadmapHandoff({ map, onSave }: { map: Roadmap; onSave: (body: s
     }
   }
   return (
-    <details className="roadmap-memory">
-      <summary>Save roadmap as memory</summary>
+    <MissionSection className="roadmap-memory" label="Save roadmap as memory">
       {saved ? (
         <p role="status">Saved to {saved}</p>
       ) : (
@@ -44,6 +44,6 @@ export function RoadmapHandoff({ map, onSave }: { map: Roadmap; onSave: (body: s
           </button>
         </>
       )}
-    </details>
+    </MissionSection>
   )
 }

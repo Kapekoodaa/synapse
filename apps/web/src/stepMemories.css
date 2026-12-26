@@ -10,14 +10,6 @@
   padding-top: 9px;
   border-top: 1px solid var(--line);
 }
-.step-memories summary,
-.roadmap-memory summary {
-  cursor: pointer;
-}
-.step-memories summary svg {
-  vertical-align: middle;
-  margin-inline: 3px;
-}
 .step-memories p,
 .step-memories small,
 .step-memory-count,
@@ -37,7 +29,7 @@
   padding-block: 9px;
   border-bottom: 1px solid var(--line);
 }
-.memory-choice.attached summary {
+.memory-choice.attached .mission-toggle {
   color: var(--accent);
 }
 .memory-options {

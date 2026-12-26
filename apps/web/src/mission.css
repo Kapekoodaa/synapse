@@ -142,8 +142,29 @@
   max-height: 42dvh;
   overflow: auto;
 }
-.mission details > summary {
-  cursor: pointer;
+.mission-toggle {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 5px;
+  min-height: 28px;
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.mission-toggle > span {
+  min-width: 0;
+}
+.mission-toggle > span svg {
+  vertical-align: middle;
+}
+.mission-toggle[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.mission-toggle:hover {
+  color: var(--accent);
 }
 .mission .error {
   margin-top: 10px;

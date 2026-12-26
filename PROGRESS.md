@@ -12,6 +12,10 @@ Completed work stays integrated. An editable handoff lets users save verified
 work as a new project memory. A live Grok team built the summary helper and
 tests in a detached copy, including a real recovery from a Verifier tool loop.
 
+Mission Control uses buttons with an expanded state for collapsible sections.
+The Linux desktop exposed the old summary controls without an accessibility
+action. Verify both keyboard and desktop activation when editing these panels.
+
 ## Alpha 14 · Autopilot
 
 Mission Control supports supervised, assisted and bounded autonomous execution.

@@ -179,36 +179,22 @@
 .roadmap-progress-handoff {
   margin-top: 8px;
 }
-.roadmap-progress-handoff summary {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.roadmap-progress-handoff .mission-toggle {
   width: fit-content;
-  min-height: 28px;
-  cursor: pointer;
-  list-style: none;
   color: var(--muted);
   border-radius: 5px;
 }
-.roadmap-progress-handoff summary::-webkit-details-marker {
-  display: none;
-}
-.roadmap-progress-handoff summary:hover {
+.roadmap-progress-handoff .mission-toggle:hover,
+.roadmap-progress-handoff .mission-toggle[aria-expanded='true'] {
   color: var(--text);
 }
-.roadmap-progress-handoff summary:focus-visible,
+.roadmap-progress-handoff .mission-toggle:focus-visible,
 .roadmap-progress-open:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.roadmap-progress-handoff[open] summary {
-  color: var(--text);
-}
-.roadmap-progress-handoff summary svg {
+.roadmap-progress-handoff .mission-toggle svg {
   transition: transform 160ms ease-in-out;
-}
-.roadmap-progress-handoff[open] summary svg {
-  transform: rotate(90deg);
 }
 .roadmap-progress-report,
 .roadmap-progress-files {
@@ -269,7 +255,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .roadmap-progress-handoff summary svg {
+  .roadmap-progress-handoff .mission-toggle svg {
     transition: none;
   }
 }
@@ -279,7 +265,7 @@
   .roadmap-progress-empty {
     border: 1px solid ButtonText;
   }
-  .roadmap-progress-handoff summary:focus-visible,
+  .roadmap-progress-handoff .mission-toggle:focus-visible,
   .roadmap-progress-open:focus-visible {
     outline-color: Highlight;
   }
