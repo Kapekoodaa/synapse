@@ -139,6 +139,9 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
       state.repeats = lookup && lookup === state.lastLookup ? (state.repeats ?? 0) + 1 : 1
       state.lastLookup = lookup
       if (state.tools > 2 * grokTurns(job) || state.repeats >= 5) {
+        if (job.session.planningRoadmap) {
+          throw new Error('Grok reached the planning tool limit before returning a draft.')
+        }
         job.hooks.stalled?.()
         throw new Error('Grok tool limit reached. Inspect the worktree and narrow the assignment before resuming.')
       }
@@ -200,6 +203,7 @@ function managedGrok(job: Job) {
 // Grok can report an entire tool loop only at exit. Limit the loop itself
 // and shorten it near exhaustion. This is a dispatch heuristic, not billing.
 function grokCoordinator(job: Job) {
+  if (job.session.planningRoadmap) return true
   const team=job.session.team
   return team?.workflow==='milestone' && team.index===0 &&
     (team.phase==='planning' || team.phase==='synthesizing')
@@ -249,7 +253,14 @@ function focusedAssignment(job: Job): string {
   return 'Work directly on the named targets. For a new file with a complete contract, write it immediately. Only inspect the exact types or adjacent code you need. Batch independent reads. Do not search for examples, read back a successful edit, or repeat repository discovery. Check the requested edge cases against the change, then finish.'
 }
 
+const roadmapRules = [
+  'Draft a roadmap from the supplied goal only. Do not call tools or inspect the repository.',
+  'Workers will locate and verify the relevant files. Do not invent file paths or claim any checks ran.',
+  'Return the requested JSON array immediately, with no prose or Markdown.',
+].join(' ')
+
 function grokPrompt(job: Job) {
+  if (job.session.planningRoadmap) return roadmapRules + '\n' + job.prompt
   const tools = grokTools(job).split(',').join(', ')
   return [
     grokCoordinator(job)
@@ -277,7 +288,9 @@ function grokArgs(job: Job): string[] {
     // Plan mode may end at a plan approval in a noninteractive session.
     // Use an explicit read-only tool set for non-writers instead.
     args.push('--max-turns', String(grokTurns(job)), '--no-plan', '--tools', grokTools(job))
-    if (job.direct) {
+    if (job.session.planningRoadmap) {
+      args.push('--rules', roadmapRules, '--verbatim')
+    } else if (job.direct) {
       // Only fixed role guidance belongs on the command line. The user's
       // request, attached notes and review evidence stay on stdin.
       args.push('--rules', focusedAssignment(job))
@@ -389,7 +402,7 @@ async function launch(job: Job, provider: Provider): Promise<void | 'disconnecte
   if(protocolError)throw protocolError
   if (code === 0 && !state.session)throw new Error('No session ID was returned. Check provider sign-in and version.')
   if (state.text && state.session) {
-    if (provider === 'grok' && (state.afterTool || (!state.completed && job.session.team?.workflow === 'milestone'))) {
+    if (provider === 'grok' && (state.afterTool || (!state.completed && managedGrok(job)))) {
       job.hooks.event('info', state.text)
     }
     else job.hooks.message(state.text)

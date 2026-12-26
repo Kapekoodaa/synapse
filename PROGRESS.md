@@ -9,6 +9,15 @@ Provider selection uses a real disclosure button so the Linux accessibility brid
 can activate it. Opening the combined diff moves focus to the patch preview.
 Keep the actual approval and Apply checks in the server.
 
+### Grok roadmap draft follow-up
+
+Draft with agent now gives Grok the objective and a four-turn planning limit.
+Only Read is available as a fallback. Workers retain their own tool permissions.
+Two real Agent Wall drafts through the browser returned five and three steps in
+26 and 27 seconds, both with zero tool calls. No worker runs were started.
+Failed drafts show the first recorded cause beside the controls and keep edits.
+The browser regression covers manual recovery with Tune locally.
+
 ## Alpha 16 · Smarter orchestration
 
 Mission Control can tune a plan locally from tracked path names. Users can review file hints,

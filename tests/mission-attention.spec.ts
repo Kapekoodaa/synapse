@@ -729,3 +729,38 @@ test('keeps collapsed steps light and finds memories beyond the first page', asy
   await expect(picker.locator('pre')).toHaveCount(0)
   expect(errors).toEqual([])
 })
+
+test('shows why a Grok draft failed, keeps edits and allows local recovery', async ({page}) => {
+  const errors = await openWorkspace(page, true)
+  const dialog = await openEditor(page)
+  const session = {id:'draft-failed', projectId, provider:'grok', status:'error', planningRoadmap:true}
+  await page.route('**/api/roadmap/*/plan', route => route.fulfill({json:session}))
+  await page.route('**/api/workspace', async route => {
+    const response = await route.fetch()
+    const data = await response.json() as Snapshot
+    await route.fulfill({response,json:{...data,providers:{...data.providers,grok:true},sessions:[...data.sessions,session]}})
+  })
+  const reason = 'Grok reached the planning tool limit before returning a draft.'
+  await page.route('**/api/events/draft-failed', route => route.fulfill({json:[
+    {type:'info',text:'Internal detail'}, {type:'error',text:reason}, {type:'error',text:'CLI exited with code 1'},
+  ]}))
+  await dialog.getByLabel('Roadmap provider').selectOption('grok')
+  const goal = dialog.getByLabel('What should the team build?')
+  const step = dialog.getByLabel('Step 1',{exact:true})
+  await goal.fill('Improve the agent wall')
+  await step.fill('Show individual elapsed times')
+  await dialog.getByRole('button',{name:'Draft with agent'}).click()
+  const alert = dialog.getByRole('alert')
+  await expect(alert).toContainText(reason)
+  await expect(alert).not.toContainText('Internal detail')
+  await expect(alert).toBeInViewport()
+  await expect(goal).toHaveValue('Improve the agent wall')
+  await expect(step).toHaveValue('Show individual elapsed times')
+  await page.setViewportSize({width:390,height:844})
+  await expectNoHorizontalOverflow(dialog)
+  await dialog.getByRole('button',{name:'Tune locally'}).click()
+  await expect(alert).toHaveCount(0)
+  await expect(dialog.getByLabel(/Use local assignments/)).toBeVisible()
+  await expect(step).toHaveValue('Show individual elapsed times')
+  expect(errors).toEqual([])
+})

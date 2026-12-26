@@ -174,8 +174,22 @@ export default function MissionControl({
           timer = window.setTimeout(read, 1800)
           return
         }
-        if (session?.status !== 'complete') throw new Error('Planning stopped. You can edit steps manually.')
+        if (!session) throw new Error('Planning session unavailable. Retry the draft or edit steps manually.')
+        if (session.status === 'stopped') throw new Error('Planning stopped. Your steps are unchanged.')
         const events = await api<Entry[]>('events/' + session.id)
+        if (!live) return
+        if (session.status !== 'complete') {
+          // The provider may emit a generic exit error after the specific cause.
+          const reason = events
+            .find((e) => e.type === 'error' && e.text.trim())
+            ?.text.trim()
+            .slice(0, 400)
+          const recovery =
+            plan.steps.length > 1 && plan.steps.some((step) => !step.text.trim())
+              ? 'Fill in the blank steps to tune locally, or retry the draft.'
+              : 'Try Tune locally or edit the steps manually.'
+          throw new Error((reason || 'Planning ended without a draft.') + ' ' + recovery)
+        }
         const steps = parseRoadmapDraft(events.filter((e) => e.type === 'agent').at(-1)?.text ?? '')
         if (live) patch({ steps })
       } catch (e) {
@@ -373,6 +387,11 @@ export default function MissionControl({
                 Use project plan
               </button>
             </div>
+            {error && (
+              <div role="alert" className="error">
+                {error}
+              </div>
+            )}
             <p className="muted">
               Draft replaces the steps. Tune locally suggests roles, files and checks without calling a model.
               {overview && (
@@ -767,7 +786,7 @@ export default function MissionControl({
       ) : (
         <p>Loading roadmap…</p>
       )}
-      {error && (
+      {!editing && error && (
         <div role="alert" className="error">
           {error}
         </div>

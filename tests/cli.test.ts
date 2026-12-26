@@ -608,3 +608,39 @@ describe('direct Grok writing', () => {
     expect(spawnState.children[0].prompt?.includes('cannot be inspected')).toBe(tools==='Read,Edit,Write')
   })
 })
+
+describe('Grok roadmap drafting', () => {
+  const planner = () => session({writable:false, planningRoadmap:true})
+  it('uses the goal on stdin without broad discovery, edits or a milestone review prompt', async () => {
+    const draft = '[{"text":"Build","after":[],"tests":true,"checkpoint":false}]'
+    spawnState.scripts.push({stdout:[
+      {type:'system',session_id:'draft'},
+      {type:'result',session_id:'draft',subtype:'success',result:draft},
+    ].map(event=>JSON.stringify(event)).join('\n')+'\n',code:0})
+    const {h,messages}=hooks()
+    await runCli(job({hooks:h,session:planner(),prompt:'Private project goal'}))
+    const args=spawnState.calls[0].args
+    expect(args[args.indexOf('--tools')+1]).toBe('Read')
+    expect(args[args.indexOf('--max-turns')+1]).toBe('4')
+    expect(args[args.indexOf('--permission-mode')+1]).toBe('dontAsk')
+    expect(args[args.indexOf('--rules')+1]).toContain('Do not call tools')
+    expect(args.join(' ')).not.toContain('Private project goal')
+    expect(args).not.toContain('--allow')
+    expect(spawnState.children[0].prompt).toContain('Private project goal')
+    expect(spawnState.children[0].prompt).not.toContain('Review the supplied')
+    expect(messages).toEqual([draft])
+  })
+
+  it('reports the planning limit without recommending a nonexistent worktree', async () => {
+    spawnState.scripts.push({stdout:[
+      {type:'system',session_id:'draft'},
+      ...Array.from({length:9},(_,i)=>({type:'tool_call',subtype:'started',name:'read',input:{path:String(i)}})),
+    ].map(event=>JSON.stringify(event)).join('\n')+'\n',code:0})
+    const {h,events,messages}=hooks()
+    await runCli(job({hooks:h,session:planner()}))
+    expect(messages).toEqual([])
+    expect(events.filter(e=>e.type==='error')).toEqual([
+      {type:'error',text:'Grok reached the planning tool limit before returning a draft.'},
+    ])
+  })
+})
