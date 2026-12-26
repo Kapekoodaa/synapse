@@ -1,9 +1,13 @@
+import { RoadmapHandoff } from './RoadmapHandoff'
+import { memoryIndex } from './projectMemory'
+import { matchesRef } from './StepMemories'
+import type { Note } from '../../../packages/shared/src/model'
 import { runAllowance } from '../../../packages/shared/src/runAllowance'
 import { LiveAgents } from './LiveAgents'
 import { RolePicker, routingLabel } from './RolePicker'
 import { VisualGallery } from './VisualGallery'
 import { tokenCeiling } from '../../../packages/shared/src/roadmap'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, CirclePause, FileDiff, Layers, Play, Sparkles, X } from 'lucide-react'
 import {
   active,
@@ -34,6 +38,8 @@ type Props = {
   project: string
   name: string
   installed: Record<Provider, boolean>
+  onSaveMemory: (body: string) => Promise<string>
+  notes: Note[]
   sessions: Session[]
   canCheck: boolean
   onOpen: (id: string) => void
@@ -47,9 +53,12 @@ export default function MissionControl({
   name,
   installed,
   sessions,
+  notes,
+  onSaveMemory,
   canCheck,
   onOpen,
 }: Props) {
+  const memories = useMemo(() => memoryIndex(notes, sessions, project), [notes, sessions, project])
   const route = 'roadmap/' + encodeURIComponent(project)
   const [map, setMap] = useState<Roadmap | null>()
   const [fresh, setFresh] = useState(false)
@@ -58,7 +67,7 @@ export default function MissionControl({
   const [review, setReview] = useState<Review>()
   const [evidence, setEvidence] = useState<{ before: VisualEvidence[]; after: VisualEvidence[] }>()
   const [planner, setPlanner] = useState(drafts.get(project)?.planner)
-  const [confirm, setConfirm] = useState<'start' | 'resume' | 'rollback' | 'cancel' | 'apply'>()
+  const [confirm, setConfirm] = useState<'start' | 'resume' | 'rollback' | 'detach' | 'cancel' | 'apply'>()
   const [plan, setPlan] = useState<RoadmapPlan>(() => ({
     provider: providers.find((p) => installed[p]) ?? 'codex',
     model: '',
@@ -165,7 +174,17 @@ export default function MissionControl({
     }
   }, [planner])
   async function act(
-    action: 'start' | 'pause' | 'resume' | 'rollback' | 'cancel' | 'review' | 'apply' | 'propose' | 'import',
+    action:
+      | 'start'
+      | 'pause'
+      | 'resume'
+      | 'rollback'
+      | 'detach'
+      | 'cancel'
+      | 'review'
+      | 'apply'
+      | 'propose'
+      | 'import',
   ) {
     if (busy) return
     generation.current++
@@ -214,7 +233,10 @@ export default function MissionControl({
     (!plan.runChecks || (checks.length > 0 && (!checks.includes('custom') || !!plan.custom?.trim()))) &&
     plan.goal.trim() &&
     plan.steps.length &&
-    plan.steps.every((s) => s.text.trim()) &&
+    plan.steps.every(
+      (s) =>
+        s.text.trim() && (s.memories ?? []).every((ref) => memories.some((m) => matchesRef(m.note, ref))),
+    ) &&
     (plan.mode !== 'autopilot' || (plan.tokenBudget > 0 && plan.runChecks)) &&
     Object.values(plan.routing ?? {}).every((r) => installed[r.provider]) &&
     installed[plan.provider]
@@ -268,7 +290,13 @@ export default function MissionControl({
           <p className="muted">
             Drafting uses one read-only agent and replaces the steps below. Review them before starting.
           </p>
-          <RoadmapEditor steps={plan.steps} onChange={(steps) => patch({ steps })} disabled={disabled} />
+          <RoadmapEditor
+            memories={memories}
+            goal={plan.goal}
+            steps={plan.steps}
+            onChange={(steps) => patch({ steps })}
+            disabled={disabled}
+          />
           <RolePicker plan={plan} installed={installed} patch={patch} />
           <div className="mission-strategy">
             <label>
@@ -501,10 +529,36 @@ export default function MissionControl({
           <div role="status" className="mission-message">
             {map.message}
           </div>
+          {map.steps.some((s) => s.memories?.length) && (
+            <details>
+              <summary>Attached project memories</summary>
+              {map.steps.map((s, i) =>
+                s.memories?.map((ref) => (
+                  <p key={i + ref.id}>
+                    Step {i + 1} · {ref.path}{' '}
+                    {memories.some((m) => matchesRef(m.note, ref)) ? '' : ' · changed or missing'}
+                  </p>
+                )),
+              )}
+              {map.status === 'paused' &&
+                map.steps.some((s) => s.memories?.length && ['blocked', 'pending'].includes(s.state)) && (
+                  <button
+                    className="btn sm"
+                    disabled={busy || !!confirm}
+                    onClick={() => setConfirm('detach')}
+                  >
+                    Remove unfinished steps’ memories
+                  </button>
+                )}
+            </details>
+          )}
           {map.checks && <div className="muted">{map.checks}</div>}
           {map.visualReady && evidence && <VisualGallery evidence={evidence} />}
           <LiveAgents key={map.id} map={map} sessions={related} streams={streams} openTeam={onOpen} />
           <RoadmapProgress streams={streams} map={map} sessions={related} onOpen={onOpen} />
+          {(map.status === 'ready' || map.status === 'applied') && (
+            <RoadmapHandoff key={map.id + map.status} map={map} onSave={onSaveMemory} />
+          )}
           {!!retired.length && (
             <details>
               <summary>Previous worktree locations · {retired.length}</summary>
@@ -588,32 +642,41 @@ export default function MissionControl({
           <p>
             {confirm === 'apply'
               ? 'Apply the reviewed changes to ' + name + '? They will remain unstaged.'
-              : confirm === 'rollback'
-                ? 'Return to the checkpoint before the last integrated wave? Later attempts will return to pending. Worktrees are retained. Automatic Apply will be turned off.'
-                : confirm === 'cancel'
-                  ? 'Stop this roadmap permanently? Worktrees and agent history will be kept.'
-                  : (confirm === 'start'
-                      ? 'Start ' +
-                        plan.steps.length +
-                        (plan.steps.length === 1 ? ' step with ' : ' steps with ') +
-                        routingLabel(plan) +
-                        ' in ' +
-                        plan.mode +
-                        ' mode? '
-                      : 'Resume unfinished work with ' +
-                        (map ? routingLabel(map) : '') +
-                        ' and renew the allowances? ') +
-                    'Writers edit separate checkouts. Approved steps are committed only in detached worktrees. ' +
-                    ((confirm === 'start' ? plan : map)?.runChecks &&
-                    (confirm === 'start' ? checks : (map?.checksToRun ?? ['typescript'])).includes(
-                      'typescript',
-                    )
-                      ? 'Changed .spec files will run in Playwright. '
-                      : '') +
-                    ((confirm === 'start' ? plan : map)?.autoApply
-                      ? 'The verified result will be applied to this project automatically.'
-                      : 'Applying to this project needs your confirmation.')}
+              : confirm === 'detach'
+                ? 'Remove memories from pending and blocked steps? Affected teams will restart in fresh sessions when you resume. Existing worktrees and earlier conversations will remain. Automatic Apply will turn off.'
+                : confirm === 'rollback'
+                  ? 'Return to the checkpoint before the last integrated wave? Later attempts will return to pending. Worktrees are retained. Automatic Apply will be turned off.'
+                  : confirm === 'cancel'
+                    ? 'Stop this roadmap permanently? Worktrees and agent history will be kept.'
+                    : (confirm === 'start'
+                        ? 'Start ' +
+                          plan.steps.length +
+                          (plan.steps.length === 1 ? ' step with ' : ' steps with ') +
+                          routingLabel(plan) +
+                          ' in ' +
+                          plan.mode +
+                          ' mode? '
+                        : 'Resume unfinished work with ' +
+                          (map ? routingLabel(map) : '') +
+                          ' and renew the allowances? ') +
+                      'Writers edit separate checkouts. Approved steps are committed only in detached worktrees. ' +
+                      ((confirm === 'start' ? plan : map)?.runChecks &&
+                      (confirm === 'start' ? checks : (map?.checksToRun ?? ['typescript'])).includes(
+                        'typescript',
+                      )
+                        ? 'Changed .spec files will run in Playwright. '
+                        : '') +
+                      ((confirm === 'start' ? plan : map)?.autoApply
+                        ? 'The verified result will be applied to this project automatically.'
+                        : 'Applying to this project needs your confirmation.')}
           </p>
+          {confirmingPlan?.steps.map((s, i) =>
+            s.memories?.length ? (
+              <p key={i}>
+                Step {i + 1} shares {s.memories.map((m) => m.path).join(', ')} with its team.
+              </p>
+            ) : null,
+          )}
           {confirmingPlan && (
             <p className="muted">
               {confirmingPlan.runtimeMinutes} min · {confirmingPlan.capacity} concurrent turns ·{' '}

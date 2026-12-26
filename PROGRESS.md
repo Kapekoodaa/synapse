@@ -1,5 +1,15 @@
 # Synapse development
 
+## Alpha 15 · Project memory in Mission Control
+
+Each step may include explicitly selected, revision-pinned Markdown memories.
+Only the step's team receives its attachments. Other steps receive the completed
+step scope and filenames, with its lead report omitted if it used memory.
+If a memory changes, pause and let the user remove unfinished attachments.
+Completed work stays integrated. An editable handoff lets users save verified
+work as a new project memory. A live Grok team built the summary helper and
+tests in a detached copy, including a real recovery from a Verifier tool loop.
+
 ## Alpha 14 · Autopilot
 
 Mission Control supports supervised, assisted and bounded autonomous execution.

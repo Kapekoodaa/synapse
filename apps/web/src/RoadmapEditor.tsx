@@ -1,3 +1,4 @@
+import { StepMemories, type MemoryIndex } from './StepMemories'
 import { useId, useLayoutEffect, useRef } from 'react'
 import { Flag, FlaskConical, Plus, X } from 'lucide-react'
 import type { RoadmapStep } from '../../../packages/shared/src/roadmap'
@@ -7,7 +8,13 @@ const MAX_STEPS = 24
 const MAX_TEXT = 4000
 
 function copyStep(step: RoadmapStep): RoadmapStep {
-  return { text: step.text, after: [...step.after], tests: step.tests, checkpoint: step.checkpoint }
+  return {
+    ...(step.memories?.length ? { memories: step.memories } : {}),
+    text: step.text,
+    after: [...step.after],
+    tests: step.tests,
+    checkpoint: step.checkpoint,
+  }
 }
 
 function earlierAfter(after: number[], stepNumber: number) {
@@ -29,10 +36,14 @@ function blankStep(): RoadmapStep {
 
 export function RoadmapEditor({
   steps,
+  memories,
+  goal,
   onChange,
   disabled = false,
 }: {
   steps: RoadmapStep[]
+  memories?: MemoryIndex
+  goal?: string
   onChange: (steps: RoadmapStep[]) => void
   disabled?: boolean
 }) {
@@ -190,6 +201,15 @@ export function RoadmapEditor({
                     Checkpoint after this wave
                   </label>
                 </div>
+                {memories && (
+                  <StepMemories
+                    index={memories}
+                    step={n}
+                    query={step.text + ' ' + (goal ?? '')}
+                    selected={step.memories}
+                    onChange={(value) => patch(index, { memories: value })}
+                  />
+                )}
               </li>
             )
           })}

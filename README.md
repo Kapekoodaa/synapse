@@ -1,6 +1,14 @@
-# Synapse 0.1.0-alpha.14
+# Synapse 0.1.0-alpha.15
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
+
+## Project memory for a roadmap
+
+1. Open a local project, then **Mission Control**. Enter the goal and steps, or draft them with an agent. The planner receives the goal alone.
+2. Expand **Project memory** below a step when the project has saved memories. Review suggestions or search by title, path or text. Open a result to inspect its saved Markdown. Nothing is selected automatically.
+3. Choose **Attach** to share a saved revision with that step’s team. Each step accepts up to three memories totaling 8,000 characters. Check the names and providers on the confirmation screen. Attachments are shared with the team, including any replacement team for that step.
+4. If a memory changes, Synapse pauses before dispatching affected work. Review **Attached project memories** and choose **Remove unfinished steps’ memories** to continue without those attachments. Affected blocked teams restart in clean sessions. This cannot revoke content already sent to a provider. The project checkout and changes in it remain visible to agents.
+5. On a ready or applied roadmap, open **Save roadmap as memory**. Edit the short Markdown draft and add decisions or follow-ups. Saving creates a new note in the project’s Memory folder. Drafts omit agent reports, tool logs and check output. Review the goal, steps and file names before saving.
 
 ## Mission Control
 
@@ -97,12 +105,12 @@ Download the archive for your platform and the matching checksum from the [GitHu
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.14-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.15-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.14-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.15-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -113,8 +121,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Download the archive and checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.14-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.14-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.15-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.15-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

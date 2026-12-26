@@ -3,7 +3,14 @@ import { roleRouting, routedModel } from './roleRouting'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { active, providers } from '../../../packages/shared/src/model'
-import { readySteps, tokenCeiling, type Roadmap } from '../../../packages/shared/src/roadmap'
+import {
+  maxMemoriesPerStep,
+  maxMemoryCharacters,
+  type RoadmapStep,
+  readySteps,
+  tokenCeiling,
+  type Roadmap,
+} from '../../../packages/shared/src/roadmap'
 import { Conflict } from './files'
 import { customArgs, verifySelection } from './milestoneChecks'
 import { tools, type VisualEvidence } from '../../../packages/shared/src/verification'
@@ -56,6 +63,18 @@ export const roadmapPlan = z
       .array(
         z.strictObject({
           text: plain(4000),
+          memories: z
+            .array(
+              z.strictObject({
+                id: z.string().min(1).max(128),
+                path: plain(512),
+                revision: z.string().regex(/^[a-f0-9]{64}$/),
+              }),
+            )
+            .min(1)
+            .max(maxMemoriesPerStep)
+            .refine((rows) => new Set(rows.map((r) => r.id)).size === rows.length, 'Choose each memory once.')
+            .optional(),
           after: z.array(z.number().int().positive()).max(24),
           tests: z.boolean(),
           checkpoint: z.boolean(),
@@ -82,7 +101,7 @@ export const roadmapPlan = z
 export const roadmapCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('start'), confirm: z.literal(true), plan: roadmapPlan }),
   z.strictObject({
-    action: z.enum(['pause', 'resume', 'cancel', 'rollback']),
+    action: z.enum(['pause', 'resume', 'cancel', 'rollback', 'detach']),
     confirm: z.literal(true),
     id: z.uuid(),
     revision: z.number().int(),
@@ -186,6 +205,28 @@ export class Roadmaps {
     entry.tokens = Math.max(0, map.tokens - (map.runStartTokens ?? 0))
     entry.outcome = outcome
   }
+  private verifyMemories(projectId: string, steps: RoadmapStep[]) {
+    if (!steps.some((s) => s.memories?.length)) return
+    this.store.refresh(this.store.project(projectId))
+    for (const step of steps) {
+      let size = 0
+      for (const ref of step.memories ?? []) {
+        const note = this.store.note(ref.id)
+        if (
+          note.projectId !== projectId ||
+          note.kind !== 'memory' ||
+          note.revision !== ref.revision ||
+          note.path !== ref.path
+        )
+          throw new Conflict('A project memory changed. Check the selection before sending.')
+        if (redact(note.body) !== note.body)
+          throw new Error('Remove possible credentials from the selected project memory.')
+        size += note.body.length
+      }
+      if (size > maxMemoryCharacters) throw new Error('Select shorter memories for this step.')
+    }
+  }
+
   private stop(job: Job, reason: string) {
     job.map.message = reason
     job.abort.abort()
@@ -216,6 +257,30 @@ export class Roadmaps {
         return this.get(projectId)
       }
       if (current || terminal(old)) throw new Error('Wait for the current operation to finish.')
+      if (input.action === 'detach') {
+        const pending = old.steps.filter(
+          (step) => step.memories?.length && (step.state === 'pending' || step.state === 'blocked'),
+        )
+        if (old.status !== 'paused' || !pending.length) throw new Error('No pending memories to remove.')
+        for (const step of pending) {
+          delete step.memories
+          if (step.leadId) {
+            ;(step.previous ??= []).push(step.leadId)
+            delete step.leadId
+            delete step.report
+            delete step.files
+            delete step.replaceStalled
+            // A blocked member of an existing wave must join its approved peers
+            // on the same base. Retire its old provider threads and worktrees.
+            step.state = 'blocked'
+          }
+        }
+        old.autoApply = false
+        old.message =
+          'Removed memory attachments from unfinished steps. Resume starts affected teams in fresh sessions.'
+        this.save(old)
+        return old
+      }
       if (input.action === 'rollback') {
         const previous = old.rollback
         if (!previous || !['paused', 'ready'].includes(old.status))
@@ -260,6 +325,7 @@ export class Roadmaps {
     const base = await teamBase(project.root)
     if (this.jobs.has(projectId) || this.get(projectId)?.id !== old?.id)
       throw new Conflict('Another roadmap started.')
+    this.verifyMemories(projectId, input.plan.steps)
     const map: Roadmap = {
       ...input.plan,
       id: randomUUID(),
@@ -383,6 +449,10 @@ export class Roadmaps {
               .map((i) => map.steps[i])
       if (!wave.length) break
       signal.throwIfAborted()
+      this.verifyMemories(
+        map.projectId,
+        wave.filter((step) => step.state !== 'approved'),
+      )
       const beforeWave = map.tokens
       let dispatched = false
       for (const step of wave) {
@@ -408,7 +478,8 @@ export class Roadmaps {
                       ' · ' +
                       s.text.slice(0, 180) +
                       '\n' +
-                      s.report +
+                      // A lead may quote its private step context. Only forward file names for such steps.
+                      (s.memories?.length ? 'Completed with attached project memory.' : s.report) +
                       '\nFiles: ' +
                       (s.files ?? []).join(', ').slice(0, 400),
                   ]
@@ -434,7 +505,8 @@ export class Roadmaps {
               model: map.model,
               routing: map.routing,
               prompt,
-              context: [],
+              context: step.memories?.map((note) => note.id) ?? [],
+              expected: step.memories?.map(({ path, revision }) => ({ path, revision })),
               allowEdits: true,
               autoRepair: map.repairLimit > 0,
               repairLimit: map.repairLimit || 1,

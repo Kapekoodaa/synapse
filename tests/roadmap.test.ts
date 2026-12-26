@@ -547,3 +547,101 @@ it('retains the fresh-team decision when Grok stalls before reporting any tokens
     checks.mockRestore()
   }
 }, 30000)
+
+it('pins memory by step and never includes it in an unrelated assignment', async () => {
+  const note = store.create(
+    store.project(project),
+    'Memory/contract.md',
+    'Project-specific sentence for test.',
+    'memory',
+  )
+  const memory = { id: note.id, path: note.path, revision: note.revision }
+  const run = vi.mocked(runCli).getMockImplementation()!
+  vi.mocked(runCli).mockImplementation(async (job) => {
+    if (
+      job.session.team?.role === 'Lead' &&
+      job.session.team.roadmap?.step === 1 &&
+      job.session.team.phase === 'synthesizing'
+    ) {
+      job.hooks.message(note.body)
+      return
+    }
+    return run(job)
+  })
+  const steps = [{ ...step('One'), memories: [memory] }, step('Two', [1])]
+  await maps.command(project, { action: 'start', confirm: true, plan: { ...plan, steps } })
+  const result = await finish()
+  expect(result.status, result.message).toBe('ready')
+  const jobs = vi.mocked(runCli).mock.calls.map(([job]) => job)
+  const one = jobs.filter((j) => j.session.team!.leadId === result.steps[0].leadId)
+  const two = jobs.filter((j) => j.session.team!.leadId === result.steps[1].leadId)
+  expect(one.some((j) => j.prompt.includes(note.body))).toBe(true)
+  expect(one.every((j) => j.session.context.includes(note.id))).toBe(true)
+  expect(two.length).toBeGreaterThan(0)
+  expect(two.every((j) => !j.prompt.includes(note.body) && !j.session.context.length)).toBe(true)
+  expect(result.steps[0].report).toBe(note.body)
+  expect(JSON.stringify(result.steps[0].memories)).not.toContain(note.body)
+}, 30000)
+
+it('rejects stale, oversized, duplicate, non-memory and cross-project references before dispatch', async () => {
+  const valid = store.create(store.project(project), 'Memory/style.md', 'Use a command palette.', 'memory')
+  const invalid = store.create(store.project(project), 'a.md', 'Test', 'note')
+  const large = store.create(store.project(project), 'Memory/large.md', 'a'.repeat(8001), 'memory')
+  const other = store.addProject({
+    name: 'Other',
+    root: '',
+    vault: '',
+    description: '',
+    remote: '',
+    remotePath: '',
+  })
+  const foreign = store.create(other, 'Memory/other.md', 'Private text', 'memory')
+  const ref = ({ id, path, revision }: typeof valid) => ({ id, path, revision })
+  const request = (memories: ReturnType<typeof ref>[]) => ({ ...plan, steps: [{ ...step('One'), memories }] })
+  expect(roadmapPlan.safeParse(request([ref(valid), ref(valid)])).success).toBe(false)
+  expect(roadmapPlan.safeParse(request([valid])).success).toBe(false)
+  for (const entry of [ref(invalid), ref(large), ref(foreign), { ...ref(valid), revision: '0'.repeat(64) }]) {
+    await expect(
+      maps.command(project, { action: 'start', confirm: true, plan: roadmapPlan.parse(request([entry])) }),
+    ).rejects.toThrow(/memor/i)
+  }
+  expect(vi.mocked(runCli)).not.toHaveBeenCalled()
+  expect(maps.get(project)).toBeNull()
+})
+
+it('requires explicit removal of a changed memory and preserves completed work', async () => {
+  const note = store.create(store.project(project), 'Memory/style.md', 'Original memory.', 'memory')
+  const memory = { id: note.id, path: note.path, revision: note.revision }
+  await maps.command(project, {
+    action: 'start',
+    confirm: true,
+    plan: {
+      ...plan,
+      steps: [
+        { ...step('One'), checkpoint: true },
+        { ...step('Two', [1]), memories: [memory] },
+      ],
+    },
+  })
+  const gate = await finish()
+  expect(gate.message).toMatch(/Approval checkpoint/)
+  await writeFile(join(store.project(project).vault, note.path), 'Unapproved change')
+  const turns = vi.mocked(runCli).mock.calls.length
+  await command('resume', gate)
+  const changed = await finish()
+  expect(changed.message).toMatch(/memory changed/)
+  expect(vi.mocked(runCli).mock.calls).toHaveLength(turns)
+  const stripped = await maps.command(project, {
+    action: 'detach',
+    confirm: true,
+    id: changed.id,
+    revision: changed.revision,
+  })
+  expect(stripped?.status).toBe('paused')
+  expect(stripped?.steps[1].memories).toBeUndefined()
+  await command('resume', stripped!)
+  const result = await finish()
+  expect(result.status, result.message).toBe('ready')
+  expect(result.steps[0].leadId).toBe(gate.steps[0].leadId)
+  expect(vi.mocked(runCli).mock.calls.some(([j]) => j.prompt.includes('Unapproved change'))).toBe(false)
+}, 30000)

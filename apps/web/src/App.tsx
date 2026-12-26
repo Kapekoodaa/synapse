@@ -1269,7 +1269,11 @@ export default function App() {
 
       {snapshot&&project&&mission&&<Modal open title="Mission Control" large onOpenChange={setMission}>
         <Suspense fallback={<p>Loading…</p>}>
-          <MissionControl key={project.id} project={project.id} name={project.name} installed={snapshot.providers}
+          <MissionControl onSaveMemory={async body=>{
+            const note=await api<Note>('notes',{projectId:project.id,path:memoryPath(body),body,kind:'memory'})
+            receiveNote(note)
+            return note.path
+          }} notes={projectNotes} key={project.id} project={project.id} name={project.name} installed={snapshot.providers}
             streams={streams.current} canCheck={!!snapshot.canRunChecks} sessions={projectSessions} onOpen={id=>{setMission(false);go('sessions',id);setWall(true)}}/>
         </Suspense>
       </Modal>}

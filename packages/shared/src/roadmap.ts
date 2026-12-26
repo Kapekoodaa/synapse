@@ -1,6 +1,12 @@
 import type { Provider } from './model'
 
+export type MemoryRef = Pick<import('./model').Note, 'id' | 'path' | 'revision'>
+export const maxMemoriesPerStep = 3
+export const maxMemoryCharacters = 8000
+
 export interface RoadmapStep {
+  /** Pinned to the exact memory revisions approved for this step. */
+  memories?: MemoryRef[]
   text: string
   /** One-based numbers of earlier steps. */
   after: number[]

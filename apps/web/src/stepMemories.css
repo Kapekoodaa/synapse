@@ -1,0 +1,59 @@
+.step-memories,
+.roadmap-memory {
+  color: var(--text);
+  font-size: var(--type-control);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.step-memories {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.step-memories summary,
+.roadmap-memory summary {
+  cursor: pointer;
+}
+.step-memories summary svg {
+  vertical-align: middle;
+  margin-inline: 3px;
+}
+.step-memories p,
+.step-memories small,
+.step-memory-count,
+.roadmap-memory p {
+  color: var(--muted);
+  font-size: var(--type-caption);
+}
+.step-memories input[type='search'] {
+  width: 100%;
+  margin-top: 10px;
+}
+.memory-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+  padding-block: 9px;
+  border-bottom: 1px solid var(--line);
+}
+.memory-choice.attached summary {
+  color: var(--accent);
+}
+.memory-options {
+  max-height: 280px;
+  overflow: auto;
+}
+.step-memories pre {
+  white-space: pre-wrap;
+  font: inherit;
+  max-height: 190px;
+  overflow: auto;
+  background: var(--bg);
+  padding: 10px;
+  border-radius: 6px;
+}
+.roadmap-memory textarea {
+  margin-bottom: 8px;
+  min-height: 140px;
+}
