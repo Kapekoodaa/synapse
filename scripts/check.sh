@@ -17,6 +17,12 @@ run() {
     return
   fi
   printf '%s FAIL %ss rc=%s lines=%s %s\n' "$name" "$((SECONDS - t0))" "$rc" "$n" "$c"
+  if [[ "$name" == e2e ]]; then
+    # Keep failing assertion locations even when Playwright puts the useful
+    # stack frames below its error summary. Avoid dumping test data or URLs.
+    grep -Eo 'tests/[[:alnum:]_./-]+\.spec\.ts:[0-9]+:[0-9]+' "$log" \
+      | awk '!seen[$0]++ && n++ < 12 {print "  " $0}' || true
+  fi
   {
     grep -Ei 'error|fail|err!|✖|×|TS[0-9]+|not ok|Error:' "$log" || grep -Ev '^[[:space:]]*$' "$log" || true
   } | sed -E \

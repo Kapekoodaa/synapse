@@ -35,7 +35,13 @@ const stopHold=()=>{if(holdTimer){clearInterval(holdTimer);holdTimer=undefined}}
 const finish=(text)=>{
   send({method:'item/agentMessage/delta',params:{itemId:'team',delta:text}})
   send({method:'item/completed',params:{item:{id:'team',type:'agentMessage',text}}})
-  send({method:'turn/completed',params:{turn:{status:'completed'}}})
+  const complete=()=>send({method:'turn/completed',params:{turn:{status:'completed'}}})
+  if(text!==${JSON.stringify(LEAD)}||!controlDir||!existsSync(join(controlDir,'advance-milestone')))return complete()
+  holdTimer=setInterval(()=>{
+    if(!existsSync(join(controlDir,'advance-lead')))return
+    stopHold()
+    complete()
+  },20)
 }
 const workerRole=text=>{
   if(text.includes('You are a team worker with role Implementation'))return 'implementation'
@@ -999,6 +1005,12 @@ test('shows live team activity in the wall toolbar, freezes it after finish, and
   await auditTeam(page)
   await writeFile(join(controlDir, 'advance-milestone'), '1')
   await expect(wall).toContainText(LEAD, {timeout: 20_000})
+  // Output is streamed independently of the final roster update. Keep the
+  // lead's turn open until we have observed both the summary and its live state.
+  await expect(activity.getByText('3 completed', {exact: true})).toBeVisible()
+  await expect(activity.getByText('1 running', {exact: true})).toBeVisible()
+  await writeFile(join(controlDir, 'advance-lead'), '1')
+  await expect(activity.getByText('4 completed', {exact: true})).toBeVisible()
   await expect(wall).toContainText('Review approved')
   await expect(wall).toContainText('Clarified flag review.')
   const finishedText = await expectWallToolbarActivity(page)
@@ -1018,6 +1030,8 @@ test('shows live team activity in the wall toolbar, freezes it after finish, and
   await wall.getByRole('button', {name: 'Stop team'}).click()
   await expect(wall.getByRole('button', {name: 'Stop team'})).toHaveCount(0)
   await expect(wall.getByRole('button', {name: 'Resume'})).toBeVisible()
+  await expect(activity.getByText('0 running', {exact: true})).toBeVisible()
+  await expect(activity.getByText('0 waiting', {exact: true})).toBeVisible()
   const stoppedText = await expectWallToolbarActivity(page)
   expect(toolbarCount(stoppedText, 'running')).toBe(0)
   const stoppedElapsed = toolbarElapsed(stoppedText)

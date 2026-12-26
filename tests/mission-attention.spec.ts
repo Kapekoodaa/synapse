@@ -278,7 +278,7 @@ function mission(page: Page) {
 
 async function openMission(page: Page): Promise<Locator> {
   await ensureSidebar(page)
-  await page.getByRole('button', {name: 'Mission Control', exact: true}).click()
+  await page.getByRole('navigation', {name: 'Project tools'}).getByRole('button', {name: 'Mission Control', exact: true}).click()
   const dialog = mission(page)
   await expect(dialog).toBeVisible()
   await expect(dialog.getByText('Loading…')).toHaveCount(0)
@@ -546,6 +546,9 @@ test('shows the empty attention state and keeps the filter usable at 390 by 844'
   await stopLiveSessions()
   await resetControlDir()
   await page.setViewportSize({width: 1536, height: 864})
+  // React handles resize asynchronously. Wait for the desktop rail before
+  // opening Mission Control so the mobile drawer toggle cannot disappear mid-click.
+  await expect(page.getByRole('complementary', {name: 'Project navigation'})).toBeVisible()
   dialog = await startTwoStepRoadmap(page, GOAL_HOLD, STEP_HOLD)
   await waitForControlFile('ready-hold')
   await expect(progress(dialog).locator('.roadmap-progress-step.running')).toHaveCount(1, {timeout: 20_000})
