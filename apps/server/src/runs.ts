@@ -94,11 +94,19 @@ export class Runs {
     const notes = this.prepare(lead.projectId, goal, lead.context, checkpoint.references)
     const plan = restoreMilestone(lead, this.store.project(lead.projectId), goal, notes, this.store.sessions())
     if (restartFailed) {
-      if (!lead.team?.roadmap || checkpoint.step !== 'workers' || checkpoint.recovery)
+      if (!lead.team?.roadmap || (checkpoint.step !== 'workers' && checkpoint.step !== 'reviewing') || checkpoint.recovery)
         throw new Error('Worker retry requires an intact build checkpoint.')
       for (const {session} of plan.workers) {
         if (session.status !== 'error') continue
         const team = session.team!
+        if (checkpoint.step === 'reviewing') {
+          if (team.role !== 'Reviewer' || session.writable) throw new Error('Invalid review checkpoint.')
+          // A fresh thread cannot clarify an earlier answer. Replay the full
+          // patch, including any previously approved sections, with new checks.
+          delete team.clarifying
+          delete team.reviewRevision
+          delete team.reviewPart
+        }
         // Keep the isolated checkout and audit trail, but never resume a looping thread.
         const previous = (team.restartUsage ?? []).reduce<number>((sum,n)=>sum+(n??0),0)
         const spent = (team.priorTokens ?? 0) + (session.usage?.inputTokens ?? 0) + (session.usage?.outputTokens ?? 0)

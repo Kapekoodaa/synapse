@@ -268,7 +268,9 @@ function grokPrompt(job: Job) {
       : 'Execution constraints for this assignment: only ' + tools + ' are available.',
     'No shell, command runner, package installation, browser or delegation is available. Never attempt them or search for alternatives.',
     'Synapse runs configured checks separately. If asked to run tests, write requested test files only when authorized, then report what remains unverified. Never claim a test passed without supplied results.',
-    job.direct ? focusedAssignment(job) : grokChecklist(job)
+    // Direct roles already receive fixed guidance via --rules. Keep it
+    // inline for --verbatim, which can bypass provider prompt assembly.
+    job.direct ? (namedCreation(job) || grokChecklist(job) ? focusedAssignment(job) : '') : grokChecklist(job)
       ? 'Return an independent acceptance checklist based on the task. You do not have the patch yet. Do not explore the repository. If essential, read at most two explicitly named files. Distinguish proposed tests from executed checks.'
       : job.session.writable
         ? 'Start with files explicitly named in the assignment. Use targeted lookups, no broad scans. Make the first edit within eight lookups. Do not reread unchanged files. Leave verification to Synapse.'

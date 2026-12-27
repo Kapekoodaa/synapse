@@ -664,11 +664,13 @@ export class Roadmaps {
             if (this.store.session(step.leadId!).status === 'error') {
               const lead = this.store.session(step.leadId!)
               if (
-                lead.team?.checkpoint?.step === 'workers' &&
+                (lead.team?.checkpoint?.step === 'workers' || lead.team?.checkpoint?.step === 'reviewing') &&
                 this.store.sessions().some((s) => s.team?.leadId === lead.id && s.status === 'complete')
               ) {
                 step.retryWorkers = true
-                step.report = 'Retrying only stalled workers. Completed work is retained.'
+                step.report = lead.team?.checkpoint?.step === 'reviewing'
+                  ? 'Retrying Reviewer on the saved patch. Verification runs again.'
+                  : 'Retrying only stalled workers. Completed work is retained.'
               } else {
                 step.replaceStalled = true
                 step.report =

@@ -67,17 +67,50 @@ export interface Roadmap extends Omit<RoadmapPlan, 'steps'> {
   revision: number
 }
 
+export function stepCost(step: RoadmapStep) {
+  // Lead and reviewer run separately from the concurrent writers and verifier.
+  return step.tests ? 3 : 2
+}
+
 export function readySteps(steps: Roadmap['steps'], capacity: number) {
-  const ready: number[] = []
-  for (const [index, step] of steps.entries()) {
-    if (step.state !== 'pending' || !step.after.every((n) => steps[n - 1]?.state === 'integrated')) continue
-    // Peak simultaneous provider turns in one team (lead and reviewer run separately).
-    const cost = step.tests ? 3 : 2
-    if (cost > capacity) continue
-    capacity -= cost
-    ready.push(index)
+  const candidates = steps.flatMap((step, index) =>
+    step.state === 'pending' && step.after.every(n => steps[n - 1]?.state === 'integrated') &&
+      stepCost(step) <= capacity
+      ? [{index, cost: stepCost(step), paths: new Set(step.focus?.map(path => path.toLowerCase()))}]
+      : [],
+  )
+  if (!candidates.length) return []
+  // Anchor the earliest ready step. Among compatible waves prefer more teams,
+  // then better slot utilization, breaking ties in plan order. At most 24 steps
+  // and six teams per wave. Hints never replace the integration conflict check.
+  const [first] = candidates
+  const selected = [first.index]
+  const busy = new Set(first.paths)
+  let best = [...selected]
+  let unused = capacity - first.cost
+  function fill(start: number, left: number) {
+    if (selected.length > best.length || (selected.length === best.length && left < unused)) {
+      best = [...selected]
+      unused = left
+    }
+    if (left < 2 || selected.length + Math.floor(left / 2) < best.length) return
+    for (let i = start; i < candidates.length; i++) {
+      const {index, cost, paths} = candidates[i]
+      if (cost > left || [...paths].some(path => busy.has(path))) continue
+      selected.push(index)
+      for (const path of paths) busy.add(path)
+      fill(i + 1, left - cost)
+      for (const path of paths) busy.delete(path)
+      selected.pop()
+    }
   }
-  return ready
+  fill(1, unused)
+  return best
+}
+
+export function firstWave(plan: Pick<RoadmapPlan, 'steps' | 'capacity' | 'mode'>) {
+  const ready = readySteps(plan.steps.map(step => ({...step, state: 'pending'})), plan.capacity)
+  return plan.mode === 'supervised' ? ready.slice(0, 1) : ready
 }
 
 export function tokenCeiling(plan: Pick<RoadmapPlan, 'tokenBudget' | 'reservePercent'>) {

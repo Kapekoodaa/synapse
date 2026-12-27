@@ -653,7 +653,7 @@ it.each(['changed', 'deleted'])(
   30000,
 )
 
-it('restarts just a looping worker on a fresh thread and retains successful siblings and usage', async () => {
+it.each(['Verifier', 'Reviewer'])('restarts only a looping %s and retains successful siblings and usage', async (stalledRole) => {
   const checks = vi
     .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
     .mockResolvedValue({ status: 'passed', summary: 'Verified' })
@@ -663,7 +663,7 @@ it('restarts just a looping worker on a fresh thread and retains successful sibl
   vi.mocked(runCli).mockImplementation(async (job) => {
     const role = job.session.team!.role
     calls.push(role)
-    if (role === 'Verifier') {
+    if (role === stalledRole) {
       if (!runs++) {
         job.hooks.identify('looping-thread')
         job.hooks.usage?.({ inputTokens: 17, outputTokens: 3, scope: 'thread' })
@@ -693,7 +693,12 @@ it('restarts just a looping worker on a fresh thread and retains successful sibl
     const done = await finish()
     expect(done.status, done.message).toBe('ready')
     expect(done.steps[0].previous).toBeUndefined()
-    expect(calls.sort()).toEqual(['Builder', 'Lead', 'Reviewer', 'Verifier', 'Verifier'])
+    expect(calls.sort()).toEqual(['Builder', 'Lead', 'Reviewer', 'Verifier', stalledRole].sort())
+    if (stalledRole === 'Reviewer') {
+      expect(checks).toHaveBeenCalledTimes(3)
+      expect(vi.mocked(runCli).mock.calls.filter(([job]) => job.session.team?.role === 'Reviewer')
+        .every(([job]) => job.prompt.includes('1.ts'))).toBe(true)
+    }
     expect(done.tokens).toBe(36)
     expect(done.steps[0].replacementsUsed).toBe(1)
   } finally {

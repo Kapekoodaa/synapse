@@ -582,6 +582,7 @@ it('limits direct Grok reviewers to targeted reads of dependencies', async()=>{
   const args=spawnState.calls[0].args
   expect(args[args.indexOf('--tools')+1]).toBe('Read')
   expect(args[args.indexOf('--rules')+1]).toContain('UNVERIFIED')
+  expect(spawnState.children[0].prompt).not.toContain(args[args.indexOf('--rules')+1])
   expect(args).not.toContain('--verbatim')
 })
 
