@@ -274,8 +274,8 @@ async function openMission(page: Page): Promise<Locator> {
   await page.getByRole('navigation', {name: 'Project tools'}).getByRole('button', {name: 'Mission Control', exact: true}).click()
   const dialog = mission(page)
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByText('Loading…')).toHaveCount(0)
-  await expect(dialog.getByText('Loading roadmap…')).toHaveCount(0)
+  // Wait through both the lazy module import and the first roadmap request.
+  await expect(dialog.locator('.mission-plan, .mission-run')).toBeVisible({timeout: 20_000})
   return dialog
 }
 
