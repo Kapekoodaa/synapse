@@ -2,7 +2,11 @@
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
-## Alpha 17 · Mission Control
+## Alpha 18 · Mission Control
+
+**First wave** previews which steps will start together and how many concurrent agent slots they can use. Enter every step to see the preview. Changing dependencies, supervision or capacity updates it locally. Supervised mode runs one step at a time. Other modes keep the earliest ready step and fit as many independent teams alongside it as possible. Teams with a shared file hint wait for separate waves. Hints can miss overlaps, so integration still checks the patches.
+
+**Usage by role** shows the tokens reported before role restarts. These are already included in the total. Missing reports mean actual usage may be higher.
 
 Open **Mission Control** from the project sidebar. On a wide screen, edit the plan on the left and configure the team, limits and verification on the right. On smaller screens, **Run settings** jumps to those controls. The footer explains what you still need before starting.
 
@@ -14,7 +18,7 @@ During a run, the step list and live team sit alongside **Run details**. Expand 
 2. Simple work can use local assignments. This skips the lead's planning turn while keeping independent verification, review and a final summary. Grok reviewers in this mode receive the proposed patch and can read specific dependencies. For a direct step such as “Create only src/summary.ts”, Grok writers get the Grok Verifier’s checklist before editing. This can take longer to start. Initial writes use exact paths without repository searches. Broader tasks favor agent planning and a separate test writer. Change the checkboxes before starting. Suggested criteria guide the agents. Select executable checks separately.
 3. **Usage by role** groups reported tokens by step, attempt and role. Missing reports are flagged. Earlier turns and cached input count toward the total. These figures are not billing estimates.
 4. To change direction, pause a running roadmap and open **Redirect a step**. Edit an unfinished step, choose a provider and model for all of its roles, review and confirm. Resume explicitly. Earlier teammates and their edits remain in their worktrees. This step starts fresh, without old path hints or role overrides, and keeps its memory attachments. Automatic Apply turns off.
-5. On a worker tool loop, Autopilot can reopen just the stalled roles in new provider threads when a sibling finished. It preserves their private checkouts, counts previous usage and consumes the step's recovery allowance. Approval, checks and review are still required. Other provider errors pause for inspection.
+5. On a worker tool loop, Autopilot can reopen just the stalled roles in new provider threads when a sibling finished. It preserves their private checkouts, counts previous usage and consumes the step's recovery allowance. Approval, checks and review are still required. If the Reviewer hits a tool limit, Synapse can retry review on the saved patch without repeating completed builds. It reruns configured checks and submits the full patch to a fresh reviewer thread. Other provider errors pause for inspection.
 
 ## Project memory for a roadmap
 

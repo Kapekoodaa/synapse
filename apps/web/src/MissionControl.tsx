@@ -37,6 +37,7 @@ import { tools, type Verification, type VisualEvidence } from '../../../packages
 import { api, ApiError } from './api'
 import { DiffView } from './DiffView'
 import { TeamResources } from './TeamResources'
+import { WavePreview } from './WavePreview'
 import { RoadmapEditor } from './RoadmapEditor'
 import { RoadmapProgress } from './RoadmapProgress'
 import { parseRoadmapDraft } from './roadmapDraft'
@@ -401,6 +402,7 @@ export default function MissionControl({
                 </span>
               )}
             </p>
+            <WavePreview plan={plan} />
             <RoadmapEditor
               memories={memories}
               goal={plan.goal}

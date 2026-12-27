@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { names, type Provider, type Session } from '../../../packages/shared/src/model'
 import type { Roadmap } from '../../../packages/shared/src/roadmap'
 import { MissionSection } from './MissionSection'
+import { retrySummary } from './retrySummary'
 import { roleUsage } from './roleUsage'
 import './missionInsights.css'
 
@@ -17,6 +18,7 @@ export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Sess
   const members = sessions.filter(
     (s) => s.projectId === map.projectId && s.team && (!step || ids.has(s.team.leadId)),
   )
+  const retries = retrySummary(members)
   const rows = roleUsage(members)
   const total = rows.reduce((n, r) => n + r.tokens, 0)
   const missing = rows.reduce((n, r) => n + r.missing, 0)
@@ -55,6 +57,15 @@ export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Sess
         )}
         <strong>{total.toLocaleString()} reported tokens</strong>
       </div>
+      {retries.restarts > 0 && (
+        <p className="restart-summary">
+          {retries.restarts} {retries.restarts === 1 ? 'role restart' : 'role restarts'} ·{' '}
+          {retries.restarts > retries.missing &&
+            <>The total includes {retries.reportedTokens.toLocaleString()} tokens reported before restart. </>}
+          {retries.missing > 0 &&
+            <>{retries.missing} {retries.missing === 1 ? 'report missing' : 'reports missing'}. Usage is incomplete.</>}
+        </p>
+      )}
       {rows.map((r) => (
         <div className="usage-breakdown" key={r.role}>
           <span>{r.role}</span>

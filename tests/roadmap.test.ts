@@ -811,3 +811,44 @@ it('pauses before creating writer checkouts if a required checklist fails and ca
     'Verifier', 'Verifier', 'Builder', 'Reviewer', 'Lead',
   ])
 }, 30000)
+
+it('replays the patch after a stalled clarification and pauses when the retry is spent', async () => {
+  const checks = vi
+    .spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+    .mockResolvedValue({ status: 'passed', summary: 'Verified' })
+  const normal = vi.mocked(runCli).getMockImplementation()!
+  const reviews: string[] = []
+  vi.mocked(runCli).mockImplementation(async (job) => {
+    if (job.session.team?.role !== 'Reviewer') return normal(job)
+    reviews.push(job.prompt)
+    job.hooks.identify('review-thread')
+    job.hooks.usage?.({ inputTokens: 10, outputTokens: 2, scope: 'turn' })
+    if (reviews.length === 1) return job.hooks.message('Looks promising.')
+    job.hooks.stalled?.()
+    job.hooks.event('error', 'Tool limit')
+  })
+  try {
+    await maps.command(project, {
+      action: 'start',
+      confirm: true,
+      plan: {
+        ...plan, mode: 'autopilot', runChecks: true, checksToRun: ['typescript'],
+        replacements: 1, tokenBudget: 5000, steps: [{ ...step('One'), direct: true }],
+      },
+    })
+    const done = await finish()
+    expect(done.status, done.message).toBe('paused')
+    expect(done.steps[0].replacementsUsed).toBe(1)
+    expect(done.steps[0].previous).toBeUndefined()
+    expect(reviews).toHaveLength(3)
+    expect(reviews[0]).toContain('1.ts')
+    expect(reviews[1]).not.toContain('1.ts')
+    expect(reviews[2]).toBe(reviews[0])
+    expect(checks).toHaveBeenCalledTimes(2)
+    expect(done.tokens).toBe(44)
+    expect(done.snapshot).toBeUndefined()
+    await expect(readFile(join(root, '1.ts'))).rejects.toMatchObject({code: 'ENOENT'})
+  } finally {
+    checks.mockRestore()
+  }
+}, 30000)

@@ -1,5 +1,27 @@
 # Synapse development
 
+## Alpha 18 · Parallel scheduling and review recovery
+
+Mission Control previews the first wave using the same scheduler as the server.
+Keep the earliest ready step and maximize compatible teams within the configured
+capacity. Prefer fuller waves on ties, then plan order. Matching focus paths are
+a conservative reason to defer work. Real patch conflict checks still apply.
+
+For a confirmed tool stall during review, Autopilot spends a replacement on a
+fresh reviewer thread. Preserve the completed work, rerun verification and replay
+the full patch even when the interrupted turn was a clarification. Missing usage
+for the whole wave still pauses unattended recovery. Usage by role breaks out
+reported tokens before restarts without adding them twice. Direct Grok prompts
+omit duplicate role rules except in verbatim mode.
+
+A real Grok 4.7 xhigh run on f20f6b5 used two parallel five-role teams, six slots
+and two direct assignments for the first-wave preview and retry summary. Both
+passed TypeScript, changed Vitest checks and independent review. The combined
+patch reached Ready in 180 seconds with 347,518 reported tokens and no repairs or
+retries. This is a single run without a matched baseline. Reviewer failure cases
+used controlled provider fixtures. Integration added UI wiring, styling, explicit
+test expectations and browser coverage.
+
 ## Alpha 17 · Agent Wall
 
 Each pane shows elapsed time and the local time of the last meaningful event.

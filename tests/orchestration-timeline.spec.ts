@@ -681,6 +681,20 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
   await audit()
   await button('Confirm redirect').click()
   await expect(dialog).toContainText('Step 1 redirected')
+  // Only the second attempt reports a reviewer restart. Simulate one missing
+  // usage record and one reported turn without changing provider behavior.
+  const prior = new Set((await workspace()).sessions.map(s => s.id))
+  await page.route('**/api/workspace', async route => {
+    const response = await route.fetch()
+    const data = await response.json() as Snapshot
+    for (const member of data.sessions) {
+      if (!prior.has(member.id) && member.team?.role === 'Reviewer') {
+        member.team.restartUsage = [17, null]
+        member.team.priorTokens = 17
+      }
+    }
+    await route.fulfill({response,json:{...data, providers:{codex:true,grok:false,opencode:false}}})
+  })
   await button('Resume roadmap').click()
   await button('Confirm resume').click()
   await expect(dialog).toContainText('Combined patch ready',{timeout:30000})
@@ -691,7 +705,12 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
   await expect(attempt.locator('option')).toHaveCount(3)
   await attempt.selectOption('1')
   await expect(dialog.locator('.usage-breakdown').first()).toBeVisible()
+  const summary = dialog.locator('.restart-summary')
+  await expect(summary).toHaveCount(0)
   await attempt.selectOption('2')
+  await expect(summary).toContainText('2 role restarts')
+  await expect(summary).toContainText('17 tokens reported')
+  await expect(summary).toContainText('1 report missing')
   await expect(dialog.locator('.usage-breakdown')).toHaveCount(4)
   await audit()
   if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'usage.png')})

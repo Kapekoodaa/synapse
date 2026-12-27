@@ -88,6 +88,7 @@ export function readySteps(steps: Roadmap['steps'], capacity: number) {
   const busy = new Set(first.paths)
   let best = [...selected]
   let unused = capacity - first.cost
+  const maxTeams = 1 + Math.floor(unused / 2)
   function fill(start: number, left: number) {
     if (selected.length > best.length || (selected.length === best.length && left < unused)) {
       best = [...selected]
@@ -95,6 +96,7 @@ export function readySteps(steps: Roadmap['steps'], capacity: number) {
     }
     if (left < 2 || selected.length + Math.floor(left / 2) < best.length) return
     for (let i = start; i < candidates.length; i++) {
+      if (best.length === maxTeams && unused === 0) return
       const {index, cost, paths} = candidates[i]
       if (cost > left || [...paths].some(path => busy.has(path))) continue
       selected.push(index)

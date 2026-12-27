@@ -79,6 +79,15 @@
   font-size: var(--type-caption);
   margin: -7px 0 0;
 }
+.mission-primary .wave-preview {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--accent);
+  background: var(--control-face);
+  color: var(--text);
+  font-size: var(--type-control);
+  font-variant-numeric: tabular-nums;
+}
 .mission-limits {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
