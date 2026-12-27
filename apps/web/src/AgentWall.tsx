@@ -22,6 +22,7 @@ interface WallProps extends Actions {
   members: Session[]
   events: Record<string, Entry[]>
   streams: Record<string, string>
+  streamTimes?: Record<string, number>
   onResume?: () => void
   resources?: ReactNode
 }
@@ -33,9 +34,9 @@ const statuses = {
 }
 const empty: Entry[] = []
 
-function TeamActivity({lead, members, events}: {lead:Session; members:Session[]; events:Record<string, Entry[]>}) {
+function TeamActivity({lead, members, events, streamTimes}: Pick<WallProps, 'lead' | 'members' | 'events' | 'streamTimes'>) {
   const [now, setNow] = useState(() => Date.now())
-  const {running, completed, waiting, failed, stopped, disconnected, quiet, elapsed, live} = teamActivity(lead, members, events, now)
+  const {running, completed, waiting, failed, stopped, disconnected, quiet, elapsed, live} = teamActivity(lead, members, events, now, streamTimes)
   useEffect(() => {
     if (!live) return
     setNow(Date.now())
@@ -49,12 +50,12 @@ function TeamActivity({lead, members, events}: {lead:Session; members:Session[];
     <span>{failed} failed</span>
     {stopped > 0 && <span>{stopped} stopped</span>}
     {disconnected > 0 && <span>{disconnected} disconnected</span>}
-    <span title="Active agents with no log entry for 90 seconds">{quiet} quiet</span>
+    <span title="Active agents with no log entry or new output for 90 seconds">{quiet} quiet</span>
     <span role="timer" aria-label={'Team elapsed ' + elapsed} aria-live="off">Elapsed {elapsed}</span>
   </div>
 }
 
-export function AgentWall({lead, members, events, streams, resources, onResume, ...actions}: WallProps) {
+export function AgentWall({lead, members, events, streams, streamTimes, resources, onResume, ...actions}: WallProps) {
   const {phase, verdict, pendingAssignments = []} = lead.team!
   const queued = pendingAssignments.filter(a => !members.some(m => m.team?.role === a.role))
   const summary = phase ? phaseLabel[phase] : lead.status === 'complete' && verdict ? verdicts[verdict] : statuses[lead.status]
@@ -72,7 +73,7 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
         <strong>{summary}</strong>
         {queued.length > 0 && <span>{queued.length} {active(lead) ? 'queued' : 'not started'}</span>}
       </div>
-      <TeamActivity lead={lead} members={members} events={events}/>
+      <TeamActivity lead={lead} members={members} events={events} streamTimes={streamTimes}/>
       <span className="spacer"/>
       {showFocus && <button type="button" className="btn sm wall-focus" aria-pressed={focusBuilder}
         onClick={() => setFocusBuilder(on => !on)}>Focus Builder</button>}
@@ -86,6 +87,7 @@ export function AgentWall({lead, members, events, streams, resources, onResume, 
           <Conversation key={member.id} member={member} assignment={member.team!}
             combined={member.team?.index===4 && !!lead.team?.workflow && combined}
             provider={names[member.provider]} entries={events[member.id] ?? empty}
+            streamTime={streamTimes?.[member.id]}
             stream={active(member) ? streams[member.id] : undefined}
             prompt={member === lead ? undefined : prompt} {...actions}/>),
         ...queued.map(assignment =>
@@ -103,11 +105,12 @@ interface ConversationProps extends Actions {
   combined?: boolean
   provider: string
   entries: Entry[]
+  streamTime?: number
   stream?: string
   prompt?: string
 }
 
-function Conversation({member, assignment, provider, queued, combined, entries, stream, prompt,
+function Conversation({member, assignment, provider, queued, combined, entries, stream, streamTime, prompt,
   onOpen, onStop, onReview, onApprove}: ConversationProps) {
   const {role, brief} = assignment
   const title = useId()
@@ -157,7 +160,7 @@ function Conversation({member, assignment, provider, queued, combined, entries, 
       <Mark className="wall-mark" size={17} aria-hidden/>
       <h2 id={title} title={role}>{role}</h2>
       <span className="wall-provider" title={member?.model || provider}>{provider}</span>
-      {member && <AgentActivity member={member} entries={entries}/>}
+      {member && <AgentActivity member={member} entries={entries} streamTime={streamTime}/>}
       <span className="spacer"/>
       <span className={'wall-state ' + (member?.status ?? '')}>
         {member && <StatusIcon status={member.status}/>}

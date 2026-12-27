@@ -45,10 +45,12 @@
 .wall-head {
   min-height:41px;
   flex:none;
+  flex-wrap:wrap;
+  align-items:center;
   padding:4px 6px 4px 13px;
   background:#ffffff04;
   border-bottom:1px solid var(--line);
-  gap:2px;
+  gap:2px 4px;
 }
 .wall-head h2 {
   margin:0;
@@ -68,6 +70,10 @@
 .wall-state.waiting { color:#f3d695 }
 .wall-state.error,.wall-state.disconnected,.wall-head .wall-stop:is(:hover,:focus-visible) { color:var(--danger) }
 .wall-head .icon { width:28px; height:28px }
+.wall-head .icon:focus-visible,.wall-review:focus-visible,.wall-head .btn:focus-visible {
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
 .wall-review {
   flex:none;
   background:var(--control-face);
@@ -271,10 +277,33 @@
   .wall-timeline-copy-btn:focus-visible { outline-color:Highlight }
   .wall-timeline-step.current .wall-timeline-mark { background:Highlight; border-color:Highlight }
 }
-.wall-activity { color:var(--muted); font-size:var(--type-caption); font-variant-numeric:tabular-nums; white-space:nowrap; margin-left:6px; overflow:hidden; text-overflow:ellipsis }
-@container agent (max-width:480px) { .wall-activity span { display:none } }
+.wall-activity {
+  display:inline-flex;
+  flex-wrap:wrap;
+  align-items:baseline;
+  gap:2px 8px;
+  min-width:0;
+  max-width:100%;
+  flex:1 1 9rem;
+  color:var(--muted);
+  font-size:var(--type-caption);
+  font-variant-numeric:tabular-nums;
+  white-space:normal;
+  margin-left:6px;
+  line-height:1.35;
+}
+.wall-elapsed,.wall-last { white-space:nowrap }
+.wall-last time { color:var(--text) }
+.wall-explain { color:var(--text); flex:1 1 100%; overflow-wrap:anywhere }
+.wall-activity.live .wall-elapsed { color:var(--text) }
+@container agent (max-width:570px) {
+  .wall-activity { order:1; margin:0; flex-basis:100%; gap:2px 12px }
+}
 @container agent (max-width:415px) { .wall-provider { display:none } }
-@container agent (max-width:355px) { .wall-activity { display:none } }
 .wall-pane:fullscreen { border:none; border-radius:0; background:var(--bg); padding:12px }
 .wall-pane:fullscreen .wall-activity, .wall-pane:fullscreen .wall-full { display:inline-flex }
 @container agent (max-width:330px) { .wall-full { display:none } }
+@media (forced-colors:active) {
+  .wall-head .icon:focus-visible,.wall-review:focus-visible,.wall-log:focus-visible { outline-color:Highlight }
+  .wall-last time,.wall-explain { color:CanvasText }
+}

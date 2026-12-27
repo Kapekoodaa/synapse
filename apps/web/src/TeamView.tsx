@@ -6,11 +6,12 @@ import {api} from './api'
 
 export type WallListener = {ids:Set<string>; append:(entry:Entry)=>void}
 
-export function TeamView({lead, sessions, listener, streams, connected, onOpen, onReview, onResume, onError}: {
+export function TeamView({lead, sessions, listener, streams, streamMeta, connected, onOpen, onReview, onResume, onError}: {
   lead: Session
   sessions: Session[]
   listener: RefObject<WallListener | null>
   streams: Map<string,string>
+  streamMeta: ReadonlyMap<string,{time:number}>
   connected: boolean
   onOpen: (id:string)=>void
   onReview: (id:string)=>void
@@ -50,6 +51,7 @@ export function TeamView({lead, sessions, listener, streams, connected, onOpen, 
   }
   return <AgentWall lead={lead} members={members} events={events}
     streams={Object.fromEntries(team.map(s=>[s.id,streams.get(s.id)??'']))}
+    streamTimes={Object.fromEntries(team.map(s=>[s.id,streamMeta.get(s.id)?.time ?? 0]))}
     resources={<><TeamResources sessions={team}/>{lead.team?.roadmap&&<button type="button" className="btn sm" onClick={onResume}>Mission Control</button>}</>}
     onOpen={onOpen} onReview={onReview} onStop={id=>act(id+'/stop',{})}
     onResume={!lead.team?.roadmap && !active(lead) && lead.team?.checkpoint ? onResume : undefined}

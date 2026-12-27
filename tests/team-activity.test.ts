@@ -76,6 +76,9 @@ describe('team activity', () => {
     expect(after.running).toBe(2)
     expect(after.waiting).toBe(1)
     expect(after.quiet).toBe(3)
+    expect(teamActivity(lead, [builder, verifier], events, 5000 + quietAfterMs, {
+      [builder.id]: 6000,
+    }).quiet).toBe(2)
     expect(after.completed).toBe(0)
     expect(after.failed).toBe(0)
   })

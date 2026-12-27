@@ -32,6 +32,7 @@ export function teamActivity(
   members: readonly Session[],
   events: Record<string, readonly Entry[]>,
   now: number,
+  streamTimes?: Record<string, number>,
 ): TeamActivityState {
   let running = 0
   let completed = 0
@@ -52,7 +53,7 @@ export function teamActivity(
     else if (member.status === 'disconnected') disconnected++
 
     const entries = events[member.id] ?? empty
-    if (active(member) && now - (entries.at(-1)?.time ?? member.updated) >= quietAfterMs) quiet++
+    if (active(member) && now - Math.max(entries.at(-1)?.time ?? member.updated, streamTimes?.[member.id] ?? 0) >= quietAfterMs) quiet++
     start = Math.min(start, teamStart(member, entries))
     end = Math.max(end, recordedEnd(member, entries))
   }

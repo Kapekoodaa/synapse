@@ -1,5 +1,18 @@
 # Synapse development
 
+## Alpha 17 · Agent Wall
+
+Each pane shows elapsed time and the local time of the last meaningful event.
+New output counts as progress while streaming. Informational messages do not
+clear the 90-second progress warning. The toolbar quiet count still includes
+all logged events and now also accounts for streamed output. Approval requests
+take priority over inactivity. Finished panes use recorded timestamps only.
+When recent history lacks the start of a turn, the tooltip explains the fallback.
+
+A five-role Grok run reached Ready after a Test Builder retry and a review
+resume. The reviewed patch passed isolated checks. Browser fixtures also cover
+keyboard focus, narrow layouts, approval, silence, new output and frozen timers.
+
 ## Alpha 17 · Mission Control
 
 The plan and run views share a responsive layout. At 980px and above the settings

@@ -294,7 +294,7 @@ export default function App() {
   const viewRef = useRef(view)
   const statusRef = useRef<Record<string, string>>({})
   const streamClock = useRef(0)
-  const streamGen = useRef(new Map<string, number>())
+  const streamMeta = useRef(new Map<string, {generation:number; time:number}>())
   const fetchStreamClock = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -467,7 +467,11 @@ export default function App() {
         if (signal.type === 'stream') {
           // Keep streams that arrive before the workspace snapshot shows the session.
           streamClock.current += 1
-          streamGen.current.set(signal.sessionId, streamClock.current)
+          const changed = signal.text && streams.current.get(signal.sessionId) !== signal.text
+          streamMeta.current.set(signal.sessionId, {
+            generation: streamClock.current,
+            time: changed ? Date.now() : streamMeta.current.get(signal.sessionId)?.time ?? 0,
+          })
           if (signal.text) streams.current.set(signal.sessionId,signal.text)
           else streams.current.delete(signal.sessionId)
           bumpGrid(signal.sessionId)
@@ -495,11 +499,11 @@ export default function App() {
     if (!snapshot) return
     for (const session of snapshot.sessions) {
       const prev = statusRef.current[session.id]
-      const gen = streamGen.current.get(session.id) ?? 0
+      const gen = streamMeta.current.get(session.id)?.generation ?? 0
       // A stream that arrived after this workspace read started may belong to a newer turn.
       if (!active(session) && gen <= fetchStreamClock.current && (prev!==session.status || streams.current.has(session.id))) {
         streams.current.delete(session.id)
-        streamGen.current.delete(session.id)
+        streamMeta.current.delete(session.id)
         if (openRef.current===session.id)setStream({sessionId:'',text:''})
       }
       statusRef.current[session.id] = session.status
@@ -1198,7 +1202,7 @@ export default function App() {
               <div className="thread-layout">
                 <Suspense fallback={<div className="empty" role="status">Loading session…</div>}>
                   {wallOpen ? <TeamView key={openSession.id} lead={openSession} sessions={projectSessions}
-                    connected={live} listener={wallListener} streams={streams.current} onError={onError}
+                    connected={live} listener={wallListener} streams={streams.current} streamMeta={streamMeta.current} onError={onError}
                     onResume={()=>openSession.team?.roadmap?setMission(true):setResumeId(openSession.id)}
                     onOpen={id=>id===openSession.id ? setWall(false) : openNode(id)}
                     onReview={id=>setWorkerReview({id})}

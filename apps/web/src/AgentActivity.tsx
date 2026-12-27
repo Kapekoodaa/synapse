@@ -8,7 +8,11 @@ function incompleteTitle(entries: readonly Entry[]): string | undefined {
     return 'No user start in the recorded history. Elapsed time uses the first available timestamp.'
 }
 
-export function AgentActivity({member, entries}: {member: Session; entries: Entry[]}) {
+function activityClock(time: number): string {
+  return new Date(time).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit', second: '2-digit'})
+}
+
+export function AgentActivity({member, entries, streamTime}: {member: Session; entries: Entry[]; streamTime?: number}) {
   const live = active(member)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -17,10 +21,18 @@ export function AgentActivity({member, entries}: {member: Session; entries: Entr
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [live, member.id])
-  const {elapsed, quiet, incomplete} = agentActivity(member, entries, live ? now : 0)
-  const description = 'Elapsed ' + elapsed + (quiet ? ', no recent log' : '')
+  const {elapsed, quiet, incomplete, lastActivity, explanation} = agentActivity(member, entries, live ? now : 0, streamTime)
+  const stamp = new Date(lastActivity).toISOString()
+  const clock = activityClock(lastActivity)
+  const description = 'Elapsed ' + elapsed + ', last activity ' + new Date(lastActivity).toLocaleString()
+    + (explanation ? '. ' + explanation : '')
   const title = incomplete ? description + '. ' + incompleteTitle(entries) : description
-  return <span className="wall-activity" title={title}>
-    <span>Elapsed </span>{elapsed}{quiet ? ' · quiet' : ''}
+  return <span className={'wall-activity' + (live ? ' live' : '') + (quiet ? ' quiet' : '')} title={title}>
+    <span className="wall-elapsed"><span className="wall-activity-label">Elapsed </span>{elapsed}</span>
+    <span className="wall-last">
+      <span className="wall-activity-label">Last </span>
+      <time dateTime={stamp}>{clock}</time>
+    </span>
+    {explanation && <span className="wall-explain">{explanation}</span>}
   </span>
 }
