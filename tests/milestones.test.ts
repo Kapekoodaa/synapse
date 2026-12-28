@@ -245,13 +245,16 @@ it('keeps both worktrees intact on competing edits and never asks for approval',
   expect(texts.sort()).toEqual(['conflicting\n','new\n'])
   expect(await readFile(join(root,'label.ts'),'utf8')).toBe('old\n')
 })
-it('pauses between assignments at the reported budget and renews on manual resume',async()=>{
+it('pauses between assignments at the reported budget and carries usage through manual resume',async()=>{
   const lead=await finish(configured({tokenBudget:55}).id)
   expect(lead.status).toBe('error')
   expect(lead.team?.checkpoint?.step).toBe('reviewing')
   expect(jobs.map(role).sort()).toEqual(['Builder','Lead','Verifier'])
-  runs.resumeMilestone(lead.id)
+  expect(()=>runs.resumeMilestone(lead.id)).toThrow(/higher cumulative/)
+  expect(()=>runs.resumeMilestone(lead.id,false,60)).toThrow(/higher cumulative/)
+  runs.resumeMilestone(lead.id,false,120)
   expect((await finish(lead.id)).team?.verdict).toBe('approved')
+  expect(jobs[3].remainingTokens).toBe(60)
   expect(jobs.map(role).slice(3)).toEqual(['Reviewer','Lead'])
 })
 it('caps multiple repair rounds and checks each revision',async()=>{
@@ -406,7 +409,8 @@ it('respects token limits before clarification and recovers the pending turn aft
   await runs.close()
   store.db.close()
   init()
-  runs.resumeMilestone(id)
+  expect(()=>runs.resumeMilestone(id)).toThrow(/higher cumulative/)
+  runs.resumeMilestone(id,false,150)
   const lead = await finish(id)
   expect(lead.team?.verdict).toBe('approved')
   expect(jobs.slice(4).map(role)).toEqual(['Reviewer','Lead'])
@@ -468,7 +472,8 @@ it('resumes the second section after hitting the budget without repeating the fi
   }
   const {id}=configured({tokenBudget:80})
   expect((await finish(id)).status).toBe('error')
-  runs.resumeMilestone(id)
+  expect(()=>runs.resumeMilestone(id)).toThrow(/higher cumulative/)
+  runs.resumeMilestone(id,false,150)
   expect((await finish(id)).team?.verdict).toBe('approved')
   expect(jobs.filter(j=>role(j)==='Reviewer').map(j=>j.prompt.slice(0,9))).toEqual(['Section 1','Section 2'])
 })
@@ -569,7 +574,8 @@ it('restores routed roles after restart including a reviewer not started yet', a
   await runs.close()
   store.db.close()
   init()
-  runs.resumeMilestone(id)
+  expect(()=>runs.resumeMilestone(id)).toThrow(/higher cumulative/)
+  runs.resumeMilestone(id,false,150)
   expect((await finish(id)).team?.verdict).toBe('approved')
   const turns=jobs.map(j=>[role(j),j.session.provider,j.session.model,j.session.writable])
   expect([turns[0],...turns.slice(1,3).sort(),...turns.slice(3)]).toEqual([

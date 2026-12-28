@@ -1,3 +1,5 @@
+import { resumeLimit } from './milestoneLimits'
+import { reportedTokens } from '../../../packages/shared/src/runAllowance'
 import { acceptanceHints } from '../../../packages/shared/src/acceptanceHints'
 import { setTimeout as delay } from 'node:timers/promises'
 import { roleRouting, routedModel } from './roleRouting'
@@ -122,7 +124,14 @@ export const roadmapCommand = z.discriminatedUnion('action', [
   }),
   z.strictObject({ action: z.literal('start'), confirm: z.literal(true), plan: roadmapPlan }),
   z.strictObject({
-    action: z.enum(['pause', 'resume', 'cancel', 'rollback', 'detach']),
+    action: z.literal('resume'),
+    confirm: z.literal(true),
+    id: z.uuid(),
+    revision: z.number().int(),
+    tokenBudget: z.number().int().positive().max(10_000_000).optional(),
+  }),
+  z.strictObject({
+    action: z.enum(['pause', 'rollback', 'detach', 'cancel']),
     confirm: z.literal(true),
     id: z.uuid(),
     revision: z.number().int(),
@@ -209,15 +218,16 @@ export class Roadmaps {
   }
   private usage(map: Roadmap) {
     const ids = new Set(map.steps.flatMap((s) => [s.leadId, ...(s.previous ?? [])]).filter(Boolean))
-    return this.store
+    const reported = this.store
       .sessions()
       .reduce(
         (sum, s) =>
           s.team && ids.has(s.team.leadId)
-            ? sum + (s.team.priorTokens ?? 0) + (s.usage?.inputTokens ?? 0) + (s.usage?.outputTokens ?? 0)
+            ? sum + reportedTokens(s)
             : sum,
         0,
       )
+    return Math.max(map.tokens, reported)
   }
   private finishHistory(map: Roadmap, outcome: string) {
     const entry = map.history?.at(-1)
@@ -374,7 +384,11 @@ export class Roadmaps {
         await this.apply(old, input.applyRevision)
         return old
       }
-      if (old.status !== 'paused') throw new Error('Only paused roadmaps can resume.')
+      if (input.action !== 'resume' || old.status !== 'paused') throw new Error('Only paused roadmaps can resume.')
+      old.tokenBudget = resumeLimit(old.tokenBudget, input.tokenBudget)
+      if (old.tokenBudget && this.usage(old) >= tokenCeiling(old))
+        throw new Error('Cumulative token limit reached. Raise the budget enough to cover usage and reserve.')
+      if (input.tokenBudget !== undefined) old.autoApply = false
       this.launch(old)
       return old
     }
@@ -430,12 +444,12 @@ export class Roadmaps {
       map.elapsed = job.elapsed + Date.now() - job.started
       if (map.elapsed - job.elapsed >= map.runtimeMinutes * 60000)
         this.stop(job, 'Time limit reached. Resume for another allowance.')
-      else if (ceiling && map.tokens - tokens >= ceiling)
+      else if (ceiling && map.tokens >= ceiling)
         this.stop(
           job,
           map.reservePercent
-            ? 'Token reserve reached. Review usage before renewing.'
-            : 'Reported token limit reached. Resume for another allowance.',
+            ? 'Token reserve reached. Increase the cumulative budget before resuming.'
+            : 'Reported token limit reached. Increase the cumulative budget before resuming.',
         )
     }
     // Check between provider calls as well as on the timer. A complete
@@ -445,7 +459,7 @@ export class Roadmaps {
       () => {
         checkBudget()
         if (job.abort.signal.aborted) return 0
-        return ceiling ? Math.max(0, ceiling - (map.tokens - tokens)) : undefined
+        return ceiling ? Math.max(0, ceiling - map.tokens) : undefined
       },
       job.stalled,
     )

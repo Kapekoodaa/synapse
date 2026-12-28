@@ -1,3 +1,5 @@
+import { teamTokens } from '../../../packages/shared/src/runAllowance'
+import { resumeLimit } from './milestoneLimits'
 import { randomUUID } from 'node:crypto'
 import { runCli } from './cli'
 import { collectTeam, prepareTeam, type Plan, type Supervisor, type TeamRequest } from './teams'
@@ -86,13 +88,19 @@ export class Runs {
     return this.beginTeam(plan)
   }
 
-  resumeMilestone(id: string, restartFailed = false): Session {
+  resumeMilestone(id: string, restartFailed = false, tokenBudget?: number): Session {
     const lead = this.store.session(id)
     const checkpoint = lead.team?.checkpoint
     if (!checkpoint || active(lead) || this.live.has(id)) throw new Error('No paused milestone to resume.')
     const goal = this.store.events(id).find(e => e.type === 'user')?.text ?? ''
     const notes = this.prepare(lead.projectId, goal, lead.context, checkpoint.references)
     const plan = restoreMilestone(lead, this.store.project(lead.projectId), goal, notes, this.store.sessions())
+    if (!lead.team?.roadmap) {
+      const total = resumeLimit(checkpoint.tokenBudget ?? 0, tokenBudget)
+      if (total && teamTokens(this.store.sessions(), id) >= total)
+        throw new Error('Reported token budget reached. Choose a higher cumulative budget to resume.')
+      if (total) checkpoint.tokenBudget = total
+    }
     if (restartFailed) {
       if (!lead.team?.roadmap || (checkpoint.step !== 'workers' && checkpoint.step !== 'reviewing') || checkpoint.recovery)
         throw new Error('Worker retry requires an intact build checkpoint.')
@@ -120,6 +128,7 @@ export class Runs {
         this.log(session.id, 'info', 'Tool limit reached. Retrying this role with a fresh provider session.')
       }
     }
+    if (checkpoint.step === 'planning') this.nextPass(lead)
     lead.status = 'running'
     delete checkpoint.recovery
     lead.team!.phase = checkpoint.step
@@ -130,7 +139,7 @@ export class Runs {
     const {lead, prompt, notes} = plan
     this.save(lead)
     this.open(lead, resume ? null : prompt, notes, async slot => {
-      // Limits renew per explicit start/resume. In-flight work may still report more usage.
+      // Only the time limit renews on resume. In-flight work may still report more usage.
       const limits = lead.team?.checkpoint
       if (limits?.runtimeMinutes) {
         slot.deadline = setTimeout(() => {
@@ -144,7 +153,7 @@ export class Runs {
         for (const {id,usage} of [lead,...plan.workers.map(w=>w.session)]) {
           if (usage?.scope === 'thread') threads.set(id, usage.inputTokens + usage.outputTokens)
         }
-        slot.budget = {remaining:limits.tokenBudget, threads}
+        slot.budget = {remaining:limits.tokenBudget - teamTokens(this.store.sessions(), lead.id), threads}
       }
       const supervisor: Supervisor = {
         signal: slot.abort.signal,
@@ -337,7 +346,7 @@ export class Runs {
     let drop: (() => void) | undefined
     try {
       const budget = session.team?.workflow && this.live.get(session.team.leadId)?.budget
-      if (budget && budget.remaining <= 0) throw new Error('Reported token budget reached. Resume to authorize another budget.')
+      if (budget && budget.remaining <= 0) throw new Error('Reported token budget reached. Raise the cumulative budget to resume.')
       let counted = 0
       const source = this.store.project(session.projectId)
       let project = source
@@ -369,6 +378,9 @@ export class Runs {
         usage: usage => {
           if (!this.owned(session.id, abort)) return
           const current = this.store.session(session.id)
+          // Do not refund spent tokens on a late, smaller cumulative report.
+          if (current.usage?.scope === usage.scope &&
+              current.usage.inputTokens + current.usage.outputTokens > usage.inputTokens + usage.outputTokens) return
           if (budget) {
             const total = usage.inputTokens + usage.outputTokens
             const prior = usage.scope === 'thread' ? budget.threads.get(session.id) ?? 0 : counted

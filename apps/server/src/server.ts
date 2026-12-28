@@ -299,12 +299,12 @@ export async function serve(folder:string, assets:string, port=0, pickDirectory?
    if(!installed[input.provider]) throw new Error('Choose an installed provider for your milestone.')
    return runs.startMilestone(input)
  })
- post('milestones/:id/resume',z.strictObject({confirm:z.literal(true)}),(_,leadId)=>{
+ post('milestones/:id/resume',z.strictObject({confirm:z.literal(true),tokenBudget:z.number().int().positive().max(10_000_000).optional()}),(input,leadId)=>{
    const lead=store.session(id.parse(leadId))
    if(maps.owns(lead.id))throw new Error('Resume from Mission Control to preserve roadmap dependencies.')
    checkIdle(store.project(lead.projectId).root)
    if(!installed[lead.provider]) throw new Error('Reconnect the original provider to resume.')
-   return runs.resumeMilestone(lead.id)
+   return runs.resumeMilestone(lead.id, false, input.tokenBudget)
  })
  post('teams',team,input=>{
    checkIdle(store.project(input.projectId).root)

@@ -227,7 +227,7 @@ it('holds approved patches outside the project when combined checks fail', async
   }
 }, 30000)
 
-it('stops within the lead turn before workers dispatch and renews only on resume', async () => {
+it('stops within the lead turn before workers dispatch and requires an explicit higher total on resume', async () => {
   await maps.command(project, {
     action: 'start',
     confirm: true,
@@ -239,8 +239,14 @@ it('stops within the lead turn before workers dispatch and renews only on resume
   expect(paused.runStartTokens).toBe(0)
   expect(vi.mocked(runCli)).toHaveBeenCalledTimes(1)
   expect(vi.mocked(runCli).mock.calls[0][0].remainingTokens).toBe(4)
-  await command('resume', paused)
+  await close()
+  open()
+  await expect(command('resume', paused)).rejects.toThrow(/cumulative token limit/i)
+  expect(vi.mocked(runCli)).toHaveBeenCalledTimes(1)
+  await maps.command(project, {action:'resume', id:paused.id, revision:paused.revision, confirm:true, tokenBudget:8})
   const next = await finish()
+  expect(vi.mocked(runCli).mock.calls[1][0].remainingTokens).toBe(4)
+  expect(next.tokenBudget).toBe(8)
   expect(next.runStartTokens).toBe(4)
   expect(next.tokens).toBeGreaterThanOrEqual(8)
 }, 30000)
@@ -294,6 +300,8 @@ it('pauses at a token reserve before launching another provider call', async () 
   })
   const result = await finish()
   expect(result.message).toMatch(/reserve/)
+  await expect(command('resume', result)).rejects.toThrow(/reserve/)
+  await expect(maps.command(project,{action:'resume',id:result.id,revision:result.revision,confirm:true,tokenBudget:4})).rejects.toThrow(/higher/)
   expect(result.history?.[0].tokens).toBe(4)
   expect(vi.mocked(runCli)).toHaveBeenCalledTimes(1)
 })
@@ -307,7 +315,7 @@ it.each([true, false])(
     const run = vi.mocked(runCli).getMockImplementation()!
     vi.mocked(runCli).mockImplementation(async (job) => {
       if (job.session.team?.role === 'Reviewer' && (++reviews === 1 || !success)) {
-        job.hooks.message('CHANGES_REQUESTED\nCorrect the output.')
+        job.hooks.message('CHANGES_REQUESTED\nBLOCKER: 1.ts has incorrect output.')
         return
       }
       return run(job)
@@ -848,6 +856,43 @@ it('replays the patch after a stalled clarification and pauses when the retry is
     expect(done.tokens).toBe(44)
     expect(done.snapshot).toBeUndefined()
     await expect(readFile(join(root, '1.ts'))).rejects.toMatchObject({code: 'ENOENT'})
+  } finally {
+    checks.mockRestore()
+  }
+}, 30000)
+
+it.each(['approved', 'unverified', 'changes'])('checks an unsupported Grok rejection once before spending on repairs (%s)', async (result) => {
+  const checks = vi.spyOn(await import('../apps/server/src/milestoneChecks'), 'verifySelection')
+    .mockResolvedValue({status:'passed', summary:'Verified'})
+  const normal = vi.mocked(runCli).getMockImplementation()!
+  let reviews = 0
+  let writes = 0
+  vi.mocked(runCli).mockImplementation(async job => {
+    if (job.session.team?.role === 'Builder' && ++writes > 1) {
+      await writeFile(join(job.project.root,'1.ts'),'corrected\n')
+      job.hooks.message('Fixed the missing case')
+      return
+    }
+    if (job.session.team?.role === 'Reviewer' && ++reviews <= 2) {
+      expect(job.prompt).toContain('BLOCKER:')
+      if (reviews === 2 && result === 'approved') return normal(job)
+      job.hooks.message(reviews === 2 && result === 'changes'
+        ? 'CHANGES_REQUESTED\nBLOCKER: 1.ts omits a required boundary case.'
+        : 'CHANGES_REQUESTED\nI prefer a different test naming style.')
+      return
+    }
+    return normal(job)
+  })
+  try {
+    await maps.command(project,{action:'start',confirm:true,plan:{
+      ...plan,mode:'autopilot',runChecks:true,checksToRun:['typescript'],tokenBudget:5000,
+      repairLimit:1,replacements:1,steps:[{...step('One'),direct:true}],
+    }})
+    const done = await finish()
+    expect(done.status, done.message).toBe(result === 'unverified' ? 'paused' : 'ready')
+    expect(done.steps[0].previous).toBeUndefined()
+    expect(writes).toBe(result === 'changes' ? 2 : 1)
+    expect(reviews).toBe(result === 'changes' ? 3 : 2)
   } finally {
     checks.mockRestore()
   }

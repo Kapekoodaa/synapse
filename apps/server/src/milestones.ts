@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 import {references} from '../../../packages/shared/src/context'
 import {active, type Note, type RoleRouting, type MilestoneRole, type Project, type Session, type TeamPhase} from '../../../packages/shared/src/model'
 import {milestoneWorkers} from '../../../packages/shared/src/team'
-import {clarifyReview, directBriefs, parseReview, plannedBriefs, planningPrompt, repairPrompt, reviewSections, reviewVerdict} from './milestonePrompts'
+import {blockingReview, needsBlocker, clarifyReview, directBriefs, parseReview, plannedBriefs, planningPrompt, repairPrompt, reviewSections, reviewVerdict} from './milestonePrompts'
 import {applyTeamChanges, inspectApply, reviewRevision} from './teamApply'
 import {leadPrompt, workerPrompt} from './teamPrompts'
 import {inspectTeamChanges} from './teamReview'
@@ -259,7 +259,8 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
       save(lead)
       if (redact(current.diff) !== current.diff) return sensitive('Builder')
       const revision = current.revision
-      const sections = (summary = '') => reviewSections(prompt, notes, reviewer.session.team!, answer(verifier.session), current.diff, summary)
+      const requireBlocker = reviewer.session.provider === 'grok' && !!checkpoint.runChecks
+      const sections = (summary = '') => reviewSections(prompt, notes, reviewer.session.team!, answer(verifier.session), current.diff, summary, requireBlocker)
       if (!revision || !sections()) {
         if (current.git.truncated) return incomplete('Builder')
         if (revision) return pause('Builder patch exceeds the review limit. Reduce its size in that worktree, then resume.')
@@ -315,15 +316,19 @@ export async function collectMilestone(plan: Plan, runner: Runner): Promise<stri
           info(label)
           await review(requests[part], label)
         }
-        if (continuing || parseReview(answer(reviewer.session)) === null) {
+        const checkBlocker = requireBlocker && checks?.status === 'passed'
+        const reply = answer(reviewer.session)
+        if (continuing || parseReview(reply) === null || (checkBlocker && needsBlocker(reply))) {
           if (!continuing) {
             team.clarifications = (team.clarifications ?? 0) + 1
             save(lead)
           }
           info('Ambiguous review. Asking Reviewer for one clear verdict on the same patch.')
-          await review(clarifyReview, 'Clarify the review verdict and evidence.', true)
+          await review(checkBlocker ? clarifyReview + '\n' + blockingReview : clarifyReview, 'Clarify the review verdict and evidence.', true)
         }
-        verdict = reviewVerdict(answer(reviewer.session))
+        const final = answer(reviewer.session)
+        // Never translate an unsupported rejection into an approval or a paid rewrite.
+        verdict = checkBlocker && needsBlocker(final) ? 'unverified' : reviewVerdict(final)
         if (verdict !== 'approved') break
       }
       team.reviewRevision = revision

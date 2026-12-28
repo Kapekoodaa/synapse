@@ -1,3 +1,13 @@
+import type { Session } from './model'
+
+export function reportedTokens(session: Session) {
+  return (session.team?.priorTokens ?? 0) + (session.usage?.inputTokens ?? 0) + (session.usage?.outputTokens ?? 0)
+}
+
+export function teamTokens(sessions: readonly Session[], leadId: string) {
+  return sessions.reduce((sum, s) => s.team?.leadId === leadId ? sum + reportedTokens(s) : sum, 0)
+}
+
 export function runAllowance(
   used: number,
   ceiling: number,
