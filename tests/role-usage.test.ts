@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session, TeamMember, Usage } from '../packages/shared/src/model'
-import { roleUsage } from '../apps/web/src/roleUsage'
+import { roleShares, roleUsage } from '../apps/web/src/roleUsage'
 
 function team(role: string, extra: Partial<TeamMember> = {}): TeamMember {
   return { leadId: 'lead', index: 0, role, brief: 'work', ...extra }
@@ -105,5 +105,132 @@ describe('roleUsage', () => {
 
     expect(roleUsage(sessions)).toEqual([{ role: 'Builder', tokens: 11, missing: 0 }])
     expect(sessions).toHaveLength(1)
+  })
+})
+
+describe('roleShares', () => {
+  it('returns each role share of total tokens in the original order', () => {
+    const rows = [
+      { role: 'Reviewer', tokens: 25, missing: 0 },
+      { role: 'Builder', tokens: 75, missing: 0 },
+    ]
+
+    expect(roleShares(rows)).toEqual([
+      { role: 'Reviewer', tokens: 25, missing: 0, percent: 25, highest: false },
+      { role: 'Builder', tokens: 75, missing: 0, percent: 75, highest: true },
+    ])
+  })
+
+  it('rounds each percent to one decimal place', () => {
+    expect(
+      roleShares([
+        { role: 'Lead', tokens: 1, missing: 0 },
+        { role: 'Builder', tokens: 2, missing: 0 },
+      ]),
+    ).toEqual([
+      { role: 'Lead', tokens: 1, missing: 0, percent: 33.3, highest: false },
+      { role: 'Builder', tokens: 2, missing: 0, percent: 66.7, highest: true },
+    ])
+
+    expect(
+      roleShares([
+        { role: 'Verifier', tokens: 1, missing: 0 },
+        { role: 'Reviewer', tokens: 1, missing: 0 },
+        { role: 'Builder', tokens: 1, missing: 0 },
+      ]).map((row) => row.percent),
+    ).toEqual([33.3, 33.3, 33.3])
+  })
+
+  it('rounds exact half-tenths up without a floating-point formatting step', () => {
+    const rows = roleShares([
+      { role: 'Verifier', tokens: 3, missing: 0 },
+      { role: 'Builder', tokens: 1997, missing: 0 },
+    ])
+    expect(rows[0].percent).toBe(0.2)
+  })
+
+  it('marks every positive tie at the maximum as highest', () => {
+    expect(
+      roleShares([
+        { role: 'Builder', tokens: 15, missing: 0 },
+        { role: 'Lead', tokens: 15, missing: 0 },
+        { role: 'Reviewer', tokens: 5, missing: 0 },
+      ]),
+    ).toEqual([
+      { role: 'Builder', tokens: 15, missing: 0, percent: 42.9, highest: true },
+      { role: 'Lead', tokens: 15, missing: 0, percent: 42.9, highest: true },
+      { role: 'Reviewer', tokens: 5, missing: 0, percent: 14.3, highest: false },
+    ])
+  })
+
+  it('returns a null percent and no highest role when the total is zero', () => {
+    expect(
+      roleShares([
+        { role: 'Lead', tokens: 0, missing: 0 },
+        { role: 'Builder', tokens: 0, missing: 0 },
+      ]),
+    ).toEqual([
+      { role: 'Lead', tokens: 0, missing: 0, percent: null, highest: false },
+      { role: 'Builder', tokens: 0, missing: 0, percent: null, highest: false },
+    ])
+
+    expect(roleShares([{ role: 'Verifier', tokens: 0, missing: 2 }])).toEqual([
+      { role: 'Verifier', tokens: 0, missing: 2, percent: null, highest: false },
+    ])
+  })
+
+  it('returns a null percent when a role has no report and zero tokens', () => {
+    expect(
+      roleShares([
+        { role: 'Builder', tokens: 40, missing: 0 },
+        { role: 'Reviewer', tokens: 0, missing: 1 },
+        { role: 'Lead', tokens: 10, missing: 0 },
+      ]),
+    ).toEqual([
+      { role: 'Builder', tokens: 40, missing: 0, percent: 80, highest: true },
+      { role: 'Reviewer', tokens: 0, missing: 1, percent: null, highest: false },
+      { role: 'Lead', tokens: 10, missing: 0, percent: 20, highest: false },
+    ])
+  })
+
+  it('keeps a numeric zero percent for a reported zero when other roles have tokens', () => {
+    expect(
+      roleShares([
+        { role: 'Builder', tokens: 20, missing: 0 },
+        { role: 'Reviewer', tokens: 0, missing: 0 },
+      ]),
+    ).toEqual([
+      { role: 'Builder', tokens: 20, missing: 0, percent: 100, highest: true },
+      { role: 'Reviewer', tokens: 0, missing: 0, percent: 0, highest: false },
+    ])
+  })
+
+  it('computes a numeric percent from reported tokens when a role is incomplete', () => {
+    expect(
+      roleShares([
+        { role: 'Verifier', tokens: 12, missing: 1 },
+        { role: 'Test Builder', tokens: 8, missing: 0 },
+      ]),
+    ).toEqual([
+      { role: 'Verifier', tokens: 12, missing: 1, percent: 60, highest: true },
+      { role: 'Test Builder', tokens: 8, missing: 0, percent: 40, highest: false },
+    ])
+  })
+
+  it('returns an empty list for empty input and leaves frozen rows unchanged', () => {
+    const rows = Object.freeze([
+      Object.freeze({ role: 'Lead', tokens: 3, missing: 0 }),
+      Object.freeze({ role: 'Builder', tokens: 1, missing: 1 }),
+    ])
+
+    expect(roleShares([])).toEqual([])
+    expect(roleShares(rows)).toEqual([
+      { role: 'Lead', tokens: 3, missing: 0, percent: 75, highest: true },
+      { role: 'Builder', tokens: 1, missing: 1, percent: 25, highest: false },
+    ])
+    expect(rows).toEqual([
+      { role: 'Lead', tokens: 3, missing: 0 },
+      { role: 'Builder', tokens: 1, missing: 1 },
+    ])
   })
 })

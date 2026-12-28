@@ -1,5 +1,17 @@
 # Synapse development
 
+## Alpha 18 · Parallel milestone follow-up
+
+Mission Control explains deferrals in a keyboard-accessible disclosure. Usage
+shares reflect the selected attempt, including ties and missing reports. Round
+integer token counts to tenths before formatting to avoid rounding down at 0.15%.
+
+Two direct Grok teams worked concurrently on separate UI changes. Both reviewers
+approved after two test-only repairs on the wave preview. Both steps passed
+isolated checks with 116 browser tests each. Cumulative usage was 1,423,916
+reported tokens across the interrupted run and its resumptions. The one-million
+allowance renews per resume. Keep the cumulative total visible when comparing runs.
+
 ## Alpha 18 · Parallel scheduling and review recovery
 
 Mission Control previews the first wave using the same scheduler as the server.

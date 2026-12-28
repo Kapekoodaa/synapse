@@ -691,6 +691,9 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
       if (!prior.has(member.id) && member.team?.role === 'Reviewer') {
         member.team.restartUsage = [17, null]
         member.team.priorTokens = 17
+        member.usage = {scope:'turn',inputTokens:2,outputTokens:1}
+      } else if (!prior.has(member.id) && member.team?.role === 'Builder') {
+        member.usage = {scope:'turn',inputTokens:55,outputTokens:5}
       }
     }
     await route.fulfill({response,json:{...data, providers:{codex:true,grok:false,opencode:false}}})
@@ -711,8 +714,16 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
   await expect(summary).toContainText('2 role restarts')
   await expect(summary).toContainText('17 tokens reported')
   await expect(summary).toContainText('1 report missing')
-  await expect(dialog.locator('.usage-breakdown')).toHaveCount(4)
+  const rows = dialog.locator('.usage-breakdown')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.filter({hasText:'Builder'})).toContainText(/75(?:[.,]0)?%/)
+  await expect(rows.locator('.usage-highest-label')).toHaveCount(1)
+  await expect(rows.filter({hasText:'Builder'})).toContainText('Highest')
+  await expect(rows.filter({hasText:'Reviewer'})).toContainText(/25(?:[.,]0)?%/)
+  await expect(rows.filter({hasText:'Verifier'})).not.toContainText('%')
   await audit()
+  await rows.last().evaluate(row => row.scrollIntoView({block:'center'}))
+  await expect.poll(() => dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'usage.png')})
   expect(errors).toEqual([])
 })

@@ -3,8 +3,12 @@ import { names, type Provider, type Session } from '../../../packages/shared/src
 import type { Roadmap } from '../../../packages/shared/src/roadmap'
 import { MissionSection } from './MissionSection'
 import { retrySummary } from './retrySummary'
-import { roleUsage } from './roleUsage'
+import { roleShares, roleUsage } from './roleUsage'
 import './missionInsights.css'
+
+function shareLabel(percent: number | null) {
+  return percent === null ? '—' : percent.toFixed(1) + '%'
+}
 
 export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Session[] }) {
   const [step, setStep] = useState(0)
@@ -19,7 +23,7 @@ export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Sess
     (s) => s.projectId === map.projectId && s.team && (!step || ids.has(s.team.leadId)),
   )
   const retries = retrySummary(members)
-  const rows = roleUsage(members)
+  const rows = roleShares(roleUsage(members))
   const total = rows.reduce((n, r) => n + r.tokens, 0)
   const missing = rows.reduce((n, r) => n + r.missing, 0)
 
@@ -66,18 +70,32 @@ export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Sess
             <>{retries.missing} {retries.missing === 1 ? 'report missing' : 'reports missing'}. Usage is incomplete.</>}
         </p>
       )}
+      {!!rows.length && total === 0 && (
+        <p>No reported tokens for this selection. Percentages are unavailable.</p>
+      )}
       {rows.map((r) => (
-        <div className="usage-breakdown" key={r.role}>
-          <span>{r.role}</span>
+        <div className={'usage-breakdown' + (r.highest ? ' highest' : '')} key={r.role}>
+          <span className="usage-role">
+            <span>{r.role}</span>
+            {r.highest && <span className="usage-highest-label">Highest</span>}
+            {r.missing > 0 && <span className="usage-incomplete-label">Incomplete</span>}
+          </span>
           <meter
-            aria-label={r.role + ' share of reported tokens'}
+            aria-label={
+              r.role +
+              ' share of reported tokens' +
+              (r.percent === null ? '' : ', ' + shareLabel(r.percent)) +
+              (r.highest ? ', highest' : '') +
+              (r.missing > 0 ? ', incomplete' : '')
+            }
             min={0}
             max={total || 1}
             value={r.tokens}
           />
-          <span>
+          <span className="usage-amount">
             {r.tokens === 0 && r.missing ? '—' : r.tokens.toLocaleString()}
             {r.missing > 0 ? '*' : ''}
+            {r.percent !== null && ' · ' + shareLabel(r.percent)}
           </span>
         </div>
       ))}

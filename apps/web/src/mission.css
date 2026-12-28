@@ -88,6 +88,31 @@
   font-size: var(--type-control);
   font-variant-numeric: tabular-nums;
 }
+.mission-primary .wave-preview-block {
+  min-width: 0;
+}
+.mission-primary .wave-deferred {
+  padding: 0 12px 6px;
+  border-left: 2px solid var(--accent);
+  background: var(--control-face);
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.mission-primary .wave-deferred summary {
+  cursor: pointer;
+  line-height: 28px;
+  color: var(--text);
+}
+.mission-primary .wave-deferred ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+}
+.mission-primary .wave-deferred li {
+  margin: 0;
+}
 .mission-limits {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));

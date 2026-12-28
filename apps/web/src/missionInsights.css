@@ -16,6 +16,35 @@
   margin-block: 8px;
   font-variant-numeric: tabular-nums;
 }
+.usage-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.usage-amount {
+  text-align: right;
+  white-space: nowrap;
+}
+.usage-highest-label,
+.usage-incomplete-label {
+  font-size: var(--type-caption);
+  font-weight: 600;
+}
+.usage-highest-label {
+  color: var(--accent);
+}
+.usage-incomplete-label {
+  color: var(--muted);
+}
+.usage-breakdown.highest {
+  background: var(--selected);
+  border-radius: 6px;
+  padding: 4px 6px;
+  margin-inline: -6px;
+  font-weight: 600;
+}
 .usage-breakdown meter {
   width: 100%;
   min-width: 0;
@@ -23,6 +52,30 @@
 }
 .usage-breakdown meter::-webkit-meter-optimum-value {
   background: var(--accent);
+}
+.usage-breakdown.highest meter {
+  accent-color: var(--ok);
+}
+.usage-breakdown.highest meter::-webkit-meter-optimum-value {
+  background: var(--ok);
+}
+@media (max-width: 540px) {
+  .usage-breakdown {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'role amount'
+      'meter meter';
+    gap: 6px 12px;
+  }
+  .usage-role {
+    grid-area: role;
+  }
+  .usage-breakdown meter {
+    grid-area: meter;
+  }
+  .usage-amount {
+    grid-area: amount;
+  }
 }
 .redirect-step {
   margin: 0;

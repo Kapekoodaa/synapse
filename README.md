@@ -6,7 +6,9 @@ Synapse connects a Markdown workspace to coding agents on Windows and Linux. Sta
 
 **First wave** previews which steps will start together and how many concurrent agent slots they can use. Enter every step to see the preview. Changing dependencies, supervision or capacity updates it locally. Supervised mode runs one step at a time. Other modes keep the earliest ready step and fit as many independent teams alongside it as possible. Teams with a shared file hint wait for separate waves. Hints can miss overlaps, so integration still checks the patches.
 
-**Usage by role** shows the tokens reported before role restarts. These are already included in the total. Missing reports mean actual usage may be higher.
+Open **Why steps are deferred** to see which dependencies, shared file hints, mode or capacity limits are holding steps back. The breakdown uses step numbers and keeps task text and paths out of the list.
+
+**Usage by role** shows each role’s share of the reported total for the selected step and attempt. All roles tied for the highest positive count are marked. Percentages are unavailable when the total is zero. The summary also shows tokens reported before role restarts. These are already included in the total. Missing reports mean actual usage may be higher.
 
 Open **Mission Control** from the project sidebar. On a wide screen, edit the plan on the left and configure the team, limits and verification on the right. On smaller screens, **Run settings** jumps to those controls. The footer explains what you still need before starting.
 
