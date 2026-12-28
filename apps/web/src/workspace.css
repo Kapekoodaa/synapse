@@ -423,3 +423,28 @@ button:focus-visible, .btn:focus-visible, .icon:focus-visible, summary:focus-vis
 .resume-milestone p { margin:12px 0; color:var(--muted) }
 .resume-milestone .row { justify-content:flex-end; margin-top:20px }
 @media (max-width:740px) { .toggle-wall span { display:none } }
+
+.budget-review {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));
+  gap:6px 14px;
+  min-width:0;
+  margin:12px 0;
+  padding:12px;
+  background:var(--control-face);
+  border-radius:8px;
+  font-size:var(--type-caption);
+  font-variant-numeric:tabular-nums;
+}
+.budget-review label,.budget-review [role=alert] { grid-column:1/-1 }
+.budget-review label { display:grid; gap:5px; font-size:var(--type-control); margin-top:4px }
+.budget-review input { min-width:0; width:100%; padding:7px 10px }
+.budget-review input[aria-invalid=true] { border-color:var(--danger) }
+.dialog .budget-review p { margin:0; color:var(--muted) }
+.dialog .budget-review [role=alert] { color:var(--danger) }
+.budget-review p strong {
+  display:block;
+  color:var(--text);
+  font-size:var(--type-control);
+}
+.budget-review .budget-hint { grid-column:1/-1 }

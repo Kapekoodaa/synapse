@@ -2,7 +2,15 @@
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
-## Alpha 18 · Mission Control
+## Alpha 19 · Cumulative budgets and review decisions
+
+**Resume** keeps the reported tokens already spent. The dialog shows the current limit, the pause threshold after any reserve, and the remaining allowance. Leave **New total token budget** blank to keep the current limit. Enter a higher total to increase it explicitly. Raising the budget turns off automatic Apply for that roadmap.
+
+For example, a 100,000 token total with a 10% reserve pauses at 90,000. After spending 90,000, raising the total to 150,000 leaves 45,000 before the next pause. The maximum total is 10,000,000. The runtime timer starts fresh on resume.
+
+When configured checks pass, Synapse asks a Grok reviewer to clarify a change request that lacks a marked blocking defect. An unresolved verdict stays unverified. Failed checks still require correction. **Usage by role** separates read-only clarifications from repairs for the selected attempts.
+
+## Mission Control
 
 **First wave** previews which steps will start together and how many concurrent agent slots they can use. Enter every step to see the preview. Changing dependencies, supervision or capacity updates it locally. Supervised mode runs one step at a time. Other modes keep the earliest ready step and fit as many independent teams alongside it as possible. Teams with a shared file hint wait for separate waves. Hints can miss overlaps, so integration still checks the patches.
 
@@ -40,7 +48,7 @@ Choose how much to delegate before you start.
 | Assisted (default) | At checkpoints, limits or a problem that the current team cannot resolve |
 | Autopilot | At checkpoints, limits, missing verification or exhausted recovery attempts |
 
-Autopilot requires isolated checks on Linux and a finite reported token budget. The default 10% reserve requests a pause at 90% of the allowance. Usage reports can arrive late. When an entire wave produces no new token report, Synapse requires an explicit resume before continuing. **Run history** shows the last 20 runs of this roadmap. Each resume renews the time and token allowances. The replacement count stays with the step.
+Autopilot requires isolated checks on Linux and a finite reported token budget. The default 10% reserve requests a pause at 90% of the allowance. Usage reports can arrive late. When an entire wave produces no new token report, Synapse requires an explicit resume before continuing. **Run history** shows the last 20 runs of this roadmap. Only the time allowance renews on resume. The replacement count stays with the step.
 
 After authorized repairs, Autopilot can replace a rejected team or a Grok team stopped by the tool-loop guard. If parallel patches overlap or fail combined tests, it can verify the first patch separately and reassign later steps one at a time. Each replacement uses a fresh checkout, new review and the same checks. Choose zero fresh teams to disable replacements. Unavailable tools, permission issues and changed checkouts require inspection.
 
@@ -57,7 +65,7 @@ Open **Mission Control** in the project sidebar of a local Git repository. Start
 - The concurrency limit covers simultaneous provider turns in this roadmap. A waiting lead still has a session. A wave can contain several teams. A checkpoint pauses after its entire wave, and a final checkpoint requires manual Apply.
 - Select **Needs attention** to show blocked steps and teams waiting for approval. Overall totals and step numbers stay unchanged. Choose **All steps** to restore the full list.
 - Follow the progress cards, open any step for the full agent wall, and select **Mission Control** there to return. The handoff includes reported files and the lead's summary. Later teams start from the integrated Git snapshot.
-- Time and reported token limits renew on resume. Mission Control separates the current allowance from lifetime usage. Synapse checks the shared budget at each usage report and before launching an agent. Provider usage can be delayed, missing or include cached input, so these limits can overshoot. They do not measure subscription quota. Closing Synapse pauses unfinished work. A restart clears automatic Apply permission.
+- The runtime timer resets on resume. Mission Control tracks reported tokens across all attempts. Synapse checks the shared budget at each usage report and before launching an agent. Provider usage can be delayed, missing or include cached input, so these limits can overshoot. They do not measure subscription quota. Closing Synapse pauses unfinished work. A restart clears automatic Apply permission.
 - Work starts at the latest commit. Writers use separate Git worktrees. Synapse saves reviewed waves in detached commits and leaves the project untouched until Apply. Inspect **Review combined patch** before applying. Conflicts, a moved HEAD, unsupported edits or incomplete evidence can block integration. Keep the saved worktrees for manual recovery. A portable backup preserves conversations but cannot resume worktrees.
 - On Linux with bubblewrap, choose isolated checks for individual patches and the combined checkout. Only use trusted projects. Checks have a read-only checkout, temporary storage and no host network. TypeScript, Vitest, ESLint, Vite and Playwright use project dependencies. Browser checks need Chromium in the default Playwright cache. Python needs system pytest. Cargo requires an offline build with a lockfile. Custom checks accept simple arguments to node, python3 or cargo without a shell.
 - Visual checks build a Vite site and inspect its home page at 1280 × 800 and 390 × 844. They record local screenshots, browser errors and horizontal overflow. When the project has @axe-core/playwright installed, serious and critical WCAG findings also fail the check. Review the images yourself, especially for pages that need a backend or login.
@@ -85,7 +93,7 @@ When the reviewer gives conflicting verdicts or omits evidence, Synapse asks onc
 
 Repairs require permission. Choose up to five rounds of changes and re-review. Grok retries are off by default. Allow one or two retries per agent to continue an incomplete turn or a missing patch in the same session. Provider errors and cancellations stop the attempt.
 
-The optional team timer stops the run. The reported token budget pauses new turns once usage reaches the limit. Parallel turns can exceed it and providers may omit usage. Confirming **Resume** renews time and token allowances.
+The optional team timer stops the run. The reported token budget pauses new turns once usage reaches the limit. Parallel turns can exceed it and providers may omit usage. Confirming **Resume** keeps prior token usage and renews the time allowance.
 
 The worktree excludes uncommitted changes. Readers see the original checkout, including local edits. Provider permissions still apply. Only run trusted projects. Selected notes go to the team. Automatic review skips empty, unsupported, oversized or potentially sensitive patches. Review those manually.
 

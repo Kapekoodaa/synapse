@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { names, type Provider, type Session } from '../../../packages/shared/src/model'
 import type { Roadmap } from '../../../packages/shared/src/roadmap'
 import { MissionSection } from './MissionSection'
+import { reviewTotals } from './reviewTotals'
 import { retrySummary } from './retrySummary'
 import { roleShares, roleUsage } from './roleUsage'
 import './missionInsights.css'
@@ -22,6 +23,7 @@ export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Sess
   const members = sessions.filter(
     (s) => s.projectId === map.projectId && s.team && (!step || ids.has(s.team.leadId)),
   )
+  const reviews = reviewTotals(members)
   const retries = retrySummary(members)
   const rows = roleShares(roleUsage(members))
   const total = rows.reduce((n, r) => n + r.tokens, 0)
@@ -61,6 +63,12 @@ export function UsageBreakdown({ map, sessions }: { map: Roadmap; sessions: Sess
         )}
         <strong>{total.toLocaleString()} reported tokens</strong>
       </div>
+      {(reviews.clarifications > 0 || reviews.repairs > 0) && (
+        <p className="review-summary">
+          {reviews.clarifications} review {reviews.clarifications === 1 ? 'clarification' : 'clarifications'} ·{' '}
+          {reviews.repairs} {reviews.repairs === 1 ? 'repair' : 'repairs'}
+        </p>
+      )}
       {retries.restarts > 0 && (
         <p className="restart-summary">
           {retries.restarts} {retries.restarts === 1 ? 'role restart' : 'role restarts'} ·{' '}

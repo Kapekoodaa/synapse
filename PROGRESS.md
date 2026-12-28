@@ -1,5 +1,21 @@
 # Synapse development
 
+## Alpha 19 · Cumulative budgets and review decisions
+
+Resuming a roadmap or standalone milestone carries forward reported usage.
+The confirmation shows spent tokens, reserve, pause threshold and remaining
+allowance. Raising the total requires an explicit higher limit and leaves
+roadmap application manual. In-flight reports can still exceed the threshold.
+
+With passing checks, Grok reviewers requesting changes without a concrete
+blocker get one read-only clarification. An unresolved verdict stays unverified.
+Mission Control reports clarifications separately from repair work.
+
+On core commit 4498f89, two five-role Grok teams built the budget control and
+review totals in an isolated Synapse checkout. Both passed review with zero
+repairs. The combined patch reached Ready in 207 seconds with 300,153 reported
+tokens. The tasks differed from Alpha 18, so this is not a savings benchmark.
+
 ## Alpha 18 · Parallel milestone follow-up
 
 Mission Control explains deferrals in a keyboard-accessible disclosure. Usage

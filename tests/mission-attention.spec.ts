@@ -596,6 +596,47 @@ test('shows the empty attention state and keeps the filter usable at 390 by 844'
   expect(errors).toEqual([])
 })
 
+test('keeps the reserve across resumes and requires an explicit higher total',async({page})=>{
+  const errors = await openWorkspace(page)
+  const paused = {
+    projectId, id:'budget', revision:12, status:'paused', provider:'codex', capacity:4,
+    goal:'Inspect cumulative usage', runtimeMinutes:30, elapsed:1200, message:'Token reserve reached.',
+    mode:'autopilot',runChecks:true,tokenBudget:100000,reservePercent:10,tokens:90000,runStartTokens:85000,
+    steps:[{text:'Review',after:[],state:'blocked'}],
+  }
+  const commands: unknown[] = []
+  await page.route('**/api/roadmap/'+projectId,route=>{
+    if(route.request().method()==='POST') commands.push(route.request().postDataJSON())
+    return route.fulfill({json:paused})
+  })
+  const dialog=await openMission(page)
+  await expect(dialog).toContainText(/90.000 \/ 100.000 tokens across all runs/)
+  const resume=dialog.getByRole('button',{name:'Resume roadmap'})
+  await resume.click()
+  const confirm=dialog.getByRole('button',{name:'Confirm resume'})
+  const total=dialog.getByLabel('New total token budget')
+  await expect(confirm).toBeDisabled()
+  await total.fill('99999')
+  await expect(confirm).toBeDisabled()
+  await total.fill('150000')
+  await expect(confirm).toBeEnabled()
+  await expect(dialog.locator('.mission-confirm')).toContainText(/135.000/)
+  await dialog.getByRole('button',{name:'Go back'}).click()
+  await page.setViewportSize({width:390,height:844})
+  await resume.click()
+  await expect(total).toHaveValue('')
+  await expect(confirm).toBeDisabled()
+  await total.focus()
+  await page.keyboard.type('150000')
+  await expectNoHorizontalOverflow(dialog)
+  await auditMission(page)
+  if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'budget.png')})
+  expect(commands).toEqual([])
+  await confirm.click()
+  await expect.poll(()=>commands).toEqual([{action:'resume',confirm:true,id:'budget',revision:12,tokenBudget:150000}])
+  expect(errors).toEqual([])
+})
+
 test('compares matching visual evidence and handles a missing mobile baseline',async({page})=>{
   const errors = await openWorkspace(page)
   const frame = {width:1280,height:800,errors:0,overflow:false,violations:0,

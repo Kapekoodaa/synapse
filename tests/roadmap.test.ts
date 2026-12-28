@@ -897,3 +897,23 @@ it.each(['approved', 'unverified', 'changes'])('checks an unsupported Grok rejec
     checks.mockRestore()
   }
 }, 30000)
+
+it('carries unspent capacity across a normal checkpoint and records each run separately', async () => {
+  await maps.command(project, {
+    action: 'start', confirm: true,
+    plan: {
+      ...plan, tokenBudget: 100, reservePercent: 10,
+      steps: [{...step('One'), checkpoint:true}, step('Two', [1])],
+    },
+  })
+  const paused = await finish()
+  expect(paused.status).toBe('paused')
+  expect(paused.tokens).toBeGreaterThan(0)
+  const turns = vi.mocked(runCli).mock.calls.length
+  await command('resume', paused)
+  const done = await finish()
+  expect(done.status, done.message).toBe('ready')
+  expect(vi.mocked(runCli).mock.calls[turns][0].remainingTokens).toBe(90 - paused.tokens)
+  expect(done.tokenBudget).toBe(100)
+  expect(done.history?.map(run => run.tokens)).toEqual([paused.tokens, done.tokens - paused.tokens])
+}, 30000)

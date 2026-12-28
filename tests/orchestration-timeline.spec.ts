@@ -690,8 +690,12 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
     for (const member of data.sessions) {
       if (!prior.has(member.id) && member.team?.role === 'Reviewer') {
         member.team.restartUsage = [17, null]
+        member.team.repairs = 3
         member.team.priorTokens = 17
         member.usage = {scope:'turn',inputTokens:2,outputTokens:1}
+      } else if (!prior.has(member.id) && member.team?.role === 'Lead') {
+        member.team.repairs = 1
+        member.team.clarifications = 2
       } else if (!prior.has(member.id) && member.team?.role === 'Builder') {
         member.usage = {scope:'turn',inputTokens:55,outputTokens:5}
       }
@@ -710,7 +714,9 @@ test('tunes locally, pauses a live team, redirects the step and exposes usage fo
   await expect(dialog.locator('.usage-breakdown').first()).toBeVisible()
   const summary = dialog.locator('.restart-summary')
   await expect(summary).toHaveCount(0)
+  await expect(dialog.locator('.review-summary')).toHaveCount(0)
   await attempt.selectOption('2')
+  await expect(dialog.locator('.review-summary')).toHaveText('2 review clarifications · 1 repair')
   await expect(summary).toContainText('2 role restarts')
   await expect(summary).toContainText('17 tokens reported')
   await expect(summary).toContainText('1 report missing')

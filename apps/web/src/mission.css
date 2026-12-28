@@ -421,3 +421,16 @@
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   }
 }
+
+.mission-confirm:has(.budget-review) {
+  max-height: 65dvh;
+  scroll-padding-bottom: 56px;
+  padding-bottom: 0;
+}
+.mission-confirm:has(.budget-review) > .mission-actions {
+  position: sticky;
+  bottom: 0;
+  background: inherit;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}

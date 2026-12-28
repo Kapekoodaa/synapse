@@ -1,3 +1,5 @@
+import {BudgetReview, budgetChoice} from './BudgetReview'
+import {teamTokens} from '../../../packages/shared/src/runAllowance'
 import {flushComposers} from './composerDrafts'
 import type {WallListener} from './TeamView'
 import {phaseLabel} from '../../../packages/shared/src/team'
@@ -235,6 +237,7 @@ export default function App() {
   const [wall, setWall] = useState<boolean>()
   const wallListener = useRef<WallListener | null>(null)
   const [mission,setMission]=useState(false)
+  const [resumeTotal, setResumeTotal] = useState('')
   const [resumeId, setResumeId] = useState('')
   const streams = useRef(new Map<string,string>())
   const [stream,setStream]=useState({sessionId:'',text:''})
@@ -381,7 +384,9 @@ export default function App() {
   const isNew = composing || (atSessions && !projectSessions.length && !unavailable)
   const isThread = view==='sessions' && !!openSession
   const wallOpen = isThread && openSession.team?.index === 0 && (wall ?? openSession.team.workflow === 'milestone')
+  const spent = resumeId ? teamTokens(projectSessions, resumeId) : 0
   const checkpoint = resumeId && resumeId===openSession?.id && !active(openSession) ? openSession.team?.checkpoint : undefined
+  const increase = checkpoint?.tokenBudget ? budgetChoice(spent,checkpoint.tokenBudget,0,resumeTotal) : undefined
   const isLibrary = view==='notes' || view==='tasks' || view==='memory'
   const newKind = view==='tasks' ? 'task' : view==='memory' ? 'memory' : 'note'
   const currentEvents = useMemo(() => events.filter(entry => entry.sessionId === openId), [events, openId])
@@ -1203,7 +1208,7 @@ export default function App() {
                 <Suspense fallback={<div className="empty" role="status">Loading session…</div>}>
                   {wallOpen ? <TeamView key={openSession.id} lead={openSession} sessions={projectSessions}
                     connected={live} listener={wallListener} streams={streams.current} streamMeta={streamMeta.current} onError={onError}
-                    onResume={()=>openSession.team?.roadmap?setMission(true):setResumeId(openSession.id)}
+                    onResume={()=>{setResumeTotal(''); if(openSession.team?.roadmap)setMission(true);else setResumeId(openSession.id)}}
                     onOpen={id=>id===openSession.id ? setWall(false) : openNode(id)}
                     onReview={id=>setWorkerReview({id})}
                   /> : <SessionPane key={openSession.id}
@@ -1497,14 +1502,14 @@ export default function App() {
           {checkpoint.parallelTests && <p>Test Builder can also edit its own worktree. The combined patch stays in Builder’s checkout.</p>}
           {!!checkpoint.retryLimit && <p>Up to {checkpoint.retryLimit} Grok continuations per agent, including earlier attempts.</p>}
           {!!checkpoint.runtimeMinutes && <p>New time allowance of {checkpoint.runtimeMinutes} minutes.</p>}
-          {!!checkpoint.tokenBudget && <p>New allowance of {checkpoint.tokenBudget.toLocaleString()} reported tokens. Concurrent turns can exceed it.</p>}
+          {!!checkpoint.tokenBudget && <BudgetReview used={spent} limit={checkpoint.tokenBudget} value={resumeTotal} onChange={setResumeTotal}/>}
           <p>Builder can continue in its separate worktree. {checkpoint.autoRepair
             ? 'The original repair limit (' + (checkpoint.repairLimit ?? 1) + ') still applies.' : 'Automatic repairs are off.'} You still decide what to apply.</p>
           <div className="row">
             <button type="button" className="btn" onClick={()=>setResumeId('')}>Cancel</button>
-            <button type="button" className="btn primary" onClick={()=>{
+            <button type="button" className="btn primary" disabled={increase?.valid===false} onClick={()=>{
               setResumeId('')
-              void api('milestones/'+openSession.id+'/resume',{confirm:true}).then(()=>refresh()).catch(error=>onError(failMessage(error)))
+              void api('milestones/'+openSession.id+'/resume',{confirm:true,tokenBudget:increase?.tokenBudget}).then(()=>refresh()).catch(error=>onError(failMessage(error)))
             }}>Resume milestone</button>
           </div>
         </div>

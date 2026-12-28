@@ -43,7 +43,7 @@ export function MilestoneSetup({canRunChecks,limits,setLimits,provider, allowed,
         {limit('runtimeMinutes','Time limit',[[0,'No team limit'],[15,'15 minutes'],[30,'30 minutes'],[60,'1 hour'],[120,'2 hours'],[240,'4 hours']])}
         {limit('tokenBudget','Reported tokens',[[0,'No budget'],[50000,'50,000'],[100000,'100,000'],[250000,'250,000'],[500000,'500,000'],[1000000,'1,000,000']])}
       </div>
-      <p>Time and token limits renew on resume. The token budget pauses new turns after usage is reported. Concurrent turns may exceed it.</p>
+      <p>Resume resets the timer. Reported tokens accumulate across attempts. The token budget pauses new turns after usage is reported. Concurrent turns may exceed it.</p>
     </details>
   </fieldset>
 }

@@ -5,6 +5,7 @@ import { memoryIndex } from './projectMemory'
 import { MissionSection } from './MissionSection'
 import { matchesRef } from './StepMemories'
 import type { Note } from '../../../packages/shared/src/model'
+import { BudgetReview, budgetChoice } from './BudgetReview'
 import { runAllowance } from '../../../packages/shared/src/runAllowance'
 import { LiveAgents } from './LiveAgents'
 import { RolePicker, routingLabel } from './RolePicker'
@@ -84,6 +85,7 @@ export default function MissionControl({
   const [review, setReview] = useState<Review>()
   const [evidence, setEvidence] = useState<{ before: VisualEvidence[]; after: VisualEvidence[] }>()
   const [planner, setPlanner] = useState(drafts.get(project)?.planner)
+  const [newTotal, setNewTotal] = useState('')
   const [confirm, setConfirm] = useState<'start' | 'resume' | 'rollback' | 'detach' | 'cancel' | 'apply'>()
   const [plan, setPlan] = useState<RoadmapPlan>(() => ({
     provider: providers.find((p) => installed[p]) ?? 'codex',
@@ -115,11 +117,14 @@ export default function MissionControl({
   const allowance =
     map &&
     runAllowance(
-      Math.max(0, map.tokens - (map.runStartTokens ?? 0)),
+      map.tokens,
       tokenCeiling(map),
       Math.max(0, map.elapsed - (map.runStartElapsed ?? 0)),
       map.runtimeMinutes,
     )
+  const increase = confirm === 'resume' && map?.tokenBudget
+    ? budgetChoice(map.tokens, map.tokenBudget, map.reservePercent ?? 0, newTotal)
+    : undefined
   const working = map?.status === 'running'
   const checks = plan.checksToRun ?? ['typescript']
   useEffect(() => {
@@ -261,6 +266,7 @@ export default function MissionControl({
           action,
           confirm: true,
           ...(action === 'redirect' ? redirect : {}),
+          ...(action === 'resume' && increase?.tokenBudget ? { tokenBudget: increase.tokenBudget } : {}),
           ...(action === 'start' ? { plan } : { id: map?.id, revision: map?.revision }),
           ...(action === 'apply' ? { applyRevision: review?.applyRevision } : {}),
         }
@@ -535,7 +541,7 @@ export default function MissionControl({
             )}
             {plan.tokenBudget > 0 && (
               <small className="muted">
-                Resume renews this allowance. Reports include cached input and may arrive after a turn
+                This total covers all attempts and resumes. Reports include cached input and may arrive after a turn
                 finishes, so active agents can exceed the limit.
               </small>
             )}
@@ -671,10 +677,9 @@ export default function MissionControl({
                   <dd>{map.tokens ? map.tokens.toLocaleString() : 'No report'}</dd>
                 </div>
               </dl>
-              {map.tokenBudget > 0 && map.runStartTokens !== undefined && (
+              {map.tokenBudget > 0 && (
                 <span>
-                  {Math.max(0, map.tokens - map.runStartTokens).toLocaleString()} /{' '}
-                  {map.tokenBudget.toLocaleString()} tokens this run
+                  {map.tokens.toLocaleString()} / {map.tokenBudget.toLocaleString()} tokens across all runs
                 </span>
               )}
               <TeamResources sessions={related} />
@@ -822,7 +827,7 @@ export default function MissionControl({
                           ' mode? '
                         : 'Resume unfinished work with ' +
                           (map ? routingLabel(map) : '') +
-                          ' and renew the allowances? ') +
+                          ' and reset the runtime timer? ') +
                       'Writers edit separate checkouts. Approved steps are committed only in detached worktrees. ' +
                       ((confirm === 'start' ? plan : map)?.runChecks &&
                       (confirm === 'start' ? checks : (map?.checksToRun ?? ['typescript'])).includes(
@@ -830,10 +835,14 @@ export default function MissionControl({
                       )
                         ? 'Changed .spec files will run in Playwright. '
                         : '') +
-                      ((confirm === 'start' ? plan : map)?.autoApply
+                      ((confirm === 'start' ? plan : map)?.autoApply && !increase?.tokenBudget
                         ? 'The verified result will be applied to this project automatically.'
                         : 'Applying to this project needs your confirmation.')}
           </p>
+          {confirm === 'resume' && map && map.tokenBudget > 0 && (
+            <BudgetReview used={map.tokens} limit={map.tokenBudget} reservePercent={map.reservePercent}
+              value={newTotal} onChange={setNewTotal} />
+          )}
           {confirmingPlan?.steps.map((s, i) =>
             s.guided || ('redirected' in s && s.redirected) ? (
               <p key={'scope' + i}>
@@ -854,7 +863,7 @@ export default function MissionControl({
             <p className="muted">
               {confirmingPlan.runtimeMinutes} min · {confirmingPlan.capacity} concurrent turns ·{' '}
               {confirmingPlan.tokenBudget
-                ? 'pause at ' + tokenCeiling(confirmingPlan).toLocaleString() + ' reported tokens'
+                ? 'pause at ' + (increase?.ceiling ?? tokenCeiling(confirmingPlan)).toLocaleString() + ' reported tokens'
                 : 'no token limit'}
               {confirmingPlan.mode === 'autopilot' &&
                 ' · replacement teams per step up to ' + (confirmingPlan.replacements ?? 1)}
@@ -864,7 +873,7 @@ export default function MissionControl({
             <button className="btn sm" onClick={() => setConfirm(undefined)}>
               Go back
             </button>
-            <button className="btn primary sm" disabled={busy} onClick={() => act(confirm)}>
+            <button className="btn primary sm" disabled={busy || increase?.valid === false} onClick={() => act(confirm)}>
               Confirm {confirm}
             </button>
           </div>
@@ -902,7 +911,7 @@ export default function MissionControl({
                 ) : (
                   <>
                     {map.status === 'paused' && (
-                      <button className="btn primary" disabled={busy} onClick={() => setConfirm('resume')}>
+                      <button className="btn primary" disabled={busy} onClick={() => {setNewTotal(''); setConfirm('resume')}}>
                         <Play size={14} />
                         Resume roadmap
                       </button>
