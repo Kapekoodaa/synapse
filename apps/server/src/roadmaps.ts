@@ -1,3 +1,5 @@
+import {definitionHints} from './dispatch'
+import {creationBrief} from '../../../packages/shared/src/roadmap'
 import { resumeLimit } from './milestoneLimits'
 import { reportedTokens } from '../../../packages/shared/src/runAllowance'
 import { acceptanceHints } from '../../../packages/shared/src/acceptanceHints'
@@ -50,7 +52,7 @@ export const roadmapPlan = z
     checksToRun: z
       .array(z.enum(Object.keys(tools) as [keyof typeof tools, ...(keyof typeof tools)[]]))
       .min(1)
-      .max(8)
+      .max(Object.keys(tools).length)
       .optional(),
     custom: plain(300).optional(),
     goal,
@@ -462,6 +464,7 @@ export class Roadmaps {
         return ceiling ? Math.max(0, ceiling - map.tokens) : undefined
       },
       job.stalled,
+      ceiling,
     )
     const timer = setInterval(checkBudget, 1000)
     job.done = this.drive(job, checkBudget)
@@ -564,8 +567,14 @@ export class Roadmaps {
             )
             .join('\n')
             .slice(-6500)
+          const scoped = (step.redirected?.provider ?? map.provider) === 'grok' && !map.routing && creationBrief(step.text)
+          const hints = scoped && step.direct !== false
+            ? await definitionHints(root, map.snapshot?.head ?? map.base, step.text, signal) : []
+          signal.throwIfAborted()
           const prompt = [
             step.text,
+            hints.length && 'Relevant public definitions in this commit (path hints only): ' + hints.join(', ') +
+              '. Read only necessary definitions from these files. Do not guess paths. The two writers cannot see each other’s new files.',
             step.text !== map.goal && 'Project goal: ' + map.goal,
             step.guided &&
               'Stay within scope and preserve existing contracts. ' +
@@ -599,8 +608,8 @@ export class Roadmaps {
             },
             {
               id: map.id,
-              direct: step.direct,
-              namedCreation: step.direct && /\bcreates?\s+only\s+[`'"]?(?:[\w.-]+\/)+[\w-]+\.[\w.-]+/i.test(step.text),
+              direct: step.direct ?? scoped,
+              namedCreation: (step.direct ?? scoped) && creationBrief(step.text),
               step: map.steps.indexOf(step) + 1,
               checksToRun: map.checksToRun,
               custom: map.custom,
@@ -630,6 +639,16 @@ export class Roadmaps {
             ? 'approved'
             : 'blocked'
         step.report = redact(this.store.finalAnswer(lead.id)).slice(0, 600)
+        if (step.state === 'blocked') {
+          const failed = this.store.sessions().filter(s => s.team?.leadId === lead.id && s.id !== lead.id && s.status === 'error')
+          if (failed.length && failed.every(s => job.stalled.has(s.id)) &&
+              !lead.team?.checkpoint?.recovery && ['workers', 'reviewing'].includes(lead.team?.checkpoint?.step ?? '')) {
+            step.retryWorkers = true
+            step.report = 'Grok tool limit reached. Resume retries stalled roles in fresh threads and retains completed work.'
+          }
+          const reason = [...failed, lead].flatMap(s => this.store.events(s.id)).findLast(e => e.type === 'error' && e.text.startsWith('Insufficient token headroom'))
+          if (reason) step.report = reason.text
+        }
       }
       this.save(map)
       const blocked = wave.find((s) => s.state === 'blocked')
@@ -705,6 +724,7 @@ export class Roadmaps {
         const lead = this.store.session(blocked.leadId)
         const detail =
           lead.team?.checkpoint?.recovery ||
+          (blocked.retryWorkers || blocked.report?.startsWith('Insufficient token headroom') ? blocked.report : '') ||
           (lead.team?.checkResult?.status === 'unavailable' ? lead.team.checkResult.summary : '')
         if (detail)
           throw new Error('Step ' + (map.steps.indexOf(blocked) + 1) + ' needs attention. ' + detail)

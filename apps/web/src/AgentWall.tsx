@@ -1,3 +1,4 @@
+import {coordinating} from './agentTiming'
 import {AgentActivity} from './AgentActivity'
 import {memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {ArrowDown, Braces, ChevronRight, FileDiff, Fullscreen, ListChecks, Maximize2, Minimize, ScanSearch, Square, Terminal, Workflow} from 'lucide-react'
@@ -50,7 +51,7 @@ function TeamActivity({lead, members, events, streamTimes}: Pick<WallProps, 'lea
     <span>{failed} failed</span>
     {stopped > 0 && <span>{stopped} stopped</span>}
     {disconnected > 0 && <span>{disconnected} disconnected</span>}
-    <span title="Active agents with no log entry or new output for 90 seconds">{quiet} quiet</span>
+    <span title="No log entry or new output for 90 seconds. Excludes a lead coordinating active workers.">{quiet} quiet</span>
     <span role="timer" aria-label={'Team elapsed ' + elapsed} aria-live="off">Elapsed {elapsed}</span>
   </div>
 }
@@ -60,6 +61,10 @@ export function AgentWall({lead, members, events, streams, streamTimes, resource
   const queued = pendingAssignments.filter(a => !members.some(m => m.team?.role === a.role))
   const summary = phase ? phaseLabel[phase] : lead.status === 'complete' && verdict ? verdicts[verdict] : statuses[lead.status]
   const prompt = events[lead.id]?.find(e => e.type === 'user')?.text
+  const supervising = coordinating(lead) && members.some(active)
+  const failed = members.filter(m => m.status === 'error')
+  const retryRole = !lead.team?.checkpoint?.recovery && failed.length === 1 && failed[0].team?.toolStalled &&
+    ['workers','reviewing'].includes(lead.team?.checkpoint?.step ?? '') && failed[0].team.role
   const panes = 1 + members.length + queued.length
   const milestone = lead.team?.workflow === 'milestone' && panes === 4
   const combined = !!lead.team?.reviewRevision || (lead.team?.checkpoint?.parallelTests &&
@@ -78,7 +83,7 @@ export function AgentWall({lead, members, events, streams, streamTimes, resource
       {showFocus && <button type="button" className="btn sm wall-focus" aria-pressed={focusBuilder}
         onClick={() => setFocusBuilder(on => !on)}>Focus Builder</button>}
       {resources}
-      {onResume && <button type="button" className="btn sm" onClick={onResume}>Resume</button>}
+      {onResume && <button type="button" className="btn sm" onClick={onResume}>{retryRole ? 'Retry ' + retryRole : 'Resume'}</button>}
     </header>
     {lead.team?.workflow === 'milestone' && <WallTimeline lead={lead} members={members}/>}
     <WallGrid focus={showFocus && focusBuilder} onWidth={setGridWidth}>
@@ -87,7 +92,7 @@ export function AgentWall({lead, members, events, streams, streamTimes, resource
           <Conversation key={member.id} member={member} assignment={member.team!}
             combined={member.team?.index===4 && !!lead.team?.workflow && combined}
             provider={names[member.provider]} entries={events[member.id] ?? empty}
-            streamTime={streamTimes?.[member.id]}
+            streamTime={streamTimes?.[member.id]} supervising={member === lead && supervising}
             stream={active(member) ? streams[member.id] : undefined}
             prompt={member === lead ? undefined : prompt} {...actions}/>),
         ...queued.map(assignment =>
@@ -106,11 +111,12 @@ interface ConversationProps extends Actions {
   provider: string
   entries: Entry[]
   streamTime?: number
+  supervising?: boolean
   stream?: string
   prompt?: string
 }
 
-function Conversation({member, assignment, provider, queued, combined, entries, stream, streamTime, prompt,
+function Conversation({member, assignment, provider, queued, combined, entries, stream, streamTime, supervising, prompt,
   onOpen, onStop, onReview, onApprove}: ConversationProps) {
   const {role, brief} = assignment
   const title = useId()
@@ -160,11 +166,11 @@ function Conversation({member, assignment, provider, queued, combined, entries, 
       <Mark className="wall-mark" size={17} aria-hidden/>
       <h2 id={title} title={role}>{role}</h2>
       <span className="wall-provider" title={member?.model || provider}>{provider}</span>
-      {member && <AgentActivity member={member} entries={entries} streamTime={streamTime}/>}
+      {member && <AgentActivity member={member} entries={entries} streamTime={streamTime} supervising={supervising}/>}
       <span className="spacer"/>
       <span className={'wall-state ' + (member?.status ?? '')}>
         {member && <StatusIcon status={member.status}/>}
-        {member?.status === 'running' && member.team?.phase && ['workers','reviewing','repairing'].includes(member.team.phase)
+        {member && coordinating(member)
           ? 'Coordinating' : member ? statuses[member.status] : queued ? 'Queued' : 'Not started'}
       </span>
       {member && <>

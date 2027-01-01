@@ -86,7 +86,10 @@ export interface TeamMember {
   /** A worker records which pass it started. */
   repairs?: number
   retries?: number
+  /** Standalone limit retained for the completed milestone summary. */
+  tokenBudget?: number
   priorTokens?: number
+  toolStalled?: boolean
   restartUsage?: (number | null)[]
   verdict?: ReviewVerdict
   reviewRevision?: string

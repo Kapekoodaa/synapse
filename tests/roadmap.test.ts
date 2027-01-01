@@ -917,3 +917,55 @@ it('carries unspent capacity across a normal checkpoint and records each run sep
   expect(done.tokenBudget).toBe(100)
   expect(done.history?.map(run => run.tokens)).toEqual([paused.tokens, done.tokens - paused.tokens])
 }, 30000)
+
+it('routes explicitly named new Grok files directly without requiring local tuning and keeps backups restorable', async()=>{
+  await maps.command(project,{action:'start',confirm:true,plan:{...plan,steps:[step('Create only src/one.ts')]}})
+  const done=await finish()
+  expect(done.status,done.message).toBe('ready')
+  const jobs=vi.mocked(runCli).mock.calls.map(([job])=>job)
+  expect(jobs[0].session.team?.role).toBe('Verifier')
+  expect(jobs.find(job=>job.session.team?.role==='Builder')?.namedCreation).toBe(true)
+  restoreProfile(backupProfile(store),join(home,'direct-copy'))
+},30000)
+
+it('suggests only committed source paths defining referenced types',async()=>{
+  const {definitionHints}=await import('../apps/server/src/dispatch')
+  const git=(...args:string[])=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.com',...args],{cwd:root}).toString().trim()
+  await writeFile(join(root,'model.ts'),'export interface Session { label: string }\n')
+  await writeFile(join(root,'unrelated.ts'),'export interface Unrelated { label: string }\n')
+  await writeFile(join(root,'private.ts'),'export type Session = string\n')
+  git('add','.')
+  git('commit','-qm','Types')
+  const commit=git('rev-parse','HEAD')
+  await writeFile(join(root,'untracked.ts'),'export interface Session {}\n')
+  const signal=new AbortController().signal
+  expect(await definitionHints(root,commit,'Count sessions in a list',signal)).toEqual(['model.ts'])
+  expect(await definitionHints(root,'--help','Count sessions',signal)).toEqual([])
+})
+
+it('preserves a completed sibling and refreshes the looping role on manual resume with zero replacements',async()=>{
+  const normal=vi.mocked(runCli).getMockImplementation()!
+  const calls:string[]=[]
+  vi.mocked(runCli).mockImplementation(async job=>{
+    const role=job.session.team!.role
+    calls.push(role)
+    if(role==='Verifier' && calls.filter(r=>r===role).length===1){
+      job.hooks.identify('looping-thread')
+      job.hooks.stalled?.()
+      job.hooks.event('error','Tool limit')
+      return
+    }
+    if(role==='Verifier') expect(job.session.externalId).toBe('')
+    return normal(job)
+  })
+  await maps.command(project,{action:'start',confirm:true,plan:{...plan,replacements:0,steps:[{...step('One'),direct:true}]}})
+  const paused=await finish()
+  expect(paused.message).toMatch(/tool limit/i)
+  expect(paused.steps[0].retryWorkers).toBe(true)
+  await command('resume',paused)
+  const done=await finish()
+  expect(done.status,done.message).toBe('ready')
+  expect(calls.filter(r=>r==='Builder')).toHaveLength(1)
+  expect(calls.filter(r=>r==='Verifier')).toHaveLength(2)
+  restoreProfile(backupProfile(store),join(home,'after-retry'))
+},30000)

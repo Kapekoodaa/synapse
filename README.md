@@ -1,8 +1,20 @@
-# Synapse 0.1.0-alpha.19
+# Synapse 0.1.0-alpha.20
 
 Synapse connects a Markdown workspace to coding agents on Windows and Linux. Start from a repository, describe a change and review the resulting code alongside the conversation. The project map connects sessions, notes, tasks, agents and reported files. Notes and search work offline. Agent turns use the provider accounts and limits configured on your machine.
 
-## Alpha 19 · Cumulative budgets and review decisions
+## Alpha 20 · Running a project
+
+Use **Economy**, **Balanced** or **Thorough** in Mission Control to set editable limits. The presets allow 3, 6 or 6 concurrent turns and 250,000, 500,000 or 1,000,000 reported tokens respectively. All keep the selected checks and switch off automatic Apply. Balanced adds a 45-minute run option.
+
+For a new Grok module, start the step with `Create only src/example.ts and tests/example.test.ts` and give the exact interface and acceptance cases. With default routing, Synapse assigns the roles locally and sends the Verifier’s checklist to the writers first. For edits, inspect suggested tracked paths at confirmation. Use **Go back** to remove irrelevant hints. Confirmation suggestions use tracked path names only. For named creation tasks, the server also searches public type declarations in the pinned commit and shares up to four matching source paths without copying the source lines.
+
+The Agent Wall shows the latest reported tool, quiet periods and the cumulative standalone budget. A tool-limit stop can retry stalled workers with a fresh provider thread at a valid build or review checkpoint. Inspect partial edits before confirming. The existing checkout and completed work are retained. Automatic retries still require an available recovery allowance.
+
+Synapse estimates room for simultaneous Grok turns, review and finalization before dispatch. It may ask for a higher total before the threshold. Provider usage can arrive late, so this is not a hard billing cap. **Run history** compares the last 20 runs and copies a Markdown report of cumulative usage, team attempts, approved reviews, repairs and clarifications.
+
+For Rust projects on Linux, select individual format, build, Clippy and test checks. They use bubblewrap and system tools in `/usr/bin`. Place `Cargo.toml` at the project root and include `Cargo.lock` for builds, Clippy and tests. Vendor external crates or use local path dependencies. Checks run offline without access to the user's Cargo registry or credentials.
+
+## Cumulative budgets and review decisions
 
 **Resume** keeps the reported tokens already spent. The dialog shows the current limit, the pause threshold after any reserve, and the remaining allowance. Leave **New total token budget** blank to keep the current limit. Enter a higher total to increase it explicitly. Raising the budget turns off automatic Apply for that roadmap.
 
@@ -133,12 +145,12 @@ Download the archive for your platform and the matching checksum from the [GitHu
 This build is unsigned. To check the ZIP before opening it, compare its SHA-256 hash with the accompanying checksum file from your trusted source. In PowerShell, run the following in the download folder.
 
 ```powershell
-$zip = 'synapse-0.1.0-alpha.19-windows-x64.zip'
+$zip = 'synapse-0.1.0-alpha.20-windows-x64.zip'
 $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Split(' ')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
 ```
 
-Extract **synapse-0.1.0-alpha.19-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
+Extract **synapse-0.1.0-alpha.20-windows-x64.zip** to a new folder. Open the extracted **Synapse** folder and double-click **Synapse.exe**. Keep the **runtime** folder beside the executable.
 
 The ZIP includes Node.js and the web client. The desktop uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). If it is missing, install the Evergreen Runtime from Microsoft.
 
@@ -149,8 +161,8 @@ For an upgrade, close Synapse and extract the new ZIP to a fresh folder. Your pr
 Download the archive and checksum from the [GitHub releases](https://github.com/Kapekoodaa/synapse/releases). The archive includes the Tauri application, Node.js 24.24.0, the server and the web client. You need GTK 3, WebKitGTK 4.1, the usual GNU command-line tools and flock. No developer server, AppImage mount or administrator rights are needed. Keep both downloaded files together and close an old Synapse window before upgrading.
 
 ```sh
-sha256sum -c synapse-0.1.0-alpha.19-linux-x64.tar.gz.sha256
-tar -xzf synapse-0.1.0-alpha.19-linux-x64.tar.gz
+sha256sum -c synapse-0.1.0-alpha.20-linux-x64.tar.gz.sha256
+tar -xzf synapse-0.1.0-alpha.20-linux-x64.tar.gz
 ./Synapse/install.sh
 ```
 

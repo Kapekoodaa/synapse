@@ -246,15 +246,17 @@ it('keeps both worktrees intact on competing edits and never asks for approval',
   expect(await readFile(join(root,'label.ts'),'utf8')).toBe('old\n')
 })
 it('pauses between assignments at the reported budget and carries usage through manual resume',async()=>{
-  const lead=await finish(configured({tokenBudget:55}).id)
+  const lead=await finish(configured({tokenBudget:59}).id)
   expect(lead.status).toBe('error')
   expect(lead.team?.checkpoint?.step).toBe('reviewing')
   expect(jobs.map(role).sort()).toEqual(['Builder','Lead','Verifier'])
   expect(()=>runs.resumeMilestone(lead.id)).toThrow(/higher cumulative/)
   expect(()=>runs.resumeMilestone(lead.id,false,60)).toThrow(/higher cumulative/)
   runs.resumeMilestone(lead.id,false,120)
-  expect((await finish(lead.id)).team?.verdict).toBe('approved')
-  expect(jobs[3].remainingTokens).toBe(60)
+  const finished = await finish(lead.id)
+  expect(finished.team).toMatchObject({verdict:'approved', tokenBudget:120})
+  expect(finished.team?.checkpoint).toBeUndefined()
+  expect(jobs[3].remainingTokens).toBe(53) // 60 left less the final summary reserve
   expect(jobs.map(role).slice(3)).toEqual(['Reviewer','Lead'])
 })
 it('caps multiple repair rounds and checks each revision',async()=>{
@@ -563,7 +565,7 @@ it('preserves both checkouts when a test file exceeds the preview limit',async()
 it('restores routed roles after restart including a reviewer not started yet', async () => {
   const {id} = runs.startMilestone({
     projectId, provider:'grok', model:'grok-4.7', prompt:'Fix the label', context:[],
-    allowEdits:true, autoRepair:false, tokenBudget:55,
+    allowEdits:true, autoRepair:false, tokenBudget:59,
     routing:{
       Lead:{provider:'opencode', model:'lab/director'},
       Verifier:{provider:'opencode', model:'lab/verify'},
@@ -585,4 +587,27 @@ it('restores routed roles after restart including a reviewer not started yet', a
     ['Reviewer','grok','grok-review',false],
     ['Lead','opencode','lab/director',false],
   ])
+})
+
+it('resumes only a stalled Grok worker with a new thread and preserves the successful verifier',async()=>{
+  let first=true
+  handle=async job=>{
+    if(role(job)==='Builder' && first){
+      first=false
+      job.hooks.stalled?.()
+      job.hooks.event('error','Grok tool limit reached.')
+      return 'Partial work'
+    }
+  }
+  const {id}=configured({})
+  const lead=await finish(id)
+  expect(lead.status).toBe('error')
+  expect(lead.team?.checkpoint?.step).toBe('workers')
+  runs.resumeMilestone(id)
+  expect((await finish(id)).team?.verdict).toBe('approved')
+  expect(jobs.filter(j=>role(j)==='Verifier')).toHaveLength(1)
+  const writers=jobs.filter(j=>role(j)==='Builder')
+  expect(writers).toHaveLength(2)
+  expect(writers[1].session.team?.restartUsage).toEqual([20])
+  expect(writers[1].project.root).toBe(writers[0].project.root)
 })

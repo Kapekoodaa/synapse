@@ -645,3 +645,15 @@ describe('Grok roadmap drafting', () => {
     ])
   })
 })
+
+it('stops alternating Grok reads without logging paths or accepting a late verdict', async () => {
+  spawnState.scripts.push({stdout:[{type:'system',session_id:'x'},
+    ...Array.from({length:9},(_,i)=>({type:'tool_call',subtype:'started',name:'read',input:{path:'private'+(i%2)}})),
+    {type:'result',session_id:'x',result:'APPROVED'}].map(value=>JSON.stringify(value)).join('\n')+'\n',code:0})
+  const {h,events,messages}=hooks()
+  const stalled=vi.fn()
+  await runCli(job({hooks:{...h,stalled},session:session({writable:false,team:{workflow:'milestone',leadId:'s1',index:3,role:'Reviewer',brief:''}})}))
+  expect(stalled).toHaveBeenCalledOnce()
+  expect(messages).toEqual([])
+  expect(JSON.stringify(events)).not.toContain('private')
+})

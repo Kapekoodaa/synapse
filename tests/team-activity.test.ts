@@ -248,3 +248,13 @@ describe('team activity', () => {
     }
   })
 })
+
+it('does not count the coordinating lead as quiet while its worker is active', () => {
+  const lead = session()
+  lead.team!.phase = 'reviewing'
+  const reviewer = worker('review','Reviewer',3)
+  expect(teamActivity(lead,[reviewer],{},quietAfterMs+1000).quiet).toBe(1)
+  expect(teamActivity(lead,[reviewer],{},quietAfterMs+1000,{review:quietAfterMs}).quiet).toBe(0)
+  reviewer.status = 'complete'
+  expect(teamActivity(lead,[reviewer],{},quietAfterMs+1000).quiet).toBe(1)
+})

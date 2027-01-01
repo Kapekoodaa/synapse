@@ -118,3 +118,8 @@ export function firstWave(plan: Pick<RoadmapPlan, 'steps' | 'capacity' | 'mode'>
 export function tokenCeiling(plan: Pick<RoadmapPlan, 'tokenBudget' | 'reservePercent'>) {
   return Math.ceil((plan.tokenBudget * (100 - (plan.reservePercent ?? 0))) / 100)
 }
+
+// Named creation is a routing hint only. Never read or grant access to a path from the prompt.
+export function creationBrief(text: string) {
+  return /^\s*create\s+only\s+[`'"]?(?:[\w-]+\/)+[\w-]+\.[\w.-]+/i.test(text)
+}

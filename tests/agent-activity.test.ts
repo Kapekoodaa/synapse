@@ -2,6 +2,7 @@ import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {describe, expect, it} from 'vitest'
 import type {Entry, Session} from '../packages/shared/src/model'
+import {WallTimeline} from '../apps/web/src/MilestoneTimeline'
 import {AgentActivity} from '../apps/web/src/AgentActivity'
 import {agentActivity, quietAfterMs} from '../apps/web/src/agentTiming'
 import {elapsedTime} from '../apps/web/src/timeline'
@@ -312,4 +313,54 @@ describe('agent activity display', () => {
     expect(html).not.toMatch(/quiet/i)
     expect(hasTimestamp(renderActivity(finished, history), 4000)).toBe(true)
   })
+})
+
+describe('agent wall progress and recovery', () => {
+  it('shows known tools without exposing their arguments or a previous turn', () => {
+    const now = Date.now()
+    const history = entries(['user', now], ['tool', now, 'glob'])
+    expect(renderActivity(session(), history)).toContain('Last tool · glob')
+    expect(renderActivity(session(), entries(['tool', now, 'read private.txt']))).not.toContain('private.txt')
+    expect(renderActivity(session(), [...history, ...entries(['user', now])])).not.toContain('Last tool')
+    expect(renderActivity(session({status:'complete'}), history)).not.toContain('Last tool')
+  })
+
+  it('keeps recovery advice tied to the latest failure and the permission boundary', () => {
+    const history = entries(['error', 1000, 'Grok tool limit reached. MARKER-PRIVATE'])
+    const failure = session({status:'error'})
+    const html = renderActivity(failure, history)
+    expect(html).toContain('Check partial edits')
+    expect(html).not.toContain('MARKER-PRIVATE')
+    expect(renderActivity({...failure, writable:false}, history)).toContain('Narrow the assignment')
+    expect(renderActivity(failure, [...history, ...entries(['user', 2000])])).not.toContain('Tool limit')
+    expect(renderActivity(session(), history)).not.toContain('Tool limit')
+  })
+
+  it('keeps prior passes in per-role usage and excludes an actively coordinating lead from stall hints', () => {
+    const member = session({team:{leadId:'session', index:0, brief:'', role:'Lead', phase:'workers', priorTokens:20},
+      usage:{scope:'turn', inputTokens:10, outputTokens:2}})
+    const history = entries(['user', 1000])
+    expect(renderActivity(member, history)).toContain('No progress')
+    const html = renderToStaticMarkup(createElement(AgentActivity, {member, entries:history, supervising:true}))
+    expect(html).not.toContain('No progress')
+    expect(html).toContain('32 tokens')
+  })
+})
+
+it('shows reported headroom and overrun after completion without treating missing reports as zero', () => {
+  const lead = session({status:'complete', writable:false, team:{
+    leadId:'session', index:0, brief:'', role:'Lead', workflow:'milestone', verdict:'approved', tokenBudget:100,
+  }})
+  const member = session({id:'worker',team:{leadId:'session', index:1, brief:'', role:'Builder'}})
+  const render = () => renderToStaticMarkup(createElement(WallTimeline, {lead, members:[member]}))
+  expect(render()).toContain('— / 100 tokens · incomplete reports')
+  lead.usage = {scope:'turn',inputTokens:0,outputTokens:0}
+  expect(render()).toContain('0 / 100 tokens · 100 left · incomplete reports')
+  member.usage = {scope:'turn',inputTokens:71,outputTokens:9}
+  lead.team!.priorTokens = 20
+  expect(render()).toContain('100 / 100 tokens · limit reached')
+  lead.team!.priorTokens = 30
+  expect(render()).toContain('110 / 100 tokens · 10 over limit')
+  lead.team!.roadmap = {id:'map',step:1}
+  expect(render()).not.toContain('wall-budget')
 })

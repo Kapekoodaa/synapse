@@ -1,11 +1,31 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {ChevronRight} from 'lucide-react'
 import {active, type Session} from '../../../packages/shared/src/model'
+import {teamTokens} from '../../../packages/shared/src/runAllowance'
 import {copyPlainText} from './clipboard'
 import {formatMilestoneSummary} from './milestoneSummary'
 import {wallTimeline} from './wallTimeline'
 
 const COPIED_MS = 1600
+
+function Budget({lead, members}: {lead: Session; members: Session[]}) {
+  const team = lead.team!
+  const limit = team.checkpoint?.tokenBudget ?? team.tokenBudget
+  // A roadmap pools all teams and previous attempts. Only Mission Control knows that total.
+  if (!limit || team.roadmap) return null
+  const sessions = [lead, ...members]
+  const spent = teamTokens(sessions, lead.id)
+  const missing = sessions.some(s => !s.usage || s.team?.restartUsage?.includes(null))
+  const left = limit - spent
+  const reported = sessions.some(s => s.usage || s.team?.priorTokens !== undefined)
+  return <span className={'wall-budget' + (left <= 0 ? ' exhausted' : '')}
+    title="Cumulative usage across passes and resumes. Reports can arrive after a turn finishes.">
+    {reported ? spent.toLocaleString() : '—'} / {limit.toLocaleString()} tokens
+    {left <= 0 ? left === 0 ? ' · limit reached' : ' · ' + (-left).toLocaleString() + ' over limit'
+      : reported && ' · ' + left.toLocaleString() + ' left'}
+    {missing && ' · incomplete reports'}
+  </span>
+}
 
 export function WallTimeline({lead, members}: {lead: Session; members: Session[]}) {
   const live = active(lead)
@@ -70,6 +90,7 @@ export function WallTimeline({lead, members}: {lead: Session; members: Session[]
       aria-label={current.label + ' elapsed ' + current.elapsed}>{current.elapsed}</span>}
     {progress && progress.total > 1 && team.phase === 'reviewing' && <span>Section {progress.part} of {progress.total}</span>}
     {team.checkResult && <span>Checks {team.checkResult.status}</span>}
+    <Budget lead={lead} members={members}/>
     {view.notes.length > 0 && <span className="wall-timeline-notes">{view.notes.join(' · ')}</span>}
     {!live && team.checkpoint?.recovery && <span className="wall-recovery" role="status">{team.checkpoint.recovery}</span>}
     <details className="wall-timeline-details">

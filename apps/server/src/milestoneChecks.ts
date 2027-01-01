@@ -3,7 +3,7 @@ import {homedir} from 'node:os'
 import {frameSummary,type Verification,type VisualEvidence} from '../../../packages/shared/src/verification'
 import {visualProbe} from './visualProbe'
 import {spawn} from 'node:child_process'
-import {lstat} from 'node:fs/promises'
+import {lstat,stat} from 'node:fs/promises'
 import {join} from 'node:path'
 
 export type CheckResult = {status:'passed'|'failed'|'unavailable'; summary:string}
@@ -24,6 +24,7 @@ const knownRules = new Set([
 // Never give tests a writable checkout or retry outside the sandbox.
 async function execute(command:Command, checkout:string, modules:string, signal:AbortSignal):Promise<CheckResult> {
   signal.throwIfAborted()
+  const cargo = command.executable==='/usr/bin/cargo'
   return new Promise(resolve => {
     const child = spawn('/usr/bin/bwrap', [
       '--die-with-parent','--unshare-all','--new-session','--clearenv',
@@ -31,6 +32,7 @@ async function execute(command:Command, checkout:string, modules:string, signal:
       '--symlink','usr/bin','/bin','--proc','/proc','--dev','/dev','--tmpfs','/tmp',
       '--ro-bind',process.execPath,'/node','--ro-bind',checkout,'/work',
       ...modules?['--ro-bind',modules,'/node_modules']:[],
+      ...cargo?['--setenv','CARGO_NET_OFFLINE','true']:[],
       ...command.browser?['--ro-bind',join(homedir(),'.cache/ms-playwright'),'/browsers',
         '--setenv','PLAYWRIGHT_BROWSERS_PATH','/browsers','--ro-bind-try','/etc/fonts','/etc/fonts',
         '--ro-bind-try','/etc/ld.so.cache','/etc/ld.so.cache','--tmpfs','/dev/shm']:[],
@@ -46,7 +48,7 @@ async function execute(command:Command, checkout:string, modules:string, signal:
     child.stdout.on('data',read)
     child.stderr.on('data',read)
     const stop = () => { child.kill('SIGKILL') }
-    const timer = setTimeout(stop, command.playwright?600000:90000)
+    const timer = setTimeout(stop, (command.playwright||cargo)?600000:90000)
     signal.addEventListener('abort',stop,{once:true})
     child.once('error',()=>resolve({status:'unavailable',summary:command.name+' sandbox unavailable'}))
     child.once('close',code=>{
@@ -75,7 +77,15 @@ async function execute(command:Command, checkout:string, modules:string, signal:
         success=success&&new Set(command.frames.map(f=>f.width)).size===2&&command.frames.every(f=>!f.errors&&!f.overflow&&!f.violations)
       }
       const missingPytest=command.name==='pytest'&&code!==0&&/No module named pytest/.test(output)
-      const unavailable = missingPytest || code===null || /^bwrap:/m.test(output)
+      const missingCrates=cargo&&!success&&/no matching package named|attempting to make an HTTP request|offline mode was specified|can't checkout .*offline/i.test(output)
+      if(missingCrates)details.push('Offline dependencies missing. Vendor dependencies inside the checkout.')
+      if(cargo&&!success){
+        for(const match of output.matchAll(/^error\[(E\d{4})\]/gm)){
+          if(details.length>=6)break
+          details.push(match[1])
+        }
+      }
+      const unavailable = missingPytest || missingCrates || code===null || /^bwrap:/m.test(output)
       // Only expose diagnostic codes and line numbers. Test logs may include secrets.
       const codes = [...output.matchAll(/\((\d{1,7}),(\d{1,7})\): error (TS\d{3,6})/g)]
         .slice(0,6).map(m=>m[3]+' at '+m[1]+','+m[2])
@@ -138,6 +148,34 @@ export function customArgs(value:string){
   return {executable:tool==='node'?'/node':'/usr/bin/'+tool,args}
 }
 
+// Cargo has no access to the user's config, credentials or registry. All
+// dependencies must be local to the checkout, including any vendor directory.
+const cargoArgs=['--workspace','--locked','--offline','--target-dir','/tmp/target']
+const rustChecks={
+  rustFmt:{name:'Cargo fmt',args:['fmt','--all','--','--check'],tools:['cargo-fmt','rustfmt']},
+  rustBuild:{name:'Cargo build',args:['build',...cargoArgs],tools:['rustc']},
+  rustClippy:{name:'Cargo clippy',args:['clippy',...cargoArgs,'--all-targets','--','-D','warnings'],tools:['rustc','cargo-clippy','clippy-driver']},
+  rust:{name:'Cargo test',args:['test',...cargoArgs],tools:['rustc']},
+}
+
+function isRustCheck(tool:Verification):tool is keyof typeof rustChecks{
+  return Object.hasOwn(rustChecks,tool)
+}
+
+async function rustCheck(key:keyof typeof rustChecks,checkout:string,signal:AbortSignal):Promise<CheckResult>{
+  signal.throwIfAborted()
+  const {name,args,tools}=rustChecks[key]
+  const unavailable=(reason:string):CheckResult=>({status:'unavailable',summary:name+' unavailable. '+reason})
+  if(process.platform!=='linux')return unavailable('Requires Linux and bubblewrap.')
+  for(const file of key==='rustFmt'?['Cargo.toml']:['Cargo.toml','Cargo.lock']){
+    if(!(await lstat(join(checkout,file)).catch(()=>null))?.isFile())return unavailable('Requires '+file+' at the project root.')
+  }
+  for(const tool of ['cargo',...tools]){
+    if(!(await stat('/usr/bin/'+tool).catch(()=>null))?.isFile())return unavailable('Requires /usr/bin/'+tool+'.')
+  }
+  return execute({name,args,executable:'/usr/bin/cargo'},checkout,'',signal)
+}
+
 export async function verifySelection(root:string, checkout:string, paths:string[],signal:AbortSignal,
   tools:Verification[]=['typescript'],custom='',frames:VisualEvidence[]=[]):Promise<CheckResult>{
   if(!tools.length)return {status:'unavailable',summary:'Choose a verification tool.'}
@@ -147,12 +185,16 @@ export async function verifySelection(root:string, checkout:string, paths:string
   for(const tool of tools){
     if(tool==='typescript'){results.push(await milestoneChecks(root,checkout,paths,signal,tools.includes('playwright')));continue}
     if(tool==='playwright'){results.push(await browserTests(checkout,installed?modules:'',signal,changedSpecs(paths),true));signal.throwIfAborted();continue}
+    if(isRustCheck(tool)){
+      results.push(await rustCheck(tool,checkout,signal))
+      signal.throwIfAborted()
+      continue
+    }
     const source=paths.filter(path=>/\.[cm]?[jt]sx?$/.test(path)).map(p=>'./'+p)
-    const commands:Record<Exclude<Verification,'typescript'|'playwright'>,Command|undefined>={
+    const commands:Record<Exclude<Verification,'typescript'|'playwright'|keyof typeof rustChecks>,Command|undefined>={
       eslint:source.length?{name:'ESLint',args:['/node_modules/eslint/bin/eslint.js',...source]}:undefined,
       vite:{name:'Vite build',args:['/node_modules/vite/bin/vite.js','build','--configLoader','native','--outDir','/tmp/build']},
       python:{name:'pytest',executable:'/usr/bin/python3',args:['-B','-m','pytest','-q','-p','no:cacheprovider']},
-      rust:{name:'Cargo',executable:'/usr/bin/cargo',args:['test','--locked','--offline','--target-dir','/tmp/target']},
       visual:{name:'Visual check',browser:true,frames,args:['-e',visualProbe]},
       custom:customArgs(custom)?{name:'Custom check',...customArgs(custom)!}:undefined,
     }

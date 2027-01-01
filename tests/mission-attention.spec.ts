@@ -75,6 +75,7 @@ createInterface({input:process.stdin}).on('line',line=>{
       return
     }
     if(text.includes('team worker with role Verifier')){
+      if(text.includes('STEP-WAIT'))return holdUntil('verifier', ${JSON.stringify(CHECK)})
       finish(${JSON.stringify(CHECK)})
       return
     }
@@ -510,14 +511,17 @@ test('filters a waiting-approval step from the keyboard and restores every step 
   await expect(builder.getByRole('button', {name:'Allow', exact:true})).toBeVisible()
   await page.clock.setFixedTime(new Date(Date.now() + 95_000))
   const lead = wall.getByRole('region', {name:'Lead', exact:true})
-  await expect(lead.locator('.wall-activity')).toContainText('No progress update', {timeout:8_000})
+  const verifier = wall.getByRole('region', {name:'Verifier', exact:true})
+  await expect(verifier.locator('.wall-activity')).toContainText('No progress update', {timeout:8_000})
+  await expect(lead.locator('.wall-state')).toContainText('Coordinating')
+  await expect(lead.locator('.wall-activity')).not.toContainText('No progress update')
   await expect(builder.locator('.wall-activity')).toContainText('Waiting for approval')
   await expect(builder.locator('.wall-activity')).not.toContainText('No progress update')
-  const currentLead = (await workspace()).sessions.find(s => s.team?.role === 'Lead' && s.status === 'running')
-  expect(currentLead).toBeDefined()
-  sendOutput!(currentLead!.id)
-  await expect(lead.locator('.wall-stream')).toHaveText('Review in progress')
-  await expect(lead.locator('.wall-activity')).not.toContainText('No progress update')
+  const currentVerifier = (await workspace()).sessions.find(s => s.team?.role === 'Verifier' && s.status === 'running')
+  expect(currentVerifier).toBeDefined()
+  sendOutput!(currentVerifier!.id)
+  await expect(verifier.locator('.wall-stream')).toHaveText('Review in progress')
+  await expect(verifier.locator('.wall-activity')).not.toContainText('No progress update')
   await page.setViewportSize({width:390,height:844})
   await expectNoHorizontalOverflow(wall)
   await expect(builder.locator('.wall-activity time')).toBeVisible()
@@ -753,6 +757,14 @@ test('Autopilot shows a reserve and requires checks while supervised mode preven
   await dialog.getByLabel('Fresh teams per step').selectOption('2')
   await expect(dialog).toContainText(/Pause at 800.000 reported tokens/)
   await page.setViewportSize({width:390,height:844})
+  const rust = dialog.getByRole('checkbox', {name:/^Rust · /})
+  await expect(rust).toHaveCount(4)
+  for (const choice of await rust.all()) {
+    await expect(choice).not.toBeChecked()
+    await choice.focus()
+    await page.keyboard.press('Space')
+    await expect(choice).toBeChecked()
+  }
   await expectNoHorizontalOverflow(dialog)
   await auditMission(page)
   await mode.selectOption('supervised')
@@ -869,5 +881,62 @@ test('shows why a Grok draft failed, keeps edits and allows local recovery', asy
   await expect(alert).toHaveCount(0)
   await expect(dialog.getByLabel(/Use local assignments/)).toBeVisible()
   await expect(step).toHaveValue('Show individual elapsed times')
+  expect(errors).toEqual([])
+})
+
+test('shows run shares and copies a report with fallback feedback on a narrow screen',async({page})=>{
+  const errors = await openWorkspace(page)
+  const data = {
+    projectId, id:'history', revision:12, status:'paused', provider:'codex', capacity:4,
+    goal:'Compare runs', runtimeMinutes:30, elapsed:3500, message:'Paused for review',
+    mode:'assisted',runChecks:true,tokenBudget:100000,tokens:80000,
+    steps:[{text:'Review',after:[],state:'blocked'}],
+    history:[{started:1000,elapsed:1000,tokens:20000,outcome:'paused'},
+             {started:3000,elapsed:2500,tokens:60000,outcome:'paused'}],
+  }
+  await page.route('**/api/roadmap/'+projectId,route=>route.fulfill({json:data}))
+  const dialog = await openMission(page)
+  await page.setViewportSize({width:390,height:844})
+  await dialog.getByRole('button',{name:/Run history/}).press('Space')
+  const history=dialog.locator('.run-history')
+  await expect(history.getByRole('meter')).toHaveCount(2)
+  await expect(history).toContainText('75.0%')
+  await expect(history).toContainText('25.0%')
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+      writeText:async(value:string)=>{document.body.dataset.report=value}
+    }})
+  })
+  const copy = history.getByRole('button',{name:'Copy report'})
+  await copy.press('Enter')
+  await expect(history.getByRole('status')).toHaveText('Report copied')
+  await expect(page.locator('body')).toHaveAttribute('data-report',/80000 reported tokens/)
+  await expectNoHorizontalOverflow(dialog)
+  await auditMission(page)
+  if(process.env.SYNAPSE_UI_SHOTS)await page.screenshot({path:join(process.env.SYNAPSE_UI_SHOTS,'history.png')})
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator,'clipboard',{value:undefined})
+    document.execCommand=()=>false
+  })
+  await copy.press('Enter')
+  await expect(history.getByRole('status')).toHaveText('Could not copy report')
+  await expect(copy).toBeFocused()
+  expect(errors).toEqual([])
+})
+
+test('applies editable run presets without enabling automatic Apply',async({page})=>{
+  const errors = await openWorkspace(page)
+  await page.route('**/api/roadmap/'+projectId,route=>route.fulfill({json:null}))
+  const dialog=await openMission(page)
+  for(const [name,capacity,minutes,tokens] of [['Economy',3,30,250000],['Balanced',6,45,500000],['Thorough',6,60,1000000]] as const){
+    await dialog.getByRole('button',{name,exact:true}).press('Space')
+    await expect(dialog.getByLabel('Concurrent agents')).toHaveValue(String(capacity))
+    await expect(dialog.getByLabel('Run time')).toHaveValue(String(minutes))
+    await expect(dialog.getByLabel('Reported tokens')).toHaveValue(String(tokens))
+  }
+  await dialog.getByLabel('Concurrent agents').selectOption('4')
+  await expect(dialog.getByLabel('Concurrent agents')).toHaveValue('4')
+  await page.setViewportSize({width:390,height:844})
+  await expectNoHorizontalOverflow(dialog)
   expect(errors).toEqual([])
 })

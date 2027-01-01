@@ -3,6 +3,31 @@ import {elapsedTime} from './timeline'
 
 export const quietAfterMs = 90000
 
+export function coordinating(member: Session) {
+  const phase = member.team?.phase
+  return member.status === 'running' && (phase === 'workers' || phase === 'reviewing' || phase === 'repairing')
+}
+
+// Show only known action names. Tool payloads, paths and provider errors stay in the log.
+export function activityHint(member: Session, entries: readonly Entry[], streamTime = 0): string {
+  const last = entries.findLast(entry => entry.type !== 'info')
+  if (member.status === 'disconnected') return 'Check the connection and remote work before retrying.'
+  if (member.status === 'error') {
+    if (last?.type !== 'error') return ''
+    if (/^Grok tool limit reached/i.test(last.text)) {
+      return member.writable ? 'Tool limit reached. Check partial edits before retrying.' : 'Tool limit reached. Narrow the assignment.'
+    }
+    if (/token (budget|limit|headroom)|allowance exhausted/i.test(last.text)) return 'Check the remaining token budget before resuming.'
+    if (/provider sign-in|not authenticated|authentication failed/i.test(last.text)) return 'Check the provider sign-in.'
+    return ''
+  }
+  if (member.status !== 'running' || coordinating(member)) return ''
+  if (streamTime > (last?.time ?? 0)) return 'Last update · output'
+  if (last?.type !== 'tool') return ''
+  const tool = /^(read|write|edit|grep|glob|shell)$/i.exec(last.text)?.[1]
+  return 'Last tool · ' + (tool ?? 'other')
+}
+
 export interface AgentActivityState {
   start: number
   end: number

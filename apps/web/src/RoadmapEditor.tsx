@@ -11,8 +11,8 @@ const MAX_TEXT = 4000
 function copyStep(step: RoadmapStep): RoadmapStep {
   return {
     ...(step.memories?.length ? { memories: step.memories } : {}),
-    ...(step.direct ? { direct: true } : {}),
-    ...(step.guided ? { guided: true } : {}),
+    ...(step.direct !== undefined ? { direct: step.direct } : {}),
+    ...(step.guided !== undefined ? { guided: step.guided } : {}),
     ...(step.focus?.length ? { focus: [...step.focus] } : {}),
     text: step.text,
     after: [...step.after],

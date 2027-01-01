@@ -1,3 +1,5 @@
+import {creationBrief} from '../../../packages/shared/src/roadmap'
+import { TurnReservations } from './dispatch'
 import { teamTokens } from '../../../packages/shared/src/runAllowance'
 import { resumeLimit } from './milestoneLimits'
 import { randomUUID } from 'node:crypto'
@@ -36,11 +38,12 @@ type Live = {
 export class Runs {
   readonly balancer = new Balancer()
   private live = new Map<string, Live>()
-  private roadmapBudgets = new Map<string, () => number | undefined>()
+  private reservations = new TurnReservations()
+  private roadmapBudgets = new Map<string, {remaining: () => number | undefined; ceiling: number}>()
   private stalledWorkers = new Map<string, Set<string>>()
-  watchRoadmap(id: string, remaining: () => number | undefined, stalled: Set<string>) {
+  watchRoadmap(id: string, remaining: () => number | undefined, stalled: Set<string>, ceiling: number) {
     this.stalledWorkers.set(id,stalled)
-    this.roadmapBudgets.set(id, remaining)
+    this.roadmapBudgets.set(id, {remaining, ceiling})
     return () => {
       this.stalledWorkers.delete(id)
       this.roadmapBudgets.delete(id)
@@ -101,8 +104,12 @@ export class Runs {
         throw new Error('Reported token budget reached. Choose a higher cumulative budget to resume.')
       if (total) checkpoint.tokenBudget = total
     }
-    if (restartFailed) {
-      if (!lead.team?.roadmap || (checkpoint.step !== 'workers' && checkpoint.step !== 'reviewing') || checkpoint.recovery)
+    const failed = plan.workers.filter(w => w.session.status === 'error')
+    const retryStalled = !lead.team?.roadmap && !checkpoint.recovery &&
+      (checkpoint.step === 'workers' || checkpoint.step === 'reviewing') && failed.length > 0 &&
+      failed.every(w => w.session.provider === 'grok' && w.session.team?.toolStalled)
+    if (restartFailed || retryStalled) {
+      if ((!lead.team?.roadmap && !retryStalled) || (checkpoint.step !== 'workers' && checkpoint.step !== 'reviewing') || checkpoint.recovery)
         throw new Error('Worker retry requires an intact build checkpoint.')
       for (const {session} of plan.workers) {
         if (session.status !== 'error') continue
@@ -125,6 +132,7 @@ export class Runs {
           delete session.usage
         }
         session.externalId = ''
+        delete team.toolStalled
         this.log(session.id, 'info', 'Tool limit reached. Retrying this role with a fresh provider session.')
       }
     }
@@ -191,6 +199,7 @@ export class Runs {
     if (team?.workflow && usage?.scope === 'turn') {
       team.priorTokens = (team.priorTokens ?? 0) + usage.inputTokens + usage.outputTokens
     }
+    if (team) delete team.toolStalled
     session.status = 'running'
     // Thread usage is cumulative. Keep its last report until the next one arrives
     // so a resumed lead cannot temporarily restore spent roadmap allowance.
@@ -351,29 +360,23 @@ export class Runs {
       const source = this.store.project(session.projectId)
       let project = source
       const roadmap=session.team && this.store.session(session.team.leadId).team?.roadmap
-      const remaining=roadmap && this.roadmapBudgets.get(roadmap.id)
-      const snapshot=!session.writable && roadmap?.snapshot
-      if(snapshot){
-        const verified=await verifyTeamWorktree(this.store.folder, source.root,snapshot.id,snapshot.head,abort.signal)
-        if(verified.head!==snapshot.head)throw new Error('Roadmap snapshot moved.')
-        project={...source,root:verified.checkout}
-      }
-      if (session.team && session.writable) {
-        const {base, index} = session.team
-        if (!base || index === 0 || project.remote) throw new Error('This worker has no verified worktree.')
-        const {checkout: root} = await verifyTeamWorktree(this.store.folder, project.root, session.id, base, abort.signal)
-        if (root !== session.location) throw new Error('The worker’s checkout changed. Verify its location.')
-        project = {...project, root}
-      }
+      const pool=roadmap && this.roadmapBudgets.get(roadmap.id)
+      const remaining=pool?.remaining
       abort.signal.throwIfAborted()
-      const remainingTokens = remaining ? remaining() : budget?.remaining
+      let remainingTokens = remaining ? remaining() : budget?.remaining
       if (remainingTokens !== undefined && remainingTokens <= 0) throw new Error('Roadmap allowance exhausted.')
       abort.signal.throwIfAborted()
       drop = () => this.dropStream(session.id, abort)
       abort.signal.addEventListener('abort', drop, { once: true })
       const hooks: Hooks = {
         stalled: () => {
-          if (roadmap && this.owned(session.id, abort)) this.stalledWorkers.get(roadmap.id)?.add(session.id)
+          if (!this.owned(session.id, abort)) return
+          if (roadmap) this.stalledWorkers.get(roadmap.id)?.add(session.id)
+          const stalled = this.store.session(session.id)
+          if (stalled.team?.workflow && stalled.team.index > 0) {
+            stalled.team.toolStalled = true
+            this.save(stalled)
+          }
         },
         usage: usage => {
           if (!this.owned(session.id, abort)) return
@@ -430,10 +433,41 @@ export class Runs {
         },
         permission: description => this.permission(session, description, abort.signal),
       }
-      const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens, direct:roadmap?.direct, namedCreation:roadmap?.namedCreation }
+      const team = session.team
+      const leadTeam = team?.workflow && this.store.session(team.leadId).team
+      const ceiling = pool?.ceiling ?? leadTeam?.checkpoint?.tokenBudget
+      const named = roadmap ? roadmap.namedCreation : !!leadTeam && creationBrief(this.store.events(team!.leadId).find(e => e.type === 'user')?.text ?? '')
+      const ticket = team && ceiling && remainingTokens !== undefined && session.provider === 'grok'
+        ? await this.reservations.reserve(roadmap?.id ?? team.leadId, () => remaining ? remaining() ?? 0 : budget?.remaining ?? 0, ceiling, team.role, abort.signal)
+        : undefined
+      if (ticket) remainingTokens = ticket.available
       try {
-        if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
-        else disconnected = (await runCli(job)) === 'disconnected'
+        try {
+          abort.signal.throwIfAborted()
+          const snapshot=!session.writable && roadmap?.snapshot
+          if(snapshot){
+            const verified=await verifyTeamWorktree(this.store.folder, source.root,snapshot.id,snapshot.head,abort.signal)
+            if(verified.head!==snapshot.head)throw new Error('Roadmap snapshot moved.')
+            project={...source,root:verified.checkout}
+          }
+          if (session.team && session.writable) {
+            const {base, index} = session.team
+            if (!base || index === 0 || project.remote) throw new Error('This worker has no verified worktree.')
+            const {checkout: root} = await verifyTeamWorktree(this.store.folder, project.root, session.id, base, abort.signal)
+            if (root !== session.location) throw new Error('The worker’s checkout changed. Verify its location.')
+            project = {...project, root}
+          }
+          abort.signal.throwIfAborted()
+          const balance = remaining ? remaining() : budget?.remaining
+          if (balance !== undefined) {
+            if (balance <= 0) throw new Error('Reported token budget reached. Review usage before resuming.')
+            remainingTokens = Math.min(balance,remainingTokens ?? balance)
+          }
+          abort.signal.throwIfAborted()
+          const job: Job = { session, project, prompt, hooks, signal: abort.signal, remainingTokens, direct:roadmap?.direct || named, namedCreation:named }
+          if (session.provider === 'codex') await this.balancer.run(route=>route ? runCodex(job,route) : runCodex(job))
+          else disconnected = (await runCli(job)) === 'disconnected'
+        } finally { ticket?.release() }
         if (session.team && !abort.signal.aborted && !failed && !disconnected) {
           let emptyPatch = false
           if (session.team.base) {
@@ -514,6 +548,7 @@ export class Runs {
         if (checkpoint) {
           closePhaseTimes(checkpoint)
           if (checkpoint.phaseTimes) current.team.phaseTimes = checkpoint.phaseTimes
+          if (checkpoint.tokenBudget && !current.team.roadmap) current.team.tokenBudget = checkpoint.tokenBudget
         }
         delete current.team.checkpoint
       }

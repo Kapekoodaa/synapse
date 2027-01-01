@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { projectIndex, projectSummary, tuneStep } from '../apps/web/src/planAssist'
+import { projectIndex, projectSummary, tuneStep, suggestPaths } from '../apps/web/src/planAssist'
 import { roadmapCommand } from '../apps/server/src/roadmaps'
 const blank = { text: '', after: [], tests: false, checkpoint: false }
 it('sizes work locally, suggests narrow file scope and excludes unsafe paths', () => {
@@ -46,4 +46,12 @@ it('keeps redirects revision gated with validated provider identifiers', () => {
     { location: '/tmp' },
   ])
     expect(roadmapCommand.safeParse({ ...redirect, ...dangerous }).success).toBe(false)
+})
+
+it('suggests tracked paths only on a close match and respects dismissed hints', () => {
+  const index = projectIndex(['src/LoginForm.tsx','src/login.spec.ts','src/secret-login-form.ts'])
+  const task = {...blank,text:'Improve login form spacing'}
+  expect(suggestPaths(task,index).focus).toEqual(['src/LoginForm.tsx'])
+  expect(suggestPaths({...task,guided:false},index).focus).toBeUndefined()
+  expect(suggestPaths({...task,text:'Create only src/LoginForm.tsx'},index).focus).toBeUndefined()
 })

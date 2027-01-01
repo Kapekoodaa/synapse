@@ -1,5 +1,23 @@
 # Synapse development
 
+## Alpha 20 · Parallel dispatch and run history
+
+Parallel Grok turns reserve estimated headroom for other workers, review and
+finalization. A waiting turn rechecks the balance when capacity frees up.
+Tool loops can stop a single worker. Inspect its edits and retry from a valid
+checkpoint. Presets keep checks enabled as configured and reset automatic Apply.
+
+Mission Control shows cumulative usage, per-run shares and a Markdown report.
+The Agent Wall distinguishes a coordinating lead from a quiet worker. Isolated
+Rust verification supports formatting, locked offline build, Clippy and tests.
+
+On a private checkout of 0138b1e, three five-role Grok teams built run history
+statistics, token bars and reporting. All three reviews passed and the combined
+patch reached Ready in 330 seconds with 418,916 reported tokens on a 750,000
+budget. The shorter 250,000-token replay paused after 131 seconds at 235,328,
+above its 225,000 pause threshold. Two writers finished. Provider reports can
+arrive late. These runs used different briefs and do not measure savings.
+
 ## Alpha 19 · Cumulative budgets and review decisions
 
 Resuming a roadmap or standalone milestone carries forward reported usage.

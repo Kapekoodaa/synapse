@@ -1,5 +1,5 @@
 import {active, type Entry, type Session} from '../../../packages/shared/src/model'
-import {quietAfterMs} from './agentTiming'
+import {coordinating, quietAfterMs} from './agentTiming'
 import {elapsedTime} from './timeline'
 
 const empty: readonly Entry[] = []
@@ -44,6 +44,7 @@ export function teamActivity(
   let start = Infinity
   let end = 0
 
+  const supervising = coordinating(lead) && members.some(active)
   for (const member of [lead, ...members]) {
     if (member.status === 'running') running++
     else if (member.status === 'waiting') waiting++
@@ -53,7 +54,7 @@ export function teamActivity(
     else if (member.status === 'disconnected') disconnected++
 
     const entries = events[member.id] ?? empty
-    if (active(member) && now - Math.max(entries.at(-1)?.time ?? member.updated, streamTimes?.[member.id] ?? 0) >= quietAfterMs) quiet++
+    if (active(member) && !(member === lead && supervising) && now - Math.max(entries.at(-1)?.time ?? member.updated, streamTimes?.[member.id] ?? 0) >= quietAfterMs) quiet++
     start = Math.min(start, teamStart(member, entries))
     end = Math.max(end, recordedEnd(member, entries))
   }

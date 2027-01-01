@@ -33,12 +33,16 @@ const phaseTimes = z.strictObject({
 const milestone = z.strictObject({
   workflow: z.literal('milestone'),
   roadmap: z.strictObject({
+    direct:z.boolean().optional(), namedCreation:z.boolean().optional(),
     id:z.uuid(),step:z.number().int().min(1).max(24),
-    checksToRun:z.array(z.enum(Object.keys(tools) as [keyof typeof tools,...(keyof typeof tools)[]])).max(8).optional(),
+    checksToRun:z.array(z.enum(Object.keys(tools) as [keyof typeof tools,...(keyof typeof tools)[]])).max(Object.keys(tools).length).optional(),
     custom:z.string().max(300).optional(),
     snapshot:z.strictObject({id:z.uuid(),head:z.string().regex(TEAM_SHA)}).optional(),
   }).optional(),
   retries: z.number().int().min(0).max(2).optional(),
+  tokenBudget: milestoneLimits.shape.tokenBudget,
+  toolStalled: z.boolean().optional(),
+  restartUsage: z.array(z.number().int().nonnegative().nullable()).optional(),
   priorTokens: z.number().int().nonnegative().optional(),
   repairs: z.number().int().min(0).max(5).optional(),
   reviewRevision: digest.optional(),
@@ -246,7 +250,7 @@ function parseTeam(value: unknown, sessionId: string, writable: boolean): TeamMe
   }
   if (!brief.trim() || brief.length > MAX_BRIEF || brief.includes('\0')) fail('Backup session record is invalid.')
   if ((team.base !== undefined) !== writable) fail('Backup session record is invalid.')
-  if (fields?.checkpoint || fields?.verdict || fields?.phaseTimes) fail('Backup milestone record is invalid.')
+  if (fields?.checkpoint || fields?.verdict || fields?.phaseTimes || fields?.tokenBudget) fail('Backup milestone record is invalid.')
   const member: TeamMember = { leadId, index: team.index, role, brief, ...fields }
   if (typeof team.base === 'string') member.base = team.base
   return member

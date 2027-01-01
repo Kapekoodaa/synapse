@@ -1,4 +1,4 @@
-import type { RoadmapStep } from '../../../packages/shared/src/roadmap'
+import { creationBrief, type RoadmapStep } from '../../../packages/shared/src/roadmap'
 
 const stop = new Set(
   'with that this from into should tests test user make improve implement change update project file code existing add use and the'.split(
@@ -74,4 +74,15 @@ export function projectSummary(files: string[]) {
   return tools
     .filter(([file]) => files.some((p) => p === file || p.endsWith('/' + file)))
     .map(([, label]) => label)
+}
+
+// Suggest paths only when the step identifies an existing file or two distinctive
+// words in its basename. Never read file contents or reopen dismissed suggestions.
+export function suggestPaths(step: RoadmapStep, index: ReturnType<typeof projectIndex>): RoadmapStep {
+  if (step.guided !== undefined || step.focus || step.direct !== undefined || creationBrief(step.text)) return step
+  const terms = words(step.text)
+  const focus = index.filter(({path,name}) =>
+    step.text.includes(path) || terms.filter(w => name.has(w)).length >= 2
+  ).slice(0, 3).map(item => item.path)
+  return focus.length ? {...step, focus, guided:true, direct:false} : step
 }

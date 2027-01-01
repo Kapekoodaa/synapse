@@ -223,6 +223,8 @@
 .wall-timeline-step.failed .wall-timeline-mark { background:var(--danger); border-color:var(--danger) }
 .wall-timeline-step.skipped .wall-timeline-mark { height:1px; border-radius:0 }
 .wall-recovery { flex:1 0 100%; color:var(--text); overflow-wrap:anywhere }
+.wall-budget { color:var(--text); overflow-wrap:anywhere; min-width:0 }
+.wall-budget.exhausted { color:var(--danger) }
 .wall-timeline-notes { min-width:0; overflow-wrap:anywhere }
 .wall-timeline-details { margin-left:auto; min-width:0; max-width:100% }
 .wall-timeline-details summary {
@@ -292,7 +294,7 @@
   margin-left:6px;
   line-height:1.35;
 }
-.wall-elapsed,.wall-last { white-space:nowrap }
+.wall-elapsed,.wall-last,.wall-usage { white-space:nowrap }
 .wall-last time { color:var(--text) }
 .wall-explain { color:var(--text); flex:1 1 100%; overflow-wrap:anywhere }
 .wall-activity.live .wall-elapsed { color:var(--text) }

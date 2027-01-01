@@ -981,6 +981,9 @@ for (const blocked of [false,true]) test(blocked ? 'parallel milestone resumes a
   await expect(wall).toContainText('Review approved',{timeout:20_000})
   await expect(wall.locator('.wall-pane')).toHaveCount(5)
   await expect(wall.locator('.wall-activity')).toHaveCount(5)
+  const limit = blocked ? 125000 : 100000
+  await expect(wall.locator('.wall-budget')).toContainText(limit.toLocaleString('en-US') + ' tokens')
+  await expect(wall.locator('.wall-budget')).toContainText('incomplete reports')
   await expect(wall.getByText('Review the combined patch in Builder.')).toBeVisible()
   await expect(wall.getByRole('button',{name:'Review changes from Test Builder'})).toHaveCount(0)
   await expect(wall.getByRole('button',{name:'Focus Builder'})).toHaveCount(0)

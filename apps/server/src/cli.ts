@@ -11,7 +11,7 @@ import type { Job, Provider, Project } from '../../../packages/shared/src/model'
 import { isRemotePath, isSshHost } from '../../../packages/shared/src/model'
 import { emptyOpenCodeUsage, grokTurnUsage, openCodeTurnUsage, type OpenCodeUsageState } from './providerUsage'
 
-type State = { lastLookup?: string; repeats?: number; tools?: number; completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
+type State = { lookups?: string[]; tools?: number; completed?: boolean; progress?: string; afterTool?: boolean; text: string; seen: boolean; ids: Map<string, string>; session: string; openUsage: OpenCodeUsageState }
 
 function rec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -127,7 +127,7 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
     if (managedGrok(job)) {
       if (label === 'shell') throw new Error('Shell unavailable to this Grok assignment. Use isolated checks in Synapse.')
       state.tools = (state.tools ?? 0) + 1
-      // Compare only consecutive read requests. Do not retain arguments or provider call IDs.
+      // Bound repeated lookups even when two searches alternate. Do not retain arguments or provider call IDs.
       const call = rec(obj.tool_call) ? obj.tool_call : undefined
       // Grok's stream-json nests the request in readToolCall.args (likewise
       // grep/glob). Some earlier versions expose flat or function-style calls.
@@ -136,13 +136,18 @@ function grokLine(job: Job, state: State, obj: Record<string, unknown>): void {
         call?.args ?? (rec(call?.function) ? call.function.arguments : undefined)
       const lookup = ['grep','glob','read'].includes(label) && args != null
         ? createHash('sha256').update(JSON.stringify([label,args])).digest('hex') : undefined
-      state.repeats = lookup && lookup === state.lastLookup ? (state.repeats ?? 0) + 1 : 1
-      state.lastLookup = lookup
-      if (state.tools > 2 * grokTurns(job) || state.repeats >= 5) {
+      const recent = state.lookups ??= []
+      if (lookup) {
+        recent.push(lookup)
+        if (recent.length > 10) recent.shift()
+      } else recent.length = 0
+      const looping = lookup && recent.filter(key => key === lookup).length >= 5
+      if (state.tools > 2 * grokTurns(job) || looping) {
         if (job.session.planningRoadmap) {
           throw new Error('Grok reached the planning tool limit before returning a draft.')
         }
         job.hooks.stalled?.()
+        if (looping) throw new Error('Grok tool limit reached after repeated lookups. Narrow the assignment before resuming.')
         throw new Error('Grok tool limit reached. Inspect the worktree and narrow the assignment before resuming.')
       }
     }
@@ -210,7 +215,7 @@ function grokCoordinator(job: Job) {
 }
 
 function grokTurns(job: Job) {
-  const max = grokCoordinator(job) ? 4 : job.session.writable ? 24 : 16
+  const max = grokCoordinator(job) ? 4 : grokChecklist(job) ? 5 : namedCreation(job) ? 10 : job.session.writable ? 24 : 16
   return job.remainingTokens === undefined ? max : Math.max(1, Math.min(max, Math.floor(job.remainingTokens / 16000)))
 }
 
@@ -244,6 +249,7 @@ function focusedAssignment(job: Job): string {
   ].join(' ')
   if (job.session.team?.repairs) return 'Fix the substantiated defects in the existing patch. Reuse earlier context, batch targeted reads of changed files and update affected tests. Do not restart discovery. Check the revised behavior against each finding.'
   if (namedCreation(job)) return [
+    'Treat explicit new targets as absent. Do not search for them. If a type is unavailable use the smallest structural input type that satisfies the stated contract. After at most three targeted reads, write your assigned files. Do not probe variations of a missing path.',
     'Before writing, validate your approach against the contract and applicable verifier cases. Account for missing or partial inputs and common variants where required. Use the explicit file paths and contract below. The checkout is isolated. Do not inventory the repo or look up examples, configs or sibling tests.',
     job.session.team?.role === 'Test Builder'
       ? 'The implementation is being written in a separate checkout and cannot be inspected. Write the test file directly against the contract. Use typed fixtures and assert behavior, including negative cases.'
@@ -274,7 +280,7 @@ function grokPrompt(job: Job) {
       ? 'Return an independent acceptance checklist based on the task. You do not have the patch yet. Do not explore the repository. If essential, read at most two explicitly named files. Distinguish proposed tests from executed checks.'
       : job.session.writable
         ? 'Start with files explicitly named in the assignment. Use targeted lookups, no broad scans. Make the first edit within eight lookups. Do not reread unchanged files. Leave verification to Synapse.'
-        : 'Use the supplied evidence first. Limit additional inspection to directly relevant files. Avoid broad repository searches.',
+        : job.session.team?.role === 'Reviewer' ? focusedAssignment(job) : 'Use the supplied evidence first. Limit additional inspection to directly relevant files. Avoid broad repository searches.',
     'Every tool call counts, including parallel lookups. Stop well before ' + (2*grokTurns(job)) + ' calls.',
     'Finish with the requested output format within ' + grokTurns(job) + ' turns.',
     job.prompt,

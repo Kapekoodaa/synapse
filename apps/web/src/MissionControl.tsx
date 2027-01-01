@@ -1,5 +1,6 @@
+import { RunHistory } from './RunHistory'
 import { RedirectStep, UsageBreakdown, type Redirect } from './MissionInsights'
-import { projectIndex, projectSummary, tuneStep } from './planAssist'
+import { projectIndex, projectSummary, tuneStep, suggestPaths } from './planAssist'
 import { RoadmapHandoff } from './RoadmapHandoff'
 import { memoryIndex } from './projectMemory'
 import { MissionSection } from './MissionSection'
@@ -10,7 +11,7 @@ import { runAllowance } from '../../../packages/shared/src/runAllowance'
 import { LiveAgents } from './LiveAgents'
 import { RolePicker, routingLabel } from './RolePicker'
 import { VisualGallery } from './VisualGallery'
-import { tokenCeiling } from '../../../packages/shared/src/roadmap'
+import { tokenCeiling, creationBrief } from '../../../packages/shared/src/roadmap'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -211,6 +212,7 @@ export default function MissionControl({
   }, [planner])
   async function act(
     action:
+      | 'prepare'
       | 'start'
       | 'pause'
       | 'resume'
@@ -231,7 +233,14 @@ export default function MissionControl({
     setError('')
     setConfirm(undefined)
     try {
-      if (action === 'tune') {
+      if (action === 'prepare') {
+        if (plan.provider === 'grok' && !plan.routing) {
+          const files = await api<{files:string[]}>('code/' + project).then(data => data.files).catch(() => [])
+          const index = projectIndex(files)
+          patch({steps:plan.steps.map(step => suggestPaths(step,index))})
+        }
+        setConfirm('start')
+      } else if (action === 'tune') {
         const { files, truncated } = await api<{ files: string[]; truncated: boolean }>('code/' + project)
         const index = projectIndex(files)
         setOverview(
@@ -459,6 +468,20 @@ export default function MissionControl({
                     : 'Run independent teams in parallel and pause at checkpoints or when a step needs help.'}
               </span>
             </div>
+            <div className="mission-actions" role="group" aria-label="Run presets">
+              {([
+                ['Economy', 3, 250000, 30, 1, 0],
+                ['Balanced', 6, 500000, 45, 1, 1],
+                ['Thorough', 6, 1000000, 60, 2, 1],
+              ] as const).map(([label, capacity, tokenBudget, runtimeMinutes, repairLimit, replacements]) => (
+                <button key={label} type="button" className="btn sm"
+                  onClick={() => patch({capacity, tokenBudget, runtimeMinutes, repairLimit, autoApply:false,
+                    ...(plan.mode === 'autopilot' ? {replacements, reservePercent:10} : {})})}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <small className="muted">Presets set limits and turn off automatic Apply. Your checks stay selected.</small>
             <div className="mission-limits">
               <label>
                 Concurrent agents
@@ -474,7 +497,7 @@ export default function MissionControl({
                   value={plan.runtimeMinutes}
                   onChange={(e) => patch({ runtimeMinutes: Number(e.target.value) })}
                 >
-                  {[15, 30, 60, 120, 240].map((n) => (
+                  {[15, 30, 45, 60, 120, 240].map((n) => (
                     <option key={n} value={n}>
                       {n} min
                     </option>
@@ -661,7 +684,7 @@ export default function MissionControl({
                 <div>
                   <dt>Elapsed</dt>
                   <dd>
-                    {Math.floor(map.elapsed / 60000)}m {Math.floor(map.elapsed / 1000) % 60}s
+                    {Math.floor(Math.round(map.elapsed / 1000) / 60)}m {Math.round(map.elapsed / 1000) % 60}s
                   </dd>
                 </div>
                 <div>
@@ -742,20 +765,7 @@ export default function MissionControl({
             )}
             {!!map.history?.length && (
               <MissionSection label={<>Run history · {map.history.length}</>}>
-                {map.history
-                  .slice()
-                  .reverse()
-                  .map((entry, i) => (
-                    <div className="mission-metrics" key={i}>
-                      <time>{new Date(entry.started).toLocaleString()}</time>
-                      <span>{entry.outcome}</span>
-                      {entry.outcome !== 'Running' && (
-                        <span>
-                          {entry.tokens.toLocaleString()} tokens · {Math.round(entry.elapsed / 1000)}s
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                <RunHistory key={map.id} map={map} sessions={related} />
               </MissionSection>
             )}
             {map.snapshot && (
@@ -844,7 +854,9 @@ export default function MissionControl({
               value={newTotal} onChange={setNewTotal} />
           )}
           {confirmingPlan?.steps.map((s, i) =>
-            s.guided || ('redirected' in s && s.redirected) ? (
+            s.direct === undefined && confirmingPlan.provider === 'grok' && !confirmingPlan.routing && creationBrief(s.text)
+              ? <p key={'scope'+i}>Step {i+1} · Local assignments for named files · Verifier first</p>
+              : s.guided || ('redirected' in s && s.redirected) ? (
               <p key={'scope' + i}>
                 Step {i + 1} · {s.tests ? '5 roles' : '4 roles'} ·{' '}
                 {s.direct ? 'Local assignments' : 'Agent planning'}
@@ -894,7 +906,7 @@ export default function MissionControl({
               <button
                 className="btn primary"
                 disabled={!!issue || disabled}
-                onClick={() => setConfirm('start')}
+                onClick={() => void act('prepare')}
               >
                 Start roadmap
                 <ArrowRight size={15} />

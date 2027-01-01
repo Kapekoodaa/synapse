@@ -375,3 +375,17 @@ test('rejects a read-only worker that claims a worktree base', () => {
   })
   expect(() => restoreProfile(backupProfile(store), join(home, 'restored'))).toThrow(/invalid/i)
 })
+
+test('keeps the approved standalone budget in a portable transcript without enabling resume', () => {
+  const home = temp('synapse-budget-')
+  const store = open(join(home, 'profile'))
+  const project = store.addProject({ name:'Budget', root:'', vault:'', description:'', remote:'', remotePath:'' })
+  const leadId = randomUUID()
+  const lead = leadSession(project.id, project.root, leadId)
+  saveTeamSession(store, {...lead, team:{...lead.team!, workflow:'milestone', verdict:'approved', tokenBudget:250000}})
+  const target = join(home, 'restored')
+  restoreProfile(backupProfile(store), target)
+  const restored = open(target).session(leadId)
+  expect(restored.team?.tokenBudget).toBe(250000)
+  expect(restored.team?.checkpoint).toBeUndefined()
+})
